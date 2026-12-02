@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+  <meta name="theme-color" content="#111827">
+  <title>MR House Companions</title>
+</head>
+<body>
+  <main id="app">
+    <section id="panel">
+      <h1>MR House</h1>
+      <p>Quest 3S companion prototype</p>
+      <button id="enter-ar">Enter mixed reality</button>
+      <button id="place-mode" disabled>Place companion</button>
+      <button id="save-place" disabled>Save placement</button>
+      <button id="reset-place" disabled>Reset placement</button>
+      <p id="status">Checking WebXR support…</p>
+      <small>Use a controller trigger or hand pointer to place the companion on a detected surface.</small>
+    </section>
+    <div id="reticle" aria-hidden="true"></div>
+  </main>
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>
