@@ -32,7 +32,7 @@ enterButton.addEventListener('click', async () => {
     status.textContent = 'Starting mixed reality…';
     const session = await runtime.enterAR();
     await placement.start(session);
-    activeCompanion = await loadCompanion('/companions/starter-human/manifest.json', runtime);
+    activeCompanion = await loadCompanion(`${import.meta.env.BASE_URL}companions/starter-human/manifest.json`, runtime);
     companions.add(activeCompanion);
     runtime.activeCompanion = activeCompanion;
     const saved = await storage.get('starter-human-placement');
