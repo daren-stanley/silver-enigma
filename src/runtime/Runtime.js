@@ -43,10 +43,17 @@ export function createRuntime(container) {
   return {
     scene, camera, renderer, controllers, hands,
     async enterAR() {
-      const optionalFeatures = ['local-floor', 'hit-test', 'plane-detection', 'anchors', 'hand-tracking'];
+      if (!navigator.xr) {
+        throw new Error('WebXR is not available. Open this page in Meta Quest Browser.');
+      }
+
+      // Match the proven startup sequence in Slideways Pocket Garage:
+      // request immersive-ar directly from the button gesture, require the
+      // floor reference space, and keep additional capabilities optional.
+      renderer.xr.setReferenceSpaceType('local-floor');
       const session = await navigator.xr.requestSession('immersive-ar', {
-        optionalFeatures,
-        requiredFeatures: []
+        requiredFeatures: ['local-floor'],
+        optionalFeatures: ['hand-tracking', 'hit-test', 'plane-detection', 'mesh-detection']
       });
       await renderer.xr.setSession(session);
       session.addEventListener('end', () => endCallbacks.forEach(fn => fn()));
