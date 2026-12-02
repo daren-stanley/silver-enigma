@@ -1,0 +1,15 @@
+{
+  "id": "starter-human",
+  "name": "Starter Human",
+  "runtime": "starter-human",
+  "version": "0.1.0",
+  "description": "A temporary procedural character used to validate MR placement and head tracking.",
+  "model": "model.glb",
+  "rig": { "format": "glb", "headBone": "Head", "rootBone": "Hips" },
+  "behaviours": ["idle", "lookAtUser"],
+  "placement": {
+    "preferredSurfaces": ["seat", "floor"],
+    "allowManualPlacement": true,
+    "allowAutomaticPlacement": true
+  }
+}
