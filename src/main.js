@@ -19,17 +19,23 @@ const placement = new PlacementManager(runtime);
 
 let activeCompanion;
 let placementMode = false;
+let sessionStarting = false;
 
-async function initialise() {
-  const supported = !!navigator.xr && await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
-  status.textContent = supported
-    ? 'WebXR mixed reality is available. Enter an immersive session to begin.'
-    : 'immersive-ar is not available in this browser/session. Open this site in Meta Quest Browser.';
-  enterButton.disabled = !supported;
+// Do not wait for isSessionSupported() here. On some Quest Browser versions
+// that query can stall; requestSession must be attempted directly from the
+// user's button gesture, as in the working Slideways Pocket Garage app.
+function initialise() {
+  status.textContent = navigator.xr
+    ? 'Ready. Select Enter mixed reality on your Quest.'
+    : 'WebXR is not exposed in this browser. Open this site in Meta Quest Browser.';
+  enterButton.disabled = false;
 }
 enterButton.addEventListener('click', async () => {
+  if (sessionStarting) return;
+  sessionStarting = true;
+  enterButton.disabled = true;
   try {
-    status.textContent = 'Starting mixed reality…';
+    status.textContent = 'Requesting mixed reality session…';
     const session = await runtime.enterAR();
     await placement.start(session);
     activeCompanion = await loadCompanion(`${import.meta.env.BASE_URL}companions/starter-human/manifest.json`, runtime);
@@ -43,6 +49,7 @@ enterButton.addEventListener('click', async () => {
     } else {
       status.textContent = 'Point at a surface and select to place your companion.';
       placementMode = true;
+      placement.enabled = true;
     }
     placeButton.disabled = false;
     saveButton.disabled = false;
@@ -50,7 +57,10 @@ enterButton.addEventListener('click', async () => {
     placeButton.textContent = placementMode ? 'Placement active' : 'Move companion';
   } catch (error) {
     console.error(error);
-    status.textContent = `Could not start MR: ${error.message}`;
+    status.textContent = `Could not start MR: ${error?.message || error}`;
+  } finally {
+    sessionStarting = false;
+    enterButton.disabled = !!runtime.renderer.xr.isPresenting;
   }
 });
 
@@ -82,6 +92,7 @@ runtime.onFrame((frame, time, delta) => {
 });
 runtime.onSessionEnd(() => {
   status.textContent = 'Mixed reality session ended. Re-enter to continue.';
+  enterButton.disabled = false;
   placeButton.disabled = saveButton.disabled = resetButton.disabled = true;
 });
 initialise();
