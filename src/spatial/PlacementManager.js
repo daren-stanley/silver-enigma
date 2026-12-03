@@ -53,7 +53,8 @@ export class PlacementManager {
         controller.userData.latestPose = null;
         controllerReticle.visible = false;
       });
-      controller.addEventListener('selectstart', () => this._select(controller));
+      controller.addEventListener('selectstart', () => this._select(controller, 'controller selectstart'));
+      controller.addEventListener('squeezestart', () => this._select(controller, 'controller squeeze'));
     });
   }
 
@@ -72,6 +73,17 @@ export class PlacementManager {
   async start(session) {
     this.session = session;
     this.hitTestSource = null;
+    // Listen at the XRSession level as well as on Three.js controller groups.
+    // This provides a fallback if the browser dispatches input events to the
+    // session but Three.js does not forward them to the controller object.
+    session.addEventListener('selectstart', event => {
+      const controller = this.runtime.controllers.find(item => item.userData.inputSource === event.inputSource);
+      this._select(controller ?? null, 'XRSession selectstart');
+    });
+    session.addEventListener('squeezestart', event => {
+      const controller = this.runtime.controllers.find(item => item.userData.inputSource === event.inputSource);
+      this._select(controller ?? null, 'XRSession squeeze');
+    });
     if (session.requestReferenceSpace && session.requestHitTestSource) {
       try {
         const viewerSpace = await session.requestReferenceSpace('viewer');
@@ -128,24 +140,40 @@ export class PlacementManager {
     }
   }
 
-  _select(controller) {
-    if (!this.enabled) return;
+  _select(controller, inputLabel = 'controller input') {
+    const now = performance.now();
+    if (controller && now - (controller.userData.lastPlacementInputAt ?? 0) < 180) return;
+    if (controller) controller.userData.lastPlacementInputAt = now;
+    if (!this.enabled) {
+      this.runtime.reportStatus?.(`Input detected (${inputLabel}), but placement mode is off.`);
+      return;
+    }
     // Controller hit testing is preferred. If unavailable, fall back to the
     // working gaze hit-test so a trigger press still performs a useful action.
     const transform = controller?.userData.latestPose ?? this._latestPose;
-    if (!transform) return;
+    if (!transform) {
+      this.runtime.reportStatus?.(`Input detected (${inputLabel}), but no surface hit is available yet. Aim at a surface and try again.`);
+      return;
+    }
 
     const matrix = new THREE.Matrix4().fromArray(transform.matrix);
     const position = new THREE.Vector3().setFromMatrixPosition(matrix);
     const rotation = new THREE.Quaternion().setFromRotationMatrix(matrix);
     const surfaceUp = this._up.clone().applyQuaternion(rotation);
-    if (Math.abs(surfaceUp.y) < 0.65) return; // Horizontal surfaces only for this milestone.
+    if (Math.abs(surfaceUp.y) < 0.65) {
+      this.runtime.reportStatus?.('Input detected, but this surface is too vertical. Try the floor, a table or a shelf.');
+      return; // Horizontal surfaces only for this milestone.
+    }
 
     const companion = this._getCompanion();
-    if (!companion) return;
+    if (!companion) {
+      this.runtime.reportStatus?.('Input detected and a surface found, but no companion is loaded.');
+      return;
+    }
     companion.root.position.copy(position);
     companion.root.position.y += 0.02;
     companion.root.quaternion.setFromAxisAngle(this._up, Math.PI);
+    this.runtime.reportStatus?.(`Companion placed using ${inputLabel}.`);
   }
 
   _getCompanion() {
