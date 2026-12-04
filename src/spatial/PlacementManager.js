@@ -1,5 +1,13 @@
 import * as THREE from 'three';
 
+/**
+ * Quest input + placement.
+ *
+ * Input events follow the same pattern as Slideways Pocket Garage:
+ * renderer.xr.getController(index), connected/disconnected, selectstart,
+ * selectend and squeezestart. Gamepad polling is an additional fallback for
+ * browsers that expose button state but fail to forward select events.
+ */
 export class PlacementManager {
   constructor(runtime) {
     this.runtime = runtime;
@@ -7,83 +15,101 @@ export class PlacementManager {
     this.session = null;
     this.hitTestSource = null;
     this._latestPose = null;
-    this.reticle = new THREE.Mesh(
-      new THREE.RingGeometry(0.12, 0.15, 32),
-      new THREE.MeshBasicMaterial({ color: 0x36d399, side: THREE.DoubleSide })
-    );
-    this.reticle.rotation.x = -Math.PI / 2;
-    this.reticle.matrixAutoUpdate = false;
-    this.reticle.visible = false;
+    this._up = new THREE.Vector3(0, 1, 0);
+    this._controllerReticles = new Map();
+    this._lastInputAt = new WeakMap();
+
+    this.reticle = this._makeReticle(0x36d399, 0.12, 0.15);
     runtime.scene.add(this.reticle);
 
-    this.controllerReticles = new Map();
-    this._up = new THREE.Vector3(0, 1, 0);
-    this._forward = new THREE.Vector3(0, 0, -1);
+    runtime.controllers.forEach((controller, index) => {
+      controller.userData.inputIndex = index;
+      controller.userData.inputSource = null;
+      controller.userData.hitTestSource = null;
+      controller.userData.latestPose = null;
+      controller.userData.triggerWasPressed = false;
+      controller.userData.squeezeWasPressed = false;
 
-    // Use the same controller select-start pattern as Slideways Pocket Garage.
-    runtime.controllers.forEach(controller => {
       const ray = new THREE.Line(
         new THREE.BufferGeometry().setFromPoints([
           new THREE.Vector3(0, 0, 0),
           new THREE.Vector3(0, 0, -1)
         ]),
-        new THREE.LineBasicMaterial({ color: 0x36d399, transparent: true, opacity: 0.65 })
+        new THREE.LineBasicMaterial({ color: 0x36d399, transparent: true, opacity: 0.7 })
       );
       ray.scale.z = 3;
       controller.add(ray);
 
-      const controllerReticle = new THREE.Mesh(
-        new THREE.RingGeometry(0.09, 0.12, 32),
-        new THREE.MeshBasicMaterial({ color: 0xffc857, side: THREE.DoubleSide })
-      );
-      controllerReticle.rotation.x = -Math.PI / 2;
-      controllerReticle.matrixAutoUpdate = false;
-      controllerReticle.visible = false;
-      runtime.scene.add(controllerReticle);
-      this.controllerReticles.set(controller, controllerReticle);
+      const reticle = this._makeReticle(0xffc857, 0.09, 0.12);
+      runtime.scene.add(reticle);
+      this._controllerReticles.set(controller, reticle);
 
       controller.addEventListener('connected', event => {
         controller.userData.inputSource = event.data;
+        this.runtime.reportStatus?.(
+          `Controller connected (${event.data?.handedness ?? 'unknown'}). Aim and press the trigger to place.`
+        );
         this._requestControllerHitTest(controller);
       });
+
       controller.addEventListener('disconnected', () => {
         controller.userData.inputSource = null;
         controller.userData.hitTestSource?.cancel?.();
         controller.userData.hitTestSource = null;
         controller.userData.latestPose = null;
-        controllerReticle.visible = false;
+        controller.userData.triggerWasPressed = false;
+        controller.userData.squeezeWasPressed = false;
+        reticle.visible = false;
       });
-      controller.addEventListener('selectstart', () => this._select(controller, 'controller selectstart'));
-      controller.addEventListener('squeezestart', () => this._select(controller, 'controller squeeze'));
+
+      // This is the same controller event path used by Pocket Garage.
+      controller.addEventListener('selectstart', () => this._select(controller, 'trigger'));
+      controller.addEventListener('selectend', () => {});
+      controller.addEventListener('squeezestart', () => this._select(controller, 'grip'));
     });
   }
 
+  _makeReticle(color, inner, outer) {
+    const mesh = new THREE.Mesh(
+      new THREE.RingGeometry(inner, outer, 32),
+      new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide })
+    );
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.matrixAutoUpdate = false;
+    mesh.visible = false;
+    return mesh;
+  }
+
   async _requestControllerHitTest(controller) {
-    const inputSource = controller.userData.inputSource;
-    if (!this.session || !inputSource?.targetRaySpace || !this.session.requestHitTestSource) return;
+    const source = controller.userData.inputSource;
+    if (!this.session || !source?.targetRaySpace || !this.session.requestHitTestSource) return;
     try {
       controller.userData.hitTestSource = await this.session.requestHitTestSource({
-        space: inputSource.targetRaySpace
+        space: source.targetRaySpace
       });
     } catch (error) {
-      console.warn('Controller hit testing unavailable; using the gaze hit as a placement fallback.', error);
+      console.warn('Controller hit test unavailable; gaze hit test remains available.', error);
     }
   }
 
   async start(session) {
     this.session = session;
     this.hitTestSource = null;
-    // Listen at the XRSession level as well as on Three.js controller groups.
-    // This provides a fallback if the browser dispatches input events to the
-    // session but Three.js does not forward them to the controller object.
+
+    // Keep a direct XRSession listener as a second route for select events.
     session.addEventListener('selectstart', event => {
-      const controller = this.runtime.controllers.find(item => item.userData.inputSource === event.inputSource);
-      this._select(controller ?? null, 'XRSession selectstart');
+      const controller = this.runtime.controllers.find(
+        item => item.userData.inputSource === event.inputSource
+      );
+      this._select(controller ?? null, 'XR session trigger');
     });
     session.addEventListener('squeezestart', event => {
-      const controller = this.runtime.controllers.find(item => item.userData.inputSource === event.inputSource);
-      this._select(controller ?? null, 'XRSession squeeze');
+      const controller = this.runtime.controllers.find(
+        item => item.userData.inputSource === event.inputSource
+      );
+      this._select(controller ?? null, 'XR session grip');
     });
+
     if (session.requestReferenceSpace && session.requestHitTestSource) {
       try {
         const viewerSpace = await session.requestReferenceSpace('viewer');
@@ -92,27 +118,27 @@ export class PlacementManager {
         console.warn('Viewer hit testing unavailable.', error);
       }
     }
-    // A controller may have connected before start() received the session.
+
+    // Controllers can connect before start() is called.
     for (const controller of this.runtime.controllers) {
       if (controller.userData.inputSource && !controller.userData.hitTestSource) {
         this._requestControllerHitTest(controller);
       }
     }
+    this.runtime.reportStatus?.('MR active. Aim a controller at a surface and press its trigger.');
   }
 
   update(frame, companion, mode) {
     if (!frame) {
       this.reticle.visible = false;
-      for (const reticle of this.controllerReticles.values()) reticle.visible = false;
+      for (const reticle of this._controllerReticles.values()) reticle.visible = false;
       return;
     }
 
     const referenceSpace = this.runtime.renderer.xr.getReferenceSpace();
-
-    // Keep the existing gaze reticle as a fallback and accessibility aid.
     if (this.hitTestSource) {
-      const results = frame.getHitTestResults(this.hitTestSource);
-      const pose = results.length ? results[0].getPose(referenceSpace) : null;
+      const hits = frame.getHitTestResults(this.hitTestSource);
+      const pose = hits.length ? hits[0].getPose(referenceSpace) : null;
       this.reticle.visible = !!pose;
       if (pose) {
         this.reticle.matrix.fromArray(pose.transform.matrix);
@@ -122,37 +148,57 @@ export class PlacementManager {
       this.reticle.visible = false;
     }
 
-    // Prefer controller-targeted hit tests when placing with a controller.
     for (const controller of this.runtime.controllers) {
-      const source = controller.userData.hitTestSource;
-      const reticle = this.controllerReticles.get(controller);
-      if (!source) {
-        if (reticle) reticle.visible = false;
-        continue;
+      const source = controller.userData.inputSource;
+      const reticle = this._controllerReticles.get(controller);
+      const hitSource = controller.userData.hitTestSource;
+
+      if (hitSource) {
+        const hits = frame.getHitTestResults(hitSource);
+        const pose = hits.length ? hits[0].getPose(referenceSpace) : null;
+        controller.userData.latestPose = pose?.transform ?? null;
+        if (reticle) {
+          reticle.visible = !!pose;
+          if (pose) reticle.matrix.fromArray(pose.transform.matrix);
+        }
+      } else if (reticle) {
+        reticle.visible = false;
       }
-      const hits = frame.getHitTestResults(source);
-      const pose = hits.length ? hits[0].getPose(referenceSpace) : null;
-      controller.userData.latestPose = pose?.transform ?? null;
-      if (reticle) {
-        reticle.visible = !!pose;
-        if (pose) reticle.matrix.fromArray(pose.transform.matrix);
+
+      // Fallback for Quest/browser builds that update gamepad state but don't
+      // dispatch selectstart to the Three.js controller object.
+      const buttons = source?.gamepad?.buttons;
+      const triggerPressed = !!buttons?.[0]?.pressed;
+      const squeezePressed = !!buttons?.[1]?.pressed;
+      if (triggerPressed && !controller.userData.triggerWasPressed) {
+        this._select(controller, 'trigger button');
       }
+      if (squeezePressed && !controller.userData.squeezeWasPressed) {
+        this._select(controller, 'grip button');
+      }
+      controller.userData.triggerWasPressed = triggerPressed;
+      controller.userData.squeezeWasPressed = squeezePressed;
     }
   }
 
-  _select(controller, inputLabel = 'controller input') {
-    const now = performance.now();
-    if (controller && now - (controller.userData.lastPlacementInputAt ?? 0) < 180) return;
-    if (controller) controller.userData.lastPlacementInputAt = now;
+  _select(controller, inputLabel) {
+    // The controller event and gamepad polling can report the same physical
+    // press. Debounce per controller, but never suppress a genuine first press.
+    if (controller) {
+      const now = performance.now();
+      const last = this._lastInputAt.get(controller) ?? 0;
+      if (now - last < 180) return;
+      this._lastInputAt.set(controller, now);
+    }
+
     if (!this.enabled) {
-      this.runtime.reportStatus?.(`Input detected (${inputLabel}), but placement mode is off.`);
+      this.runtime.reportStatus?.(`Input received (${inputLabel}); switch placement on to move the companion.`);
       return;
     }
-    // Controller hit testing is preferred. If unavailable, fall back to the
-    // working gaze hit-test so a trigger press still performs a useful action.
+
     const transform = controller?.userData.latestPose ?? this._latestPose;
     if (!transform) {
-      this.runtime.reportStatus?.(`Input detected (${inputLabel}), but no surface hit is available yet. Aim at a surface and try again.`);
+      this.runtime.reportStatus?.(`Input received (${inputLabel}), but no surface hit is available. Aim at the floor/table and try again.`);
       return;
     }
 
@@ -161,22 +207,19 @@ export class PlacementManager {
     const rotation = new THREE.Quaternion().setFromRotationMatrix(matrix);
     const surfaceUp = this._up.clone().applyQuaternion(rotation);
     if (Math.abs(surfaceUp.y) < 0.65) {
-      this.runtime.reportStatus?.('Input detected, but this surface is too vertical. Try the floor, a table or a shelf.');
-      return; // Horizontal surfaces only for this milestone.
-    }
-
-    const companion = this._getCompanion();
-    if (!companion) {
-      this.runtime.reportStatus?.('Input detected and a surface found, but no companion is loaded.');
+      this.runtime.reportStatus?.('Input received, but that surface is too vertical. Try the floor, a table or a shelf.');
       return;
     }
+
+    const companion = this.runtime.activeCompanion ?? window.__activeCompanion;
+    if (!companion) {
+      this.runtime.reportStatus?.('Input received and surface detected, but the companion is not loaded yet.');
+      return;
+    }
+
     companion.root.position.copy(position);
     companion.root.position.y += 0.02;
     companion.root.quaternion.setFromAxisAngle(this._up, Math.PI);
-    this.runtime.reportStatus?.(`Companion placed using ${inputLabel}.`);
-  }
-
-  _getCompanion() {
-    return this.runtime.activeCompanion ?? window.__activeCompanion;
+    this.runtime.reportStatus?.(`Placed companion using ${inputLabel}.`);
   }
 }
