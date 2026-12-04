@@ -15,7 +15,8 @@ const resetButton = document.querySelector('#reset-place');
 const storage = new StorageManager();
 const runtime = createRuntime(document.body);
 const companions = new CompanionManager(runtime.scene);
-const placement = new PlacementManager(runtime);\nruntime.reportStatus = message => { status.textContent = message; };
+const placement = new PlacementManager(runtime);
+runtime.reportStatus = message => { status.textContent = message; };
 
 let activeCompanion;
 let placementMode = false;
