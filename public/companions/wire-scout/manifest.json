@@ -1,0 +1,36 @@
+{
+  "id": "wire-scout",
+  "name": "Wire Scout",
+  "runtime": "wireframe-humanoid",
+  "version": "1.0.0",
+  "description": "Smaller amber companion with an extra cheer pose, showing how a package can add its own poses.",
+  "appearance": {
+    "color": "#ffb347",
+    "highlightColor": "#ffffff",
+    "eyeColor": "#7cf5ff",
+    "height": 1.35,
+    "build": 0.9
+  },
+  "poseLibrary": "../poses/humanoid.json",
+  "defaultPose": "sit",
+  "poses": {
+    "cheer": {
+      "label": "Cheer",
+      "joints": {
+        "lUpperArm": [0, 0, 150], "rUpperArm": [0, 0, -150],
+        "lForearm": [0, 0, 15], "rForearm": [0, 0, -15]
+      },
+      "animate": {
+        "lUpperArm": { "axis": "z", "amplitude": 12, "speed": 5 },
+        "rUpperArm": { "axis": "z", "amplitude": -12, "speed": 5 }
+      }
+    }
+  },
+  "poseOrder": ["sit", "sit-wave", "sit-relaxed", "stand", "wave", "cheer", "point", "arms-crossed", "think", "relaxed", "lie"],
+  "behaviours": {
+    "lookAtUser": true,
+    "headYawLimit": 80,
+    "headPitchLimit": 45,
+    "breathing": true
+  }
+}

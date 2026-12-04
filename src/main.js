@@ -1,99 +1,127 @@
-import * as THREE from 'three';
-import { createRuntime } from './runtime/Runtime.js';
+import { createRuntime } from './core/Runtime.js';
+import { DesktopPreview } from './core/DesktopPreview.js';
+import { CompanionLibrary } from './companions/CompanionLibrary.js';
 import { CompanionManager } from './companions/CompanionManager.js';
-import { loadCompanion } from './companions/CompanionLoader.js';
-import { PlacementManager } from './spatial/PlacementManager.js';
+import { XRInput } from './input/XRInput.js';
+import { Interaction } from './interaction/Interaction.js';
+import { WristHud } from './ui/WristHud.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import './style.css';
 
-const status = document.querySelector('#status');
-const enterButton = document.querySelector('#enter-ar');
-const placeButton = document.querySelector('#place-mode');
-const saveButton = document.querySelector('#save-place');
-const resetButton = document.querySelector('#reset-place');
+const $ = selector => document.querySelector(selector);
+const ui = {
+  status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
+  add: $('#add'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+};
 
+const runtime = createRuntime($('#app'));
 const storage = new StorageManager();
-const runtime = createRuntime(document.body);
-const companions = new CompanionManager(runtime.scene);
-const placement = new PlacementManager(runtime);
-runtime.reportStatus = message => { status.textContent = message; };
+// public/ is copied to the site root by Vite, so this works on GitHub Pages too.
+const library = new CompanionLibrary(`${import.meta.env.BASE_URL}companions/`);
+const companions = new CompanionManager(runtime.scene, library, storage);
+const input = new XRInput(runtime);
+const hud = new WristHud(runtime, input);
 
-let activeCompanion;
-let placementMode = false;
-let sessionStarting = false;
-
-// Do not wait for isSessionSupported() here. On some Quest Browser versions
-// that query can stall; requestSession must be attempted directly from the
-// user's button gesture, as in the working Slideways Pocket Garage app.
-function initialise() {
-  status.textContent = navigator.xr
-    ? 'Ready. Select Enter mixed reality on your Quest.'
-    : 'WebXR is not exposed in this browser. Open this site in Meta Quest Browser.';
-  enterButton.disabled = false;
+function report(message) {
+  ui.status.textContent = message;
+  hud.set({ message });
 }
-enterButton.addEventListener('click', async () => {
-  if (sessionStarting) return;
+const interaction = new Interaction({ runtime, input, companions, library, hud, report });
+const preview = new DesktopPreview(runtime, interaction, companions);
+// Handy for debugging in the browser console and for automated tests.
+window.mrHouse = { runtime, library, companions, input, interaction, preview };
+
+function refreshUi() {
+  const selected = companions.selected;
+  ui.companions.replaceChildren(...companions.items.map((item, i) => new Option(`${i + 1}. ${item.name}`, i, false, item === selected)));
+  ui.poses.replaceChildren(...(selected?.poseOrder ?? []).map(key => new Option(selected.poses[key].label ?? key, key, false, key === selected.poseKey)));
+  ui.poses.disabled = ui.remove.disabled = ui.swap.disabled = !selected;
+  hud.set({
+    title: selected ? selected.name : 'MR House',
+    subtitle: selected ? `Pose: ${selected.poseLabel}  ·  ${companions.items.length} in room` : 'No companion selected'
+  });
+}
+companions.onChange(refreshUi);
+
+ui.companions.addEventListener('change', () => companions.select(companions.items[+ui.companions.value]));
+ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
+ui.add.addEventListener('click', () => interaction.addCompanion());
+ui.remove.addEventListener('click', () => interaction.removeCompanion());
+ui.swap.addEventListener('click', () => interaction.swapCompanion());
+ui.reset.addEventListener('click', () => {
+  companions.clear();
+  storage.remove('layout');
+  spawnDefault();
+  report('Room reset.');
+});
+
+function spawnDefault() {
+  const first = library.packages[0];
+  const companion = companions.add(first.id, { position: [0, 0, -1.5] });
+  companion.faceTowards(runtime.getViewerPosition());
+  companions.changed('add');
+}
+
+let sessionStarting = false;
+ui.enter.addEventListener('click', async () => {
+  if (sessionStarting || runtime.presenting) return;
   sessionStarting = true;
-  enterButton.disabled = true;
+  ui.enter.disabled = true;
   try {
-    status.textContent = 'Requesting mixed reality session…';
-    const session = await runtime.enterAR();
-    await placement.start(session);
-    activeCompanion = await loadCompanion(`${import.meta.env.BASE_URL}companions/starter-human/manifest.json`, runtime);
-    companions.add(activeCompanion);
-    runtime.activeCompanion = activeCompanion;
-    const saved = await storage.get('starter-human-placement');
-    if (saved?.position) {
-      activeCompanion.root.position.fromArray(saved.position);
-      activeCompanion.root.quaternion.fromArray(saved.quaternion);
-      status.textContent = 'Restored saved local placement. Persistent anchor restoration will be added in the next milestone.';
-    } else {
-      status.textContent = 'Point at a surface and select to place your companion.';
-      placementMode = true;
-      placement.enabled = true;
-    }
-    placeButton.disabled = false;
-    saveButton.disabled = false;
-    resetButton.disabled = false;
-    placeButton.textContent = placementMode ? 'Placement active' : 'Move companion';
+    report('Requesting mixed reality session…');
+    await runtime.enterAR();
   } catch (error) {
     console.error(error);
-    status.textContent = `Could not start MR: ${error?.message || error}`;
+    report(`Could not start mixed reality: ${error?.message ?? error}`);
   } finally {
     sessionStarting = false;
-    enterButton.disabled = !!runtime.renderer.xr.isPresenting;
+    ui.enter.disabled = runtime.presenting;
   }
 });
 
-placeButton.addEventListener('click', () => {
-  placementMode = !placementMode;
-  placement.enabled = placementMode;
-  placeButton.textContent = placementMode ? 'Placement active' : 'Move companion';
-  status.textContent = placementMode ? 'Point at a surface and select to move the companion.' : 'Companion placement locked.';
-});
-saveButton.addEventListener('click', async () => {
-  if (!activeCompanion) return;
-  await storage.set('starter-human-placement', {
-    position: activeCompanion.root.position.toArray(),
-    quaternion: activeCompanion.root.quaternion.toArray()
-  });
-  status.textContent = 'Saved a session-local placement snapshot. Spatial-anchor persistence is a follow-up task.';
-});
-resetButton.addEventListener('click', () => {
-  if (!activeCompanion) return;
-  activeCompanion.root.position.set(0, 0, -1.5);
-  activeCompanion.root.rotation.set(0, Math.PI, 0);
-  placement.enabled = true;
-  placementMode = true;
-  placeButton.textContent = 'Placement active';
-});
-runtime.onFrame((frame, time, delta) => {
-  if (activeCompanion) activeCompanion.update(delta, runtime.getViewerPosition());
-  placement.update(frame, activeCompanion, placementMode);
+let placeInFrontOnFirstFrame = false;
+runtime.onSessionStart(session => {
+  input.attachSession(session);
+  preview.setActive(false);
+  // The saved layout is relative to where this session's floor origin is;
+  // until spatial anchors are added, a fresh room starts with one companion
+  // in front of you.
+  placeInFrontOnFirstFrame = !companions.items.length;
+  report('Mixed reality active. Aim at the floor or sofa and pull the trigger to place your companion.');
 });
 runtime.onSessionEnd(() => {
-  status.textContent = 'Mixed reality session ended. Re-enter to continue.';
-  enterButton.disabled = false;
-  placeButton.disabled = saveButton.disabled = resetButton.disabled = true;
+  input.detachSession();
+  preview.setActive(true);
+  ui.enter.disabled = false;
+  report('Mixed reality session ended.');
 });
-initialise();
+
+runtime.onFrame((delta, frame) => {
+  if (runtime.presenting) {
+    input.update(frame);
+    if (placeInFrontOnFirstFrame && frame) {
+      placeInFrontOnFirstFrame = false;
+      interaction.addCompanion();
+    }
+    interaction.update(delta);
+  } else {
+    preview.update();
+  }
+  companions.update(delta, runtime.getViewerPosition());
+  hud.update(runtime.presenting);
+});
+
+(async function start() {
+  try {
+    await library.load();
+    if (library.errors.length) console.warn('Some companion packages failed to load:', library.errors);
+    if (!companions.restore(storage.get('layout'))) spawnDefault();
+    refreshUi();
+    report(navigator.xr
+      ? 'Ready. On Quest, press Enter mixed reality. Here you can preview: click the floor or sofa to place.'
+      : 'Desktop preview (no WebXR here). Open this page in Meta Quest Browser for mixed reality.');
+  } catch (error) {
+    console.error(error);
+    report(`Could not load companions: ${error.message}`);
+  }
+})();

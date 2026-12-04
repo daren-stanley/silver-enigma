@@ -1,10 +1,13 @@
+const PREFIX = 'mr-house:';
+
 export class StorageManager {
-  async get(key) {
-    try { return JSON.parse(localStorage.getItem(`mr-house:${key}`)); }
+  get(key) {
+    try { return JSON.parse(localStorage.getItem(PREFIX + key)); }
     catch { return null; }
   }
-  async set(key, value) {
-    localStorage.setItem(`mr-house:${key}`, JSON.stringify(value));
+  set(key, value) {
+    try { localStorage.setItem(PREFIX + key, JSON.stringify(value)); }
+    catch (error) { console.warn('Could not save', key, error); }
   }
-  async remove(key) { localStorage.removeItem(`mr-house:${key}`); }
+  remove(key) { localStorage.removeItem(PREFIX + key); }
 }

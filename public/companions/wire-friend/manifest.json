@@ -1,0 +1,22 @@
+{
+  "id": "wire-friend",
+  "name": "Wire Friend",
+  "runtime": "wireframe-humanoid",
+  "version": "1.0.0",
+  "description": "Adult-sized cyan wireframe companion.",
+  "appearance": {
+    "color": "#38e8ff",
+    "highlightColor": "#ffffff",
+    "eyeColor": "#ffe066",
+    "height": 1.75,
+    "build": 1.0
+  },
+  "poseLibrary": "../poses/humanoid.json",
+  "defaultPose": "stand",
+  "behaviours": {
+    "lookAtUser": true,
+    "headYawLimit": 75,
+    "headPitchLimit": 40,
+    "breathing": true
+  }
+}

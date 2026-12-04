@@ -1,13 +1,19 @@
 {
   "name": "mr-house-companions",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
-    "preview": "vite preview --host 0.0.0.0"
+    "preview": "vite preview --host 0.0.0.0",
+    "test:xr": "vite build && node tests/xr-controls.mjs"
   },
-  "dependencies": { "three": "0.170.0" },
-  "devDependencies": { "vite": "^7.1.0" }
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "iwer": "^2.9.2",
+    "vite": "^7.1.0"
+  }
 }
