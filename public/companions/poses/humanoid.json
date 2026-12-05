@@ -1,0 +1,125 @@
+{
+  "_comment": "Shared pose library for wireframe-humanoid companions. Angles are degrees [x, y, z] per joint (Euler order YXZ). The figure faces +Z; its left side is +X. Negative x swings a limb forward. 'seated' poses put the hips on the surface the companion was placed on and bend the legs down to the floor automatically.",
+  "order": ["stand", "wave", "point", "arms-crossed", "think", "relaxed", "sit", "sit-wave", "sit-relaxed", "lie"],
+  "poses": {
+    "stand": {
+      "label": "Stand",
+      "joints": {
+        "lUpperArm": [0, 0, 7],
+        "rUpperArm": [0, 0, -7],
+        "lForearm": [-12, 0, 0],
+        "rForearm": [-12, 0, 0]
+      }
+    },
+    "wave": {
+      "label": "Wave",
+      "joints": {
+        "lUpperArm": [0, 0, 7],
+        "lForearm": [-12, 0, 0],
+        "rUpperArm": [0, 0, -95],
+        "rForearm": [0, 0, -70]
+      },
+      "animate": {
+        "rForearm": {"axis": "z", "amplitude": 22, "speed": 7}
+      }
+    },
+    "point": {
+      "label": "Point",
+      "joints": {
+        "lUpperArm": [0, 0, 7],
+        "lForearm": [-12, 0, 0],
+        "rUpperArm": [-85, 0, -4],
+        "rForearm": [-5, 0, 0],
+        "spine": [0, -8, 0]
+      }
+    },
+    "arms-crossed": {
+      "label": "Arms crossed",
+      "joints": {
+        "lUpperArm": [-18, 0, 14],
+        "rUpperArm": [-22, 0, -14],
+        "lForearm": [-100, -80, 0],
+        "rForearm": [-95, 80, 0]
+      }
+    },
+    "think": {
+      "label": "Thinking",
+      "lookWeight": 0.6,
+      "joints": {
+        "lUpperArm": [-18, 0, 12],
+        "lForearm": [-100, -80, 0],
+        "rUpperArm": [-30, 0, -12],
+        "rForearm": [-140, 35, 0],
+        "neck": [12, 0, 0]
+      }
+    },
+    "relaxed": {
+      "label": "Relaxed",
+      "hipsHeight": 0.94,
+      "joints": {
+        "hips": [0, 8, 3],
+        "spine": [0, -6, -4],
+        "lThigh": [-14, 0, 0],
+        "lShin": [28, 0, 0],
+        "lFoot": [-14, 0, 0],
+        "rThigh": [0, 0, -3],
+        "lUpperArm": [6, 0, 9],
+        "rUpperArm": [6, 0, -9],
+        "lForearm": [-28, 0, -4],
+        "rForearm": [-28, 0, 4]
+      }
+    },
+    "sit": {
+      "label": "Sit",
+      "seated": true,
+      "joints": {
+        "spine": [-6, 0, 0],
+        "lUpperArm": [-25, 0, 6],
+        "rUpperArm": [-25, 0, -6],
+        "lForearm": [-35, -15, 0],
+        "rForearm": [-35, 15, 0]
+      }
+    },
+    "sit-wave": {
+      "label": "Sit & wave",
+      "seated": true,
+      "joints": {
+        "spine": [-6, 0, 0],
+        "lUpperArm": [-25, 0, 6],
+        "lForearm": [-35, -15, 0],
+        "rUpperArm": [0, 0, -95],
+        "rForearm": [0, 0, -70]
+      },
+      "animate": {
+        "rForearm": {"axis": "z", "amplitude": 22, "speed": 7}
+      }
+    },
+    "sit-relaxed": {
+      "label": "Sit back",
+      "seated": true,
+      "seatDepth": 0.6,
+      "joints": {
+        "spine": [-22, 0, 0],
+        "neck": [14, 0, 0],
+        "lUpperArm": [-5, 0, 22],
+        "rUpperArm": [-5, 0, -22],
+        "lForearm": [-30, 0, 0],
+        "rForearm": [-30, 0, 0]
+      }
+    },
+    "lie": {
+      "label": "Lie down",
+      "hipsHeight": 0.11,
+      "lookWeight": 0.5,
+      "joints": {
+        "hips": [-90, 0, 0],
+        "lUpperArm": [0, 0, 12],
+        "rUpperArm": [0, 0, -12],
+        "lForearm": [-10, 0, 0],
+        "rForearm": [-10, 0, 0],
+        "lThigh": [-4, 0, 3],
+        "lShin": [6, 0, 0]
+      }
+    }
+  }
+}

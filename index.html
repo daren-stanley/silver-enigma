@@ -3,22 +3,46 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
-  <meta name="theme-color" content="#111827">
+  <meta name="theme-color" content="#0b1020">
   <title>MR House Companions</title>
 </head>
 <body>
   <main id="app">
     <section id="panel">
       <h1>MR House</h1>
-      <p>Quest 3S companion prototype</p>
-      <button id="enter-ar">Enter mixed reality</button>
-      <button id="place-mode" disabled>Place companion</button>
-      <button id="save-place" disabled>Save placement</button>
-      <button id="reset-place" disabled>Reset placement</button>
-      <p id="status">Checking WebXR support…</p>
-      <small>Use a controller trigger or hand pointer to place the companion on a detected surface.</small>
+      <p class="lede">Wireframe companions for your room · Quest 3 / 3S</p>
+      <button id="enter-ar" class="primary">Enter mixed reality</button>
+      <p id="status" role="status">Loading companions…</p>
+
+      <div class="group">
+        <label for="companion-list">Selected companion</label>
+        <div class="row">
+          <select id="companion-list"></select>
+          <button id="swap" title="Swap to the next companion package">Swap</button>
+        </div>
+        <label for="pose-list">Pose</label>
+        <select id="pose-list"></select>
+        <div class="row">
+          <button id="add">Add companion</button>
+          <button id="remove">Remove</button>
+          <button id="reset">Reset room</button>
+        </div>
+      </div>
+
+      <details>
+        <summary>Controls in the headset</summary>
+        <ul>
+          <li><b>Trigger</b>: aim at the floor/sofa to place; aim at a companion to select it, again to change pose</li>
+          <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
+          <li><b>Thumbstick</b>: turn the selected companion</li>
+          <li><b>A / B</b>: next / previous pose</li>
+          <li><b>X</b>: add a companion · <b>Y</b>: swap its character</li>
+          <li><b>Right stick click</b>: face me · <b>Left stick click</b>: hide panel</li>
+          <li>Hands: pinch acts as trigger</li>
+        </ul>
+        <p class="hint">On the desktop preview: click the floor, sofa or sill to place; click a companion to select / change pose; drag to orbit.</p>
+      </details>
     </section>
-    <div id="reticle" aria-hidden="true"></div>
   </main>
   <script type="module" src="/src/main.js"></script>
 </body>

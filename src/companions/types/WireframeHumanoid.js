@@ -1,0 +1,351 @@
+import * as THREE from 'three';
+
+/**
+ * Procedural wireframe humanoid companion.
+ *
+ * Everything that makes one companion different from another (colour, height,
+ * poses, head-tracking limits) comes from its package manifest under
+ * public/companions/<id>/. This class only knows how to build a skeleton,
+ * blend between poses, bend the legs for seated poses and turn the head
+ * towards the viewer.
+ *
+ * Conventions: the figure faces +Z, its left side is +X, limbs hang along -Y.
+ * Pose angles are degrees [x, y, z], Euler order YXZ, relative to rest.
+ */
+
+const DEG = Math.PI / 180;
+const EULER_ORDER = 'YXZ';
+
+// Rest skeleton for a 1.75 m figure: [name, parent, offset from parent joint].
+const SKELETON = [
+  ['hips', null, [0, 0.95, 0]],
+  ['spine', 'hips', [0, 0.08, 0]],
+  ['neck', 'spine', [0, 0.45, 0]],
+  ['head', 'neck', [0, 0.1, 0]],
+  ['lUpperArm', 'spine', [0.19, 0.4, 0]],
+  ['lForearm', 'lUpperArm', [0, -0.29, 0]],
+  ['lHand', 'lForearm', [0, -0.26, 0]],
+  ['rUpperArm', 'spine', [-0.19, 0.4, 0]],
+  ['rForearm', 'rUpperArm', [0, -0.29, 0]],
+  ['rHand', 'rForearm', [0, -0.26, 0]],
+  ['lThigh', 'hips', [0.1, -0.05, 0]],
+  ['lShin', 'lThigh', [0, -0.43, 0]],
+  ['lFoot', 'lShin', [0, -0.42, 0]],
+  ['rThigh', 'hips', [-0.1, -0.05, 0]],
+  ['rShin', 'rThigh', [0, -0.43, 0]],
+  ['rFoot', 'rShin', [0, -0.42, 0]]
+];
+const BASE_HEIGHT = 1.75;
+const STAND_HIPS = 0.95;
+const THIGH = 0.43;
+const SHIN = 0.42;
+const ANKLE = 0.05;
+const SEAT_OFFSET = 0.1; // hips joint height above the seat surface
+
+export class WireframeHumanoid {
+  constructor(pkg, options = {}) {
+    this.package = pkg;
+    this.manifest = pkg.manifest;
+    this.packageId = pkg.id;
+    this.name = pkg.manifest.name ?? pkg.id;
+    this.instanceId = options.instanceId ?? `${pkg.id}-${Math.random().toString(36).slice(2, 8)}`;
+    this.poses = pkg.poses;
+    this.poseOrder = pkg.poseOrder;
+
+    const look = this.manifest.appearance ?? {};
+    this.height = look.height ?? BASE_HEIGHT;
+    this.scale = this.height / BASE_HEIGHT;
+    this.build = look.build ?? 1;
+    this.color = new THREE.Color(look.color ?? '#38e8ff');
+    this.highlightColor = new THREE.Color(look.highlightColor ?? '#ffffff');
+    this.eyeColor = new THREE.Color(look.eyeColor ?? '#ffe066');
+
+    const behaviours = this.manifest.behaviours ?? {};
+    this.lookAtUser = behaviours.lookAtUser !== false;
+    this.headYawLimit = (behaviours.headYawLimit ?? 75) * DEG;
+    this.headPitchLimit = (behaviours.headPitchLimit ?? 40) * DEG;
+    this.breathing = behaviours.breathing !== false;
+
+    this.root = new THREE.Group();
+    this.root.name = `companion:${this.instanceId}`;
+    this.root.userData.companion = this;
+    this.figure = new THREE.Group();
+    this.figure.scale.setScalar(this.scale);
+    this.root.add(this.figure);
+
+    this.joints = {};
+    this._current = {};
+    this._target = {};
+    this._clock = Math.random() * 10;
+    this._look = { yaw: 0, pitch: 0 };
+    this._hipsY = STAND_HIPS;
+    this.selected = false;
+
+    this.lineMaterial = new THREE.LineBasicMaterial({ color: this.color, transparent: true, opacity: 0.9 });
+    this.jointMaterial = new THREE.MeshBasicMaterial({ color: this.color, wireframe: true });
+    this._buildSkeleton();
+    this._buildGroundRing();
+    this._buildHitProxy();
+
+    this.poseKey = null;
+    this.setPose(options.pose ?? this.manifest.defaultPose ?? this.poseOrder[0], true);
+  }
+
+  // ---------------------------------------------------------------- build --
+  _wire(geometry) {
+    const lines = new THREE.LineSegments(new THREE.WireframeGeometry(geometry), this.lineMaterial);
+    geometry.dispose();
+    return lines;
+  }
+
+  _segment(parent, length, radius, { sx = 1, sz = 1, up = false } = {}) {
+    const mesh = this._wire(new THREE.CapsuleGeometry(radius, Math.max(0.01, length - radius * 2), 2, 6));
+    mesh.position.y = up ? length / 2 : -length / 2;
+    mesh.scale.set(sx, 1, sz);
+    parent.add(mesh);
+    return mesh;
+  }
+
+  _buildSkeleton() {
+    for (const [name, parent, offset] of SKELETON) {
+      const joint = new THREE.Group();
+      joint.name = name;
+      joint.rotation.order = EULER_ORDER;
+      joint.position.fromArray(offset);
+      joint.userData.rest = joint.position.clone();
+      (parent ? this.joints[parent] : this.figure).add(joint);
+      this.joints[name] = joint;
+      this._current[name] = new THREE.Quaternion();
+      this._target[name] = new THREE.Quaternion();
+      if (!['hips', 'head'].includes(name)) {
+        const knuckle = new THREE.Mesh(new THREE.OctahedronGeometry(0.022), this.jointMaterial);
+        joint.add(knuckle);
+      }
+    }
+    const b = this.build;
+    const j = this.joints;
+    // Pelvis and torso
+    const pelvis = this._wire(new THREE.BoxGeometry(0.3 * b, 0.14, 0.18 * b, 2, 1, 1));
+    pelvis.position.y = 0.0;
+    j.hips.add(pelvis);
+    this._segment(j.spine, 0.46, 0.14, { sx: 1.35 * b, sz: 0.75 * b, up: true });
+    this._segment(j.neck, 0.12, 0.035, { up: true });
+    // Head with eyes + nose so facing direction reads clearly in passthrough
+    const head = this._wire(new THREE.IcosahedronGeometry(0.11, 1));
+    head.scale.set(0.9, 1.1, 0.95);
+    head.position.y = 0.09;
+    j.head.add(head);
+    const eyeMaterial = new THREE.MeshBasicMaterial({ color: this.eyeColor });
+    this.eyeMaterial = eyeMaterial;
+    for (const side of [-1, 1]) {
+      const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), eyeMaterial);
+      eye.position.set(side * 0.038, 0.11, 0.095);
+      j.head.add(eye);
+    }
+    const nose = new THREE.Line(
+      new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.09, 0.1), new THREE.Vector3(0, 0.06, 0.125)]),
+      this.lineMaterial
+    );
+    j.head.add(nose);
+    // Limbs
+    for (const s of ['l', 'r']) {
+      this._segment(j[`${s}UpperArm`], 0.29, 0.045 * b);
+      this._segment(j[`${s}Forearm`], 0.26, 0.038 * b);
+      const hand = this._wire(new THREE.BoxGeometry(0.05, 0.09, 0.025));
+      hand.position.y = -0.05;
+      j[`${s}Hand`].add(hand);
+      this._segment(j[`${s}Thigh`], THIGH, 0.065 * b);
+      this._segment(j[`${s}Shin`], SHIN, 0.05 * b);
+      const foot = this._wire(new THREE.BoxGeometry(0.08, 0.05, 0.22, 1, 1, 2));
+      foot.position.set(0, -ANKLE / 2, 0.05);
+      j[`${s}Foot`].add(foot);
+    }
+  }
+
+  _buildGroundRing() {
+    this.ring = new THREE.Mesh(
+      new THREE.RingGeometry(0.18, 0.24, 40),
+      new THREE.MeshBasicMaterial({ color: this.color, transparent: true, opacity: 0.35, side: THREE.DoubleSide, depthWrite: false })
+    );
+    this.ring.rotation.x = -Math.PI / 2;
+    this.ring.position.y = 0.005;
+    this.root.add(this.ring);
+  }
+
+  _buildHitProxy() {
+    // Invisible box resized every frame around the joints; controllers ray-cast
+    // against it to point at / grab the companion.
+    this.hitProxy = new THREE.Mesh(
+      new THREE.BoxGeometry(1, 1, 1),
+      new THREE.MeshBasicMaterial({ visible: false })
+    );
+    this.hitProxy.userData.companion = this;
+    this.root.add(this.hitProxy);
+    this._box = new THREE.Box3();
+    this._tmp = new THREE.Vector3();
+  }
+
+  // ---------------------------------------------------------------- poses --
+  get pose() { return this.poses[this.poseKey]; }
+  get poseLabel() { return this.pose?.label ?? this.poseKey; }
+
+  setPose(key, immediate = false) {
+    if (!this.poses[key]) key = this.poseOrder[0];
+    this.poseKey = key;
+    this._applyPoseTargets(0);
+    if (immediate) {
+      for (const name in this._target) this._current[name].copy(this._target[name]);
+      this._hipsY = this._targetHipsY();
+      this._writeJoints();
+    }
+    return key;
+  }
+
+  cyclePose(step = 1) {
+    const order = this.poseOrder;
+    const index = order.indexOf(this.poseKey);
+    const next = order[(index + step + order.length) % order.length];
+    return this.setPose(next);
+  }
+
+  get seatHeight() {
+    // Height of the surface the companion is on, in figure units. The XR
+    // reference space is local-floor, so world y == height above the floor.
+    this.root.updateWorldMatrix(true, false);
+    const y = this._tmp.setFromMatrixPosition(this.root.matrixWorld).y;
+    return Math.max(0, y) / this.scale;
+  }
+
+  _targetHipsY() {
+    const pose = this.pose;
+    if (pose?.seated) return SEAT_OFFSET;
+    return pose?.hipsHeight ?? STAND_HIPS;
+  }
+
+  _applyPoseTargets(time) {
+    const pose = this.pose ?? {};
+    const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
+    for (const name in this._target) {
+      const angles = pose.joints?.[name] ?? [0, 0, 0];
+      euler.set(angles[0] * DEG, angles[1] * DEG, angles[2] * DEG, EULER_ORDER);
+      const anim = pose.animate?.[name];
+      if (anim) {
+        const wobble = Math.sin(time * (anim.speed ?? 4)) * (anim.amplitude ?? 15) * DEG;
+        euler[anim.axis ?? 'z'] += wobble;
+      }
+      if (name === 'spine' && this.breathing) euler.x += Math.sin(time * 1.6) * 1.2 * DEG;
+      this._target[name].setFromEuler(euler);
+    }
+    if (pose.seated) this._solveSeatedLegs(pose);
+  }
+
+  /** Two-bone IK in the sagittal plane: hips on the seat, feet on the floor. */
+  _solveSeatedLegs(pose) {
+    const seat = this.seatHeight;
+    const hipJointY = SEAT_OFFSET - 0.05;
+    const targetY = -seat + ANKLE - hipJointY; // relative to hip joint
+    let forward = pose.seatDepth ?? 0.45;
+    forward = THREE.MathUtils.clamp(forward + (0.42 - seat) * 1.2, 0.3, 0.85);
+    const d = Math.min(Math.hypot(forward, targetY), THIGH + SHIN - 0.001);
+    const phi = Math.atan2(forward, -targetY); // angle from straight down, forward positive
+    const cosA = (THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d);
+    const cosB = (THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN);
+    const alpha = Math.acos(THREE.MathUtils.clamp(cosA, -1, 1));
+    const beta = Math.acos(THREE.MathUtils.clamp(cosB, -1, 1));
+    const thigh = -(phi + alpha);
+    const knee = Math.PI - beta;
+    const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
+    for (const [s, splay] of [['l', 1], ['r', -1]]) {
+      euler.set(thigh, 0, splay * 5 * DEG, EULER_ORDER);
+      this._target[`${s}Thigh`].setFromEuler(euler);
+      euler.set(knee, 0, 0, EULER_ORDER);
+      this._target[`${s}Shin`].setFromEuler(euler);
+      euler.set(-(thigh + knee), 0, 0, EULER_ORDER);
+      this._target[`${s}Foot`].setFromEuler(euler);
+    }
+  }
+
+  _writeJoints() {
+    for (const name in this._current) this.joints[name].quaternion.copy(this._current[name]);
+    this.joints.hips.position.y = this._hipsY;
+  }
+
+  // ----------------------------------------------------------- per frame --
+  update(delta, viewerPosition) {
+    this._clock += delta;
+    this._applyPoseTargets(this._clock);
+    const blend = 1 - Math.exp(-9 * delta);
+    for (const name in this._current) this._current[name].slerp(this._target[name], blend);
+    this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
+    this._writeJoints();
+    if (viewerPosition && this.lookAtUser) this._lookAt(viewerPosition, delta);
+    this._updateHitProxy();
+    if (this.selected) {
+      const pulse = 0.55 + 0.45 * Math.sin(this._clock * 5);
+      this.lineMaterial.color.copy(this.color).lerp(this.highlightColor, pulse * 0.6);
+      this.ring.material.opacity = 0.45 + pulse * 0.4;
+    }
+  }
+
+  _lookAt(viewer, delta) {
+    const neck = this.joints.neck;
+    const parent = neck.parent;
+    parent.updateWorldMatrix(true, false);
+    const local = parent.worldToLocal(this._tmp.copy(viewer)).sub(neck.position);
+    local.y -= 0.12; // eyes sit above the neck joint
+    let yaw = Math.atan2(local.x, local.z);
+    let pitch = -Math.atan2(local.y, Math.hypot(local.x, local.z));
+    const weight = this.pose?.lookWeight ?? 1;
+    // Beyond the neck's reach, ease back to centre instead of snapping.
+    if (Math.abs(yaw) > this.headYawLimit + 0.6) { yaw = 0; pitch = 0; }
+    yaw = THREE.MathUtils.clamp(yaw, -this.headYawLimit, this.headYawLimit) * weight;
+    pitch = THREE.MathUtils.clamp(pitch, -this.headPitchLimit, this.headPitchLimit) * weight;
+    this._look.yaw = THREE.MathUtils.damp(this._look.yaw, yaw, 5, delta);
+    this._look.pitch = THREE.MathUtils.damp(this._look.pitch, pitch, 5, delta);
+    const lookQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(this._look.pitch, this._look.yaw, 0, EULER_ORDER));
+    neck.quaternion.premultiply(lookQ);
+  }
+
+  _updateHitProxy() {
+    this.root.updateWorldMatrix(true, true);
+    this._box.makeEmpty();
+    for (const name in this.joints) {
+      this.joints[name].getWorldPosition(this._tmp);
+      this._box.expandByPoint(this.root.worldToLocal(this._tmp));
+    }
+    this._box.expandByScalar(0.14 * this.scale);
+    this._box.min.y = Math.min(this._box.min.y, 0);
+    this._box.getCenter(this.hitProxy.position);
+    this._box.getSize(this.hitProxy.scale);
+  }
+
+  setSelected(selected) {
+    this.selected = selected;
+    if (!selected) {
+      this.lineMaterial.color.copy(this.color);
+      this.ring.material.opacity = 0.35;
+    }
+  }
+
+  /** Yaw so the companion faces a world-space point. */
+  faceTowards(point) {
+    const p = this.root.position;
+    this.root.rotation.set(0, Math.atan2(point.x - p.x, point.z - p.z), 0);
+  }
+
+  serialize() {
+    return {
+      packageId: this.packageId,
+      position: this.root.position.toArray().map(v => +v.toFixed(4)),
+      yaw: +this.root.rotation.y.toFixed(4),
+      pose: this.poseKey
+    };
+  }
+
+  dispose() {
+    this.root.traverse(obj => {
+      obj.geometry?.dispose();
+      if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(m => m.dispose());
+    });
+  }
+}

@@ -1,0 +1,4 @@
+{
+  "_comment": "Companion packages available to the app. To add a companion, create a folder next to this file with a manifest.json and add the folder name here. No code changes needed.",
+  "companions": ["wire-friend", "wire-scout"]
+}

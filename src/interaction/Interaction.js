@@ -1,0 +1,210 @@
+import * as THREE from 'three';
+
+const MAX_COMPANIONS = 6;
+const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
+const SEAT_MAX = 0.85;
+const FLOOR_SNAP = 0.12;
+
+/**
+ * Turns controller input into companion actions.
+ *
+ *   Trigger / pinch   aim at a surface: move the selected companion there
+ *                     aim at a companion: select it (again: next pose)
+ *   Grip (hold)       grab the companion you aim at and carry it;
+ *                     thumbstick up/down pushes/pulls, left/right turns it
+ *   Thumbstick L/R    turn the selected companion
+ *   A / B             next / previous pose (right controller)
+ *   X                 add another companion (left controller)
+ *   Y                 swap the selected companion's package (left controller)
+ *   Left stick click  show / hide the wrist panel
+ *   Right stick click turn the selected companion to face you
+ */
+export class Interaction {
+  constructor({ runtime, input, companions, library, hud, report }) {
+    this.runtime = runtime;
+    this.input = input;
+    this.companions = companions;
+    this.library = library;
+    this.hud = hud;
+    this.report = report;
+    this.grabs = new Map(); // hand -> grab state
+    this._dirty = false;
+    this._sinceSave = 0;
+
+    input.raycastTargets = () => companions.hitTargets();
+    input.on('press', (hand, button) => this.press(hand, button));
+    input.on('release', (hand, button) => this.release(hand, button));
+  }
+
+  press(hand, button) {
+    const left = hand.handedness === 'left';
+    switch (button) {
+      case 'trigger': return this.trigger(hand);
+      case 'grip': return this.startGrab(hand);
+      case 'primary': return left ? this.addCompanion() : this.cyclePose(1);
+      case 'secondary': return left ? this.swapCompanion() : this.cyclePose(-1);
+      case 'stick': return left ? this.hud?.toggle() : this.faceMe();
+    }
+  }
+
+  release(hand, button) {
+    if (button === 'grip') this.endGrab(hand);
+  }
+
+  // -------------------------------------------------------------- actions --
+  trigger(hand) {
+    const selected = this.companions.selected;
+    if (hand.companion) {
+      if (hand.companion !== selected) {
+        this.companions.select(hand.companion);
+        return this.report(`Selected ${hand.companion.name}. Trigger again to change pose.`);
+      }
+      return this.cyclePose(1);
+    }
+    if (!hand.surface) return this.report('Nothing to place on. Aim at the floor, sofa or a table.');
+    if (!hand.surface.horizontal) return this.report('That surface is too steep. Aim at a floor, seat or table.');
+    this.placeAt(hand.surface.point);
+  }
+
+  placeAt(point, companion = this.companions.selected) {
+    if (!companion) {
+      if (this.companions.items.length >= MAX_COMPANIONS) return;
+      companion = this.companions.add(this._nextPackageId());
+    }
+    companion.root.position.copy(point);
+    if (companion.root.position.y < FLOOR_SNAP) companion.root.position.y = 0;
+    companion.faceTowards(this.runtime.getViewerPosition());
+    const where = this._settle(companion);
+    this.companions.changed('place');
+    this.report(`${companion.name} placed ${where} — ${companion.poseLabel}.`);
+    return companion;
+  }
+
+  addCompanion() {
+    if (this.companions.items.length >= MAX_COMPANIONS) return this.report(`That's the maximum of ${MAX_COMPANIONS} companions.`);
+    const viewer = this.runtime.getViewerPosition().clone();
+    const forward = this.runtime.getViewerForward();
+    const side = new THREE.Vector3(-forward.z, 0, forward.x).multiplyScalar((this.companions.items.length % 3 - 1) * 0.7);
+    const position = viewer.addScaledVector(forward, 1.6).add(side).setY(0);
+    const companion = this.companions.add(this._nextPackageId(), { position: position.toArray() });
+    companion.faceTowards(this.runtime.getViewerPosition());
+    this._settle(companion);
+    this.companions.changed('add');
+    this.report(`Added ${companion.name}. Aim and pull the trigger to place them.`);
+    return companion;
+  }
+
+  swapCompanion() {
+    const current = this.companions.selected;
+    if (!current) return this.report('Select a companion first.');
+    if (this.library.packages.length < 2) return this.report('Only one companion package is installed.');
+    const next = this.companions.swap(current);
+    this.report(`Swapped to ${next.name}.`);
+  }
+
+  removeCompanion() {
+    const current = this.companions.selected;
+    if (!current) return;
+    this.companions.remove(current);
+    this.report(`Removed ${current.name}.`);
+  }
+
+  cyclePose(step) {
+    const companion = this.companions.selected;
+    if (!companion) return this.report('Place or select a companion first.');
+    companion.cyclePose(step);
+    this.companions.changed('pose');
+    this.report(`${companion.name}: ${companion.poseLabel}`);
+  }
+
+  setPose(key) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    companion.setPose(key);
+    this.companions.changed('pose');
+    this.report(`${companion.name}: ${companion.poseLabel}`);
+  }
+
+  faceMe() {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    companion.faceTowards(this.runtime.getViewerPosition());
+    this.companions.changed('rotate');
+    this.report(`${companion.name} turned to face you.`);
+  }
+
+  // ---------------------------------------------------------------- grabs --
+  startGrab(hand) {
+    const companion = hand.companion;
+    if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
+    for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
+    this.companions.select(companion);
+    const hitPoint = hand.companionPoint.clone();
+    this.grabs.set(hand, {
+      companion,
+      distance: hand.companionDistance,
+      offset: companion.root.position.clone().sub(hitPoint)
+    });
+    this.report(`Moving ${companion.name}. Stick up/down: push/pull, left/right: turn. Release grip to drop.`);
+  }
+
+  endGrab(hand) {
+    const grab = this.grabs.get(hand);
+    if (!grab) return;
+    this.grabs.delete(hand);
+    const where = this._settle(grab.companion);
+    this.companions.changed('move');
+    this.report(`${grab.companion.name} dropped ${where} — ${grab.companion.poseLabel}.`);
+  }
+
+  /** Snap to the floor and pick sit/stand to match the height reached. */
+  _settle(companion) {
+    const p = companion.root.position;
+    if (p.y < FLOOR_SNAP) p.y = 0;
+    const seat = p.y >= SEAT_MIN && p.y <= SEAT_MAX;
+    const pose = companion.pose ?? {};
+    if (companion.manifest.autoPose !== false) {
+      if (seat && !pose.seated) companion.setPose(firstPose(companion, p => p.seated) ?? companion.poseKey);
+      else if (p.y === 0 && pose.seated) companion.setPose(firstPose(companion, p => !p.seated && !(p.hipsHeight < 0.5)) ?? companion.poseKey);
+    }
+    if (p.y === 0) return 'on the floor';
+    return seat ? `on a seat (${Math.round(p.y * 100)} cm)` : `on a surface (${Math.round(p.y * 100)} cm)`;
+  }
+
+  /** Cycle through installed packages: the one after the newest companion. */
+  _nextPackageId() {
+    const last = this.companions.items.at(-1);
+    return last ? this.library.next(last.packageId).id : this.library.packages[0].id;
+  }
+
+  // ------------------------------------------------------------ per frame --
+  update(delta) {
+    const point = new THREE.Vector3();
+    for (const [hand, grab] of this.grabs) {
+      if (!hand.source) { this.grabs.delete(hand); continue; }
+      grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 2.0 * delta, 0.25, 8);
+      point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
+      point.y = Math.max(0, point.y);
+      grab.companion.root.position.copy(point);
+      grab.companion.root.rotation.y -= hand.axes.x * 2.4 * delta;
+    }
+    const selected = this.companions.selected;
+    if (selected) {
+      for (const hand of this.input.hands) {
+        if (!hand.source || this.grabs.has(hand) || !hand.axes.x) continue;
+        selected.root.rotation.y -= hand.axes.x * 2.2 * delta;
+        this._dirty = true;
+      }
+    }
+    this._sinceSave += delta;
+    if (this._dirty && this._sinceSave > 0.6) {
+      this._dirty = false;
+      this._sinceSave = 0;
+      this.companions.changed('rotate');
+    }
+  }
+}
+
+function firstPose(companion, test) {
+  return companion.poseOrder.find(key => test(companion.poses[key]));
+}
