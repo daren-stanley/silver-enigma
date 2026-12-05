@@ -29,6 +29,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (!manifest.model) throw new Error('manifest has no "model" file');
     const gltf = await loader.loadAsync(new URL(manifest.model, pkg.folder).href);
     const model = gltf.scene;
+    fixBlendedMaterials(model, pkg.id);
 
     const bones = [];
     model.traverse(node => { if (node.isBone) bones.push(node); });
@@ -358,4 +359,32 @@ function makeOutfitMaterial(source, outfit, uniforms, packageId) {
         #endif`);
   };
   return material;
+}
+
+/**
+ * Character models (VRM exports especially) often mark clothes, face, eyes
+ * and hair as alphaMode BLEND even though they are almost entirely opaque.
+ * three.js draws those without writing depth and cannot sort the triangles
+ * inside one mesh, so the far side of a skirt or the inside of a sleeve gets
+ * drawn over the near side: holes, "inverted" triangles and dark patches.
+ *
+ * Draw them as cut-outs instead: opaque with depth, pixels below half alpha
+ * discarded, and alpha-to-coverage so lashes and hair tips stay soft under
+ * MSAA (the headset's layer and the desktop canvas both have it).
+ */
+function fixBlendedMaterials(model, id) {
+  const fixed = new Set();
+  model.traverse(node => {
+    if (!node.isMesh) return;
+    for (const material of [].concat(node.material)) {
+      if (!material?.transparent || fixed.has(material)) continue;
+      material.transparent = false;
+      material.depthWrite = true;
+      material.alphaTest = Math.max(material.alphaTest, 0.5);
+      material.alphaToCoverage = true;
+      material.needsUpdate = true;
+      fixed.add(material);
+    }
+  });
+  if (fixed.size) console.info(`[companions] ${id}: drawing ${fixed.size} blended material(s) as cut-outs`, [...fixed].map(m => m.name));
 }
