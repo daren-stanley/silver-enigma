@@ -5,7 +5,7 @@ They stand by the window or sit on your sofa, turn their heads to follow you, an
 you pose and move them with the Touch controllers. Runs in Meta Quest Browser,
 hosted on GitHub Pages; no app install needed.
 
-> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb) companions, accessories, outfit colours, poses, file types and licences.
+> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb / .vrm) companions, accessories, outfit colours, poses, file types and licences.
 
 ## Use it on the Quest
 
@@ -37,7 +37,7 @@ The room layout is saved in the browser and restored next time. Positions are
 relative to where you start the session (see *Next steps*).
 
 **Private models:** use *My models* in the page's side panel to add your own
-rigged `.glb` from the headset's storage. It stays on that device and is never
+rigged `.glb` or `.vrm` from the headset's storage. It stays on that device and is never
 uploaded (see the guide below).
 
 On a desktop browser the same page opens a preview room with a sofa and window
@@ -68,9 +68,9 @@ The `runtime` field picks the code that drives the package
 (`src/companions/types/index.js`); a future rigged-GLB human would be a second
 runtime registered there once, after which GLB companions are JSON-only too.
 
-## Using a 3D model (.glb)
+## Using a 3D model (.glb or .vrm)
 
-Any rigged humanoid `.glb` can be a companion. It uses the same poses, sitting,
+Any rigged humanoid `.glb` or VRoid `.vrm` can be a companion. It uses the same poses, sitting,
 head tracking and controls as the wireframe figure.
 
 1. Check the model: `node tools/inspect-model.mjs path/to/model.glb`. This shows its
@@ -90,8 +90,8 @@ Optional manifest fields for models:
 | `rotationY` | Turn the model in degrees, if it faces the wrong way (normally detected automatically) |
 | `bones` | Name specific bones if auto-detection misses one, e.g. `{ "lForearm": "LeftLowerArm" }` |
 
-Model requirements: `.glb` (glTF binary) with a skeleton (rigged), human-shaped,
-ideally under ~15 MB. It doesn't need animations. Convert `.fbx`, `.obj` or `.vrm`
+Model requirements: `.glb` (glTF binary) or `.vrm` with a skeleton (rigged), human-shaped,
+ideally under ~15 MB. It doesn't need animations. Convert `.fbx` or `.obj`
 files with Blender (File → Export → glTF 2.0 → glTF Binary). A static `.obj` has to
 be rigged first, e.g. with Mixamo's auto-rigger.
 

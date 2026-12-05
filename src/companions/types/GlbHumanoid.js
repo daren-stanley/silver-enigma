@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid } from './WireframeHumanoid.js';
-import { JOINTS, mapBones } from './boneMap.js';
+import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 
 const loader = new GLTFLoader();
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -34,7 +34,12 @@ export class GlbHumanoid extends WireframeHumanoid {
     const bones = [];
     model.traverse(node => { if (node.isBone) bones.push(node); });
     if (!bones.length) throw new Error(`${manifest.model} has no skeleton (it must be a rigged model)`);
-    const { map, missing } = mapBones(bones, manifest.bones);
+    // .vrm files name their humanoid bones; use those, manifest "bones" still wins.
+    const vrmNodes = vrmJointNodes(gltf.parser.json);
+    const vrmBones = {};
+    for (const [joint, index] of Object.entries(vrmNodes ?? {})) vrmBones[joint] = (await gltf.parser.getDependency('node', index)).name;
+    pkg.isVrm = !!vrmNodes;
+    const { map, missing } = mapBones(bones, { ...vrmBones, ...manifest.bones });
     if (missing.length) {
       throw new Error(`could not find bones for ${missing.join(', ')}. Add them under "bones" in the manifest. ` +
         `Bones in the model: ${bones.map(b => b.name).join(', ')}`);
@@ -58,6 +63,10 @@ export class GlbHumanoid extends WireframeHumanoid {
     pivot.position.set(-hips.x, -box.min.y, -hips.z);
     template.updateMatrixWorld(true);
 
+    if (!manifest.outfit?.zones?.length) {
+      const zones = garmentZones(model);
+      if (zones.length) manifest.outfit = { ...manifest.outfit, zones };
+    }
     if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model, map);
 
     pkg.template = template;
@@ -177,8 +186,12 @@ export class GlbHumanoid extends WireframeHumanoid {
     }));
     const materials = new Map();
     this.model.traverse(node => {
-      if (!node.isMesh || node.material?.name !== outfit.material) return;
-      if (!materials.has(node.material)) materials.set(node.material, makeOutfitMaterial(node.material, outfit, this._outfitUniforms, this.packageId));
+      if (!node.isMesh || !node.material || Array.isArray(node.material)) return;
+      const name = node.material.name;
+      const zones = outfit.zones.map((zone, i) => i)
+        .filter(i => (outfit.zones[i].materials ? materialMatches(outfit.zones[i], name) : name === outfit.material));
+      if (!zones.length) return;
+      if (!materials.has(node.material)) materials.set(node.material, makeOutfitMaterial(node.material, outfit, zones, this._outfitUniforms, this.packageId));
       node.material = materials.get(node.material);
     });
     this._outfitMaterials = [...materials.values()];
@@ -240,11 +253,13 @@ const CHANNELS = { r: 'r', g: 'g', b: 'b', a: 'a' };
  */
 async function loadOutfit(pkg, model, boneMap) {
   const outfit = { ...pkg.manifest.outfit };
-  if (!outfit.material || outfit.material === 'auto') outfit.material = guessClothingMaterial(model, boneMap);
   let base = null;
-  model.traverse(node => { if (!base && node.isMesh && node.material?.name === outfit.material) base = node.material; });
-  if (!base) throw new Error(`outfit.material "${outfit.material}" not found in the model`);
-  if (!base.map) throw new Error(`outfit material "${outfit.material}" has no texture`);
+  if (outfit.zones.some(zone => !zone.materials)) {
+    if (!outfit.material || outfit.material === 'auto') outfit.material = guessClothingMaterial(model, boneMap);
+    model.traverse(node => { if (!base && node.isMesh && node.material?.name === outfit.material) base = node.material; });
+    if (!base) throw new Error(`outfit.material "${outfit.material}" not found in the model`);
+    if (!base.map) throw new Error(`outfit material "${outfit.material}" has no texture`);
+  }
   const textureLoader = new THREE.TextureLoader();
   const masks = new Map();
   for (const zone of outfit.zones) {
@@ -255,13 +270,45 @@ async function loadOutfit(pkg, model, boneMap) {
       masks.set(zone.mask, texture);
     }
   }
-  const basePixels = readPixels(base.map.image, 512);
+  const basePixels = base ? readPixels(base.map.image, 512) : null;
   const zones = outfit.zones.map(zone => {
+    if (zone.materials) return { ...zone, refLuminance: materialLuminance(model, zone) };
     const mask = zone.mask ? readPixels(masks.get(zone.mask).image, 512) : null;
     return { ...zone, refLuminance: zoneLuminance(basePixels, mask, zone) };
   });
   const maskList = [...masks.keys()];
   return { material: outfit.material, zones, masks: maskList.map(key => masks.get(key)), maskIndex: Object.fromEntries(maskList.map((k, i) => [k, i])) };
+}
+
+/**
+ * Whole-material zones: { "materials": ["Tops", "Onepiece"] } recolours every
+ * material whose name contains one of the strings (any case). VRoid exports
+ * (.vrm, or .glb converted from one) keep each garment in its own material,
+ * named like "N00_002_01_Tops_01_CLOTH", so these need no mask.
+ */
+const materialMatches = (zone, name) => zone.materials.some(part => (name ?? '').toLowerCase().includes(part.toLowerCase()));
+
+const GARMENTS = [
+  { id: 'top', label: 'Top', materials: ['tops', 'onepiece', 'one_piece', 'dress', 'shirt', 'jacket', 'coat', 'outer'] },
+  { id: 'bottom', label: 'Bottom', materials: ['bottoms', 'skirt', 'pants', 'shorts', 'trousers'] },
+  { id: 'shoes', label: 'Shoes', materials: ['shoes', 'boots', 'socks', 'legwear'] }
+];
+
+/** Outfit zones found from garment material names, for models without "outfit" in the manifest. */
+function garmentZones(model) {
+  const names = new Set();
+  model.traverse(node => { if (node.isMesh && !Array.isArray(node.material) && node.material?.name) names.add(node.material.name); });
+  return GARMENTS.filter(zone => [...names].some(name => materialMatches(zone, name))).map(zone => ({ ...zone }));
+}
+
+function materialLuminance(model, zone) {
+  let material = null;
+  model.traverse(node => { if (!material && node.isMesh && !Array.isArray(node.material) && materialMatches(zone, node.material?.name)) material = node.material; });
+  if (!material) return 0.5;
+  const color = material.color ?? new THREE.Color(1, 1, 1); // linear
+  const tint = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
+  if (!material.map?.image) return Math.max(tint, 0.02);
+  return Math.max(zoneLuminance(readPixels(material.map.image, 256), null, {}) * tint, 0.02);
 }
 
 /**
@@ -336,7 +383,7 @@ function zoneLuminance(base, mask, zone) {
     let weight;
     if (mask) weight = mask[i + channel] / 255;
     else if (match) weight = Math.hypot(r - match.r, g - match.g, b - match.b) < tolerance ? 1 : 0;
-    else weight = 0;
+    else weight = base[i + 3] / 255; // whole material: every visible texel
     if (weight < 0.5) continue;
     sum += 0.299 * r + 0.587 * g + 0.114 * b;
     count++;
@@ -344,23 +391,25 @@ function zoneLuminance(base, mask, zone) {
   return count ? Math.max(sum / count, 0.02) : 0.5;
 }
 
-function makeOutfitMaterial(source, outfit, uniforms, packageId) {
+/** @param zoneIndices  the outfit zones that apply to this material */
+function makeOutfitMaterial(source, outfit, zoneIndices, uniforms, packageId) {
   const material = source.clone();
-  material.customProgramCacheKey = () => `outfit:${packageId}:${outfit.zones.length}`;
+  material.customProgramCacheKey = () => `outfit:${packageId}:${zoneIndices.join(',')}`;
   material.onBeforeCompile = shader => {
     outfit.masks.forEach((texture, i) => { shader.uniforms[`uOutfitMask${i}`] = { value: texture }; });
-    uniforms.forEach((u, i) => {
-      shader.uniforms[`uZoneColor${i}`] = u.color;
-      shader.uniforms[`uZoneOn${i}`] = u.on;
-      shader.uniforms[`uZoneRef${i}`] = u.ref;
+    zoneIndices.forEach(i => {
+      shader.uniforms[`uZoneColor${i}`] = uniforms[i].color;
+      shader.uniforms[`uZoneOn${i}`] = uniforms[i].on;
+      shader.uniforms[`uZoneRef${i}`] = uniforms[i].ref;
     });
     const declarations = [
       ...outfit.masks.map((_, i) => `uniform sampler2D uOutfitMask${i};`),
-      ...uniforms.map((_, i) => `uniform vec3 uZoneColor${i}; uniform float uZoneOn${i}; uniform float uZoneRef${i};`)
+      ...zoneIndices.map(i => `uniform vec3 uZoneColor${i}; uniform float uZoneOn${i}; uniform float uZoneRef${i};`)
     ].join('\n');
-    const body = outfit.zones.map((zone, i) => {
+    const block = (zone, i) => {
       let weight;
-      if (zone.mask) weight = `texture2D(uOutfitMask${outfit.maskIndex[zone.mask]}, vMapUv).${CHANNELS[zone.channel ?? 'r']}`;
+      if (zone.materials) weight = '1.0';
+      else if (zone.mask) weight = `texture2D(uOutfitMask${outfit.maskIndex[zone.mask]}, vMapUv).${CHANNELS[zone.channel ?? 'r']}`;
       else {
         const c = new THREE.Color(zone.match ?? '#000000');
         const t = (zone.tolerance ?? 0.15).toFixed(4);
@@ -369,17 +418,21 @@ function makeOutfitMaterial(source, outfit, uniforms, packageId) {
       return `{ float w = ${weight} * uZoneOn${i};
         vec3 tinted = clamp(uZoneColor${i} * (lum / uZoneRef${i}), 0.0, 1.0);
         diffuseColor.rgb = mix(diffuseColor.rgb, tinted, w); }`;
-    }).join('\n');
+    };
+    // Mask and match zones read the texture; whole-material zones work with or without one.
+    const textured = zoneIndices.filter(i => !outfit.zones[i].materials).map(i => block(outfit.zones[i], i)).join('\n');
+    const whole = zoneIndices.filter(i => outfit.zones[i].materials).map(i => block(outfit.zones[i], i)).join('\n');
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>\n${declarations}`)
       .replace('#include <map_fragment>', `#include <map_fragment>
-        #ifdef USE_MAP
         {
           vec3 baseRgb = diffuseColor.rgb;
           float lum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
-          ${body}
-        }
-        #endif`);
+          #ifdef USE_MAP
+          ${textured}
+          #endif
+          ${whole}
+        }`);
   };
   return material;
 }

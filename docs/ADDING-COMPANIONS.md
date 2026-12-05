@@ -57,9 +57,9 @@ browser's developer console, so the desktop preview is the easiest place to chec
 
 ---
 
-## 2. Add a 3D model companion (.glb)
+## 2. Add a 3D model companion (.glb or .vrm)
 
-Any rigged, human-shaped `.glb` gets the same poses, sitting, head tracking and
+Any rigged, human-shaped `.glb` or `.vrm` (VRoid Studio, VRM 0.x and 1.0) gets the same poses, sitting, head tracking and
 controls as the wireframe figure. The app finds its bones automatically.
 
 1. **Check the model** from a copy of this repo on a computer with Node.js installed:
@@ -73,7 +73,8 @@ controls as the wireframe figure. The app finds its bones automatically.
    `✓ Ready to use`, or tells you what to fix.
 
 2. **Copy** `public/companions/_glb-template/` to a new folder, e.g. `my-character/`.
-3. **Put the model** in that folder as `model.glb`.
+3. **Put the model** in that folder as `model.glb` (a `.vrm` works too: name it
+   `model.vrm` and set `"model": "model.vrm"` in the manifest).
 4. **Edit `manifest.json`**:
    - `id`: the folder name; `name`: the display name
    - `credits`: title, author, source link and licence (shown in the page panel)
@@ -83,7 +84,7 @@ controls as the wireframe figure. The app finds its bones automatically.
 
 | | |
 | --- | --- |
-| Format | `.glb` (glTF binary) |
+| Format | `.glb` (glTF binary) or `.vrm` (VRM 0.x / 1.0; bones are read from the VRM humanoid table) |
 | Skeleton | Required: the model must be rigged. Animations are not needed |
 | Shape | Human: hips, spine, neck, head, two arms, two legs |
 | Size | Ideally under ~15 MB so it loads quickly on Quest |
@@ -93,7 +94,6 @@ controls as the wireframe figure. The app finds its bones automatically.
 | You have | Do this |
 | --- | --- |
 | `.fbx` (e.g. Mixamo) | Blender: File → Import → FBX, then File → Export → glTF 2.0, format **glTF Binary (.glb)** |
-| `.vrm` (e.g. VRoid Studio) | Import into Blender with the VRM add-on, then export as `.glb` as above |
 | `.obj` / static model | It has no skeleton: rig it first (e.g. upload to Mixamo's auto-rigger), then convert |
 | `.gltf` + separate files | Re-export as a single `.glb` from Blender |
 
@@ -238,6 +238,33 @@ Zones list the joints whose lines change colour:
   ]
 }
 ```
+
+### VRoid models (.vrm): automatic, no mask
+
+VRoid Studio keeps each garment in its own material (named like
+`N00_002_01_Tops_01_CLOTH`), so a VRoid `.vrm`, or a `.glb` converted from one,
+gets **Top / Bottom / Shoes** zones automatically when its manifest has no
+`outfit` block (and when added through My models without a mask). Each zone
+recolours whole garment materials. To choose your own, list parts of material
+names (any case):
+
+```json
+"outfit": {
+  "zones": [
+    { "id": "top", "label": "Top", "materials": ["Tops", "Onepiece"] },
+    { "id": "skirt", "label": "Skirt", "materials": ["Bottoms"] },
+    { "id": "shoes", "label": "Shoes", "materials": ["Shoes"] }
+  ]
+}
+```
+
+`inspect-model.mjs` prints the VRM's title, author and licence; check them
+before publishing (many VRoid models allow personal use only).
+
+**Changing clothes, not just colours:** VRM has no outfit swapping of its own;
+clothes are baked in when VRoid exports the model. Export the same character
+once per outfit, add each as a model, and press **Y** in MR to swap between them.
+They share VRoid's skeleton, so poses and ribbons carry over.
 
 ### 3D model companions: make a mask
 
