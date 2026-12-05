@@ -1,0 +1,25 @@
+{
+  "_comment": "Template for a rigged 3D model companion. Copy this folder, rename it (e.g. my-character), put your rigged humanoid model next to this file as model.glb, fill in the fields below, then add the folder name to ../registry.json.",
+  "id": "my-character",
+  "name": "My Character",
+  "runtime": "glb-humanoid",
+  "version": "1.0.0",
+  "model": "model.glb",
+  "appearance": {
+    "color": "#38e8ff"
+  },
+  "poseLibrary": "../poses/humanoid.json",
+  "defaultPose": "stand",
+  "behaviours": {
+    "lookAtUser": true,
+    "headYawLimit": 70,
+    "headPitchLimit": 35,
+    "breathing": true
+  },
+  "credits": {
+    "title": "Model title",
+    "author": "Model author",
+    "source": "https://link-to-where-the-model-came-from",
+    "license": "Licence name, e.g. CC BY 4.0"
+  }
+}

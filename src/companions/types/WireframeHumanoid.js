@@ -53,7 +53,7 @@ export class WireframeHumanoid {
     this.poseOrder = pkg.poseOrder;
 
     const look = this.manifest.appearance ?? {};
-    this.height = look.height ?? BASE_HEIGHT;
+    this.height = pkg.height ?? look.height ?? BASE_HEIGHT;
     this.scale = this.height / BASE_HEIGHT;
     this.build = look.build ?? 1;
     this.color = new THREE.Color(look.color ?? '#38e8ff');
@@ -80,6 +80,7 @@ export class WireframeHumanoid {
     this._look = { yaw: 0, pitch: 0 };
     this._hipsY = STAND_HIPS;
     this.selected = false;
+    this.legs = { thigh: THIGH, shin: SHIN }; // leg lengths for seated IK (figure units)
 
     this.lineMaterial = new THREE.LineBasicMaterial({ color: this.color, transparent: true, opacity: 0.9 });
     this.jointMaterial = new THREE.MeshBasicMaterial({ color: this.color, wireframe: true });
@@ -246,10 +247,11 @@ export class WireframeHumanoid {
     const targetY = -seat + ANKLE - hipJointY; // relative to hip joint
     let forward = pose.seatDepth ?? 0.45;
     forward = THREE.MathUtils.clamp(forward + (0.42 - seat) * 1.2, 0.3, 0.85);
-    const d = Math.min(Math.hypot(forward, targetY), THIGH + SHIN - 0.001);
+    const { thigh: L1, shin: L2 } = this.legs;
+    const d = Math.min(Math.hypot(forward, targetY), L1 + L2 - 0.001);
     const phi = Math.atan2(forward, -targetY); // angle from straight down, forward positive
-    const cosA = (THIGH * THIGH + d * d - SHIN * SHIN) / (2 * THIGH * d);
-    const cosB = (THIGH * THIGH + SHIN * SHIN - d * d) / (2 * THIGH * SHIN);
+    const cosA = (L1 * L1 + d * d - L2 * L2) / (2 * L1 * d);
+    const cosB = (L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2);
     const alpha = Math.acos(THREE.MathUtils.clamp(cosA, -1, 1));
     const beta = Math.acos(THREE.MathUtils.clamp(cosB, -1, 1));
     const thigh = -(phi + alpha);

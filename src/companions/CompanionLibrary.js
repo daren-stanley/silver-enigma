@@ -16,6 +16,7 @@ export class CompanionLibrary {
       if (result.status === 'fulfilled') this.packages.push(result.value);
       else this.errors.push(`${registry.companions[i]}: ${result.reason.message}`);
     }
+    if (this.errors.length) console.warn('[companions] skipped:', this.errors.join(' | '));
     if (!this.packages.length) throw new Error(`No companion packages could be loaded. ${this.errors.join('; ')}`);
     return this.packages;
   }
@@ -35,7 +36,9 @@ export class CompanionLibrary {
     for (const key of Object.keys(manifest.poses ?? {})) if (!order.includes(key)) order.push(key);
     const poseOrder = (manifest.poseOrder ?? order).filter(key => poses[key]);
     if (!poseOrder.length) throw new Error('package defines no poses');
-    return { id: manifest.id ?? id, folder: folder.href, manifest, poses, poseOrder };
+    const pkg = { id: manifest.id ?? id, folder: folder.href, manifest, poses, poseOrder };
+    await companionTypes[manifest.runtime].preload?.(pkg);
+    return pkg;
   }
 
   get(id) { return this.packages.find(pkg => pkg.id === id); }
