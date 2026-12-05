@@ -5,6 +5,8 @@ They stand by the window or sit on your sofa, turn their heads to follow you, an
 you pose and move them with the Touch controllers. Runs in Meta Quest Browser,
 hosted on GitHub Pages; no app install needed.
 
+> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb) companions, poses, file types and licences.
+
 ## Use it on the Quest
 
 1. Open the GitHub Pages URL for this repo in **Meta Quest Browser**.
@@ -61,6 +63,39 @@ The `runtime` field picks the code that drives the package
 (`src/companions/types/index.js`); a future rigged-GLB human would be a second
 runtime registered there once, after which GLB companions are JSON-only too.
 
+## Using a 3D model (.glb)
+
+Any rigged humanoid `.glb` can be a companion. It uses the same poses, sitting,
+head tracking and controls as the wireframe figure.
+
+1. Check the model: `node tools/inspect-model.mjs path/to/model.glb`. This shows its
+   embedded credits and licence and confirms the app can find its hips, spine,
+   arms, legs and head bones.
+2. Copy `public/companions/_glb-template/` to a new folder (e.g. `my-character/`)
+   and put the model in it as `model.glb`.
+3. Edit `manifest.json`: set `id` to the folder name and set `name`. Fill in
+   `credits` (title, author, source, licence); they show in the page panel.
+4. Add the folder name to `public/companions/registry.json`.
+
+Optional manifest fields for models:
+
+| Field | Use |
+| --- | --- |
+| `appearance.height` | Resize to this height in metres (default: the model's own size) |
+| `rotationY` | Turn the model in degrees, if it faces the wrong way (normally detected automatically) |
+| `bones` | Name specific bones if auto-detection misses one, e.g. `{ "lForearm": "LeftLowerArm" }` |
+
+Model requirements: `.glb` (glTF binary) with a skeleton (rigged), human-shaped,
+ideally under ~15 MB. It doesn't need animations. Convert `.fbx`, `.obj` or `.vrm`
+files with Blender (File → Export → glTF 2.0 → glTF Binary). A static `.obj` has to
+be rigged first, e.g. with Mixamo's auto-rigger.
+
+**Licences:** this repo and its Pages site are public, so any model you add is
+published. Only add models whose licence allows redistribution, and credit the author.
+Many Sketchfab models are *NonCommercial* or *NoDerivatives*. Fan models of
+characters from films, anime or games are also subject to the rights of the
+character's owner.
+
 ## Project layout
 
 ```
@@ -71,9 +106,10 @@ src/input/XRInput.js                controllers + hands, hit testing, button edg
 src/interaction/Interaction.js      what each button does
 src/companions/CompanionLibrary.js  loads packages from public/companions
 src/companions/CompanionManager.js  companions in the room, selection, saving
-src/companions/types/               companion runtimes (wireframe-humanoid)
+src/companions/types/               companion runtimes (wireframe-humanoid, glb-humanoid) + bone auto-detection
 src/ui/WristHud.js                  in-headset panel
 tests/xr-controls.mjs               emulated-Quest controller test
+tools/inspect-model.mjs             check a .glb before adding it
 ```
 
 ## Develop

@@ -1,0 +1,92 @@
+/**
+ * Works out which bones of a rigged model are the hips, spine, arms, legs…
+ * so poses can drive any humanoid .glb without hand-written bone lists.
+ *
+ * Works on any tree of { name, parent, children } nodes, so it runs both on
+ * three.js bones in the browser and on a parsed .glb in tools/inspect-model.mjs.
+ *
+ * Strategy: find the bones that are easy to recognise by name (hips, neck,
+ * head, hands, feet), then take the arm and leg bones from their parents:
+ * forearm = parent of hand, upper arm = parent of forearm, and so on. That
+ * copes with Mixamo ("LeftUpLeg/LeftLeg"), VRoid ("J_Bip_L_UpperLeg") and
+ * Sketchfab/FBX exports ("Left leg_087") alike.
+ */
+
+export const JOINTS = [
+  'hips', 'spine', 'neck', 'head',
+  'lUpperArm', 'lForearm', 'lHand', 'rUpperArm', 'rForearm', 'rHand',
+  'lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'
+];
+
+const FINGER = ['finger', 'thumb', 'index', 'middle', 'ring', 'little', 'pinky'];
+
+/** Same rule three.js GLTFLoader uses for node names. */
+export function sanitizeName(name) {
+  return String(name ?? '').replace(/\s/g, '_').replace(/[[\].:/]/g, '');
+}
+
+function tokens(name) {
+  return String(name ?? '')
+    .replace(/([a-z])([A-Z])/g, '$1 $2')
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter(t => t && !/^\d+$/.test(t));
+}
+
+function side(t) {
+  if (t.includes('left') || t.includes('l')) return 'l';
+  if (t.includes('right') || t.includes('r')) return 'r';
+  return null;
+}
+
+const has = (t, ...words) => words.some(w => t.includes(w));
+const isEnd = t => has(t, 'end', 'top', 'tip', 'nub');
+
+function walk(roots) {
+  const out = [];
+  const visit = node => { out.push(node); node.children?.forEach(visit); };
+  roots.forEach(visit);
+  return out;
+}
+
+function upPastTwist(node) {
+  while (node && has(tokens(node.name), 'twist', 'roll')) node = node.parent;
+  return node;
+}
+
+/**
+ * @param bones  every bone (or node) of the skeleton
+ * @param overrides  optional { joint: boneName } from the manifest
+ * @returns { map: {joint: node}, missing: [joint] }
+ */
+export function mapBones(bones, overrides = {}) {
+  const set = new Set(bones);
+  const roots = bones.filter(b => !set.has(b.parent));
+  const ordered = walk(roots).filter(b => set.has(b));
+  const find = test => ordered.find(b => test(tokens(b.name)));
+  const map = {};
+
+  map.hips = find(t => has(t, 'hips', 'hip', 'pelvis') && !side(t));
+  map.neck = find(t => t.includes('neck') && !isEnd(t));
+  map.head = find(t => t.includes('head') && !isEnd(t));
+  for (const s of ['l', 'r']) {
+    map[`${s}Hand`] = find(t => has(t, 'hand', 'wrist') && side(t) === s && !has(t, ...FINGER) && !isEnd(t));
+    map[`${s}Foot`] = find(t => has(t, 'foot', 'ankle') && side(t) === s && !has(t, 'toe') && !isEnd(t));
+    map[`${s}Forearm`] = upPastTwist(map[`${s}Hand`]?.parent);
+    map[`${s}UpperArm`] = upPastTwist(map[`${s}Forearm`]?.parent);
+    map[`${s}Shin`] = upPastTwist(map[`${s}Foot`]?.parent);
+    map[`${s}Thigh`] = upPastTwist(map[`${s}Shin`]?.parent);
+  }
+  // Spine: the hips' child on the way up to the neck.
+  for (let node = map.neck; node && node.parent; node = node.parent) {
+    if (node.parent === map.hips) { map.spine = node; break; }
+  }
+
+  for (const [joint, name] of Object.entries(overrides ?? {})) {
+    const wanted = sanitizeName(name);
+    const bone = bones.find(b => b.name === name || b.name === wanted);
+    if (bone) map[joint] = bone;
+  }
+  const missing = JOINTS.filter(joint => !map[joint]);
+  return { map, missing };
+}
