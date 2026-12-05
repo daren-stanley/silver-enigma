@@ -88,6 +88,12 @@ export function mapBones(bones, overrides = {}) {
     map[`${s}Shin`] = upPastTwist(map[`${s}Foot`]?.parent);
     map[`${s}Thigh`] = upPastTwist(map[`${s}Shin`]?.parent);
   }
+  // MMD rigs often skin the legs to "D" (deform) copies of the leg bones
+  // (左足D, 左ひざD, 左足首D) that follow the IK-driven ones; drive those.
+  for (const joint of ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot']) {
+    const d = map[joint] && bones.find(b => b.name === `${map[joint].name}D`);
+    if (d) map[joint] = d;
+  }
   // The bone where the legs and the neck branch apart. Usually the hips; in
   // MMD rigs it sits between "センター" (hips) and "上半身"/"下半身".
   let fork = null;

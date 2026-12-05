@@ -9,6 +9,7 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
+import { sniffModel } from './companions/types/mmd.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -83,7 +84,7 @@ function spawnDefault() {
 }
 
 // ------------------------------------------------------------- My models --
-// Rigged .glb / .vrm files added from this device. Kept in IndexedDB, never uploaded.
+// Rigged .glb / .vrm / MMD (.zip, .pmx) files added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
   for (const record of await LocalModelStore.all()) {
@@ -111,10 +112,11 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a .glb or .vrm model file first.');
-  const header = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
-  if (header !== 'glTF') return report(`"${file.name}" isn't a .glb or .vrm file. Convert it to glTF Binary (.glb) first.`);
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm)$/i, '');
+  if (!file) return report('Choose a model file first (.glb, .vrm, or an MMD .zip / .pmx).');
+  if (!sniffModel(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, or an MMD .pmx (best as the .zip it came in, so its textures come too).`);
+  }
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|zip|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
   ui.addModel.disabled = true;
   try {

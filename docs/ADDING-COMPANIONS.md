@@ -94,6 +94,7 @@ controls as the wireframe figure. The app finds its bones automatically.
 | You have | Do this |
 | --- | --- |
 | `.fbx` (e.g. Mixamo) | Blender: File → Import → FBX, then File → Export → glTF 2.0, format **glTF Binary (.glb)** |
+| MMD `.pmx` / `.pmd` | Add it through **My models** (the `.zip` with its textures), no conversion. `node tools/inspect-model.mjs model.zip` checks it |
 | `.obj` / static model | It has no skeleton: rig it first (e.g. upload to Mixamo's auto-rigger), then convert |
 | `.gltf` + separate files | Re-export as a single `.glb` from Blender |
 
@@ -121,6 +122,15 @@ published to anyone.
 ---
 
 ## 2b. Private models: "My models" on the headset
+
+My models accepts `.glb`, `.vrm`, and **MMD models**: the `.zip` they're shared
+in (model + textures), or a bare `.pmx` / `.pmd` (which then shows untextured).
+MMD models are converted from MMD units (8 cm) to metres, their legs use the
+"D" deform bones automatically, and garment materials named 服 / 裙 / 腿 (or
+スカート, 靴…) become Top / Bottom / Legs & shoes outfit zones. MMD physics
+(swinging hair, skirts, sleeve ribbons) isn't simulated: those parts follow
+the body stiffly. Check the model's readme: most MMD models allow personal use
+only and forbid redistribution, so keep them in My models and never commit them.
 
 To use a model **without publishing it** (personal-use licences, fan models), add
 it on the headset instead of to the repo. It's stored in that browser on that

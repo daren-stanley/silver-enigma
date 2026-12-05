@@ -12,7 +12,12 @@ import { JOINTS, mapBones, sanitizeName, vrmJointNodes, vrmMeta } from '../src/c
 const file = process.argv[2];
 if (!file) { console.error('Usage: node tools/inspect-model.mjs model.glb'); process.exit(1); }
 const data = readFileSync(file);
-if (data.toString('ascii', 0, 4) !== 'glTF') { console.error('Not a .glb or .vrm file. Export it from Blender as glTF Binary (.glb).'); process.exit(1); }
+const magic = data.toString('latin1', 0, 4);
+if (magic === 'PK\x03\x04' || magic === 'PMX ' || magic.startsWith('Pmd')) {
+  await inspectMmd(data, magic);
+  process.exit(0);
+}
+if (magic !== 'glTF') { console.error('Not a .glb, .vrm or MMD (.pmx / .zip) file. Export it from Blender as glTF Binary (.glb).'); process.exit(1); }
 const jsonLength = data.readUInt32LE(12);
 const gltf = JSON.parse(data.toString('utf8', 20, 20 + jsonLength));
 
@@ -45,3 +50,27 @@ if (missing.length) {
 }
 console.log('\n✓ Ready to use with "runtime": "glb-humanoid".');
 if (data.length > 15 * 1048576) console.log('! Over 15 MB: consider shrinking textures so it loads quickly on Quest.');
+
+/** MMD: a .pmx/.pmd, or a .zip holding one. Prints name, size and the bones the app will use. */
+async function inspectMmd(data, magic) {
+  const { MMDParser } = await import('three/examples/jsm/libs/mmdparser.module.js');
+  let bytes = new Uint8Array(data);
+  if (magic === 'PK\x03\x04') {
+    const { unzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
+    const models = Object.entries(unzipSync(bytes)).filter(([n]) => /\.(pmx|pmd)$/i.test(n)).sort((a, b) => b[1].length - a[1].length);
+    if (!models.length) { console.error('No .pmx or .pmd inside the zip.'); process.exit(1); }
+    bytes = models[0][1];
+  }
+  const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);
+  const parser = new MMDParser.Parser();
+  const pmx = String.fromCharCode(...bytes.slice(0, 3)) === 'PMX' ? parser.parsePmx(buffer, true) : parser.parsePmd(buffer, true);
+  const ys = pmx.vertices.map(v => v.position[1]);
+  console.log(`File: ${file} (${(data.length / 1048576).toFixed(1)} MB)`);
+  console.log(`MMD model "${pmx.metadata.modelName}": ${(Math.max(...ys) * 0.08).toFixed(2)} m tall, ${pmx.metadata.materialCount} materials, ${pmx.metadata.morphCount} morphs`);
+  console.log('  Check its readme for the terms of use. Add it through My models (the .zip, so the textures come too); do not publish it unless the terms allow.');
+  const nodes = pmx.bones.map(b => ({ name: b.name, children: [] }));
+  pmx.bones.forEach((b, i) => { if (b.parentIndex >= 0) { nodes[i].parent = nodes[b.parentIndex]; nodes[b.parentIndex].children.push(nodes[i]); } });
+  const { map, missing } = mapBones(nodes);
+  for (const joint of JOINTS) console.log(`  ${joint.padEnd(10)} ${map[joint]?.name ?? '✗ not found'}`);
+  console.log(missing.length ? `\n✗ Could not find: ${missing.join(', ')}. Pick them in the bone form that My models shows.` : '\n✓ Ready for My models.');
+}

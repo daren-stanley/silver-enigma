@@ -3,6 +3,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid } from './WireframeHumanoid.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
+import { loadMmd, sniffModel } from './mmd.js';
 
 const loader = new GLTFLoader();
 const DOWN = new THREE.Vector3(0, -1, 0);
@@ -23,19 +24,31 @@ const CALIBRATE_LIKE = { lHand: 'lForearm', rHand: 'rForearm', lFoot: 'lShin', r
  * pose, so T-pose and A-pose rigs with any bone axes behave the same.
  */
 export class GlbHumanoid extends WireframeHumanoid {
-  /** Loads the .glb once per package; instances clone it. */
+  /** Loads the model (.glb, .vrm, or MMD .pmx/.zip) once per package; instances clone it. */
   static async preload(pkg) {
     const { manifest } = pkg;
     if (!manifest.model) throw new Error('manifest has no "model" file');
-    const gltf = await loader.loadAsync(new URL(manifest.model, pkg.folder).href);
-    const model = gltf.scene;
+    const url = new URL(manifest.model, pkg.folder).href;
+    const response = await fetch(url);
+    if (!response.ok) throw new Error(`${manifest.model}: ${response.status} ${response.statusText}`);
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    const kind = sniffModel(bytes);
+    let gltf = null;
+    let model;
+    if (kind === 'zip' || kind === 'pmx' || kind === 'pmd') {
+      model = await loadMmd(bytes);
+      pkg.isMmd = true;
+    } else {
+      gltf = await loader.parseAsync(bytes.buffer, THREE.LoaderUtils.extractUrlBase(url));
+      model = gltf.scene;
+    }
     if (manifest.depthFix !== false) fixLayeredBlending(model);
 
     const bones = [];
     model.traverse(node => { if (node.isBone) bones.push(node); });
     if (!bones.length) throw new Error(`${manifest.model} has no skeleton (it must be a rigged model)`);
     // .vrm files name their humanoid bones; use those, manifest "bones" still wins.
-    const vrmNodes = vrmJointNodes(gltf.parser.json);
+    const vrmNodes = gltf && vrmJointNodes(gltf.parser.json);
     const vrmBones = {};
     for (const [joint, index] of Object.entries(vrmNodes ?? {})) vrmBones[joint] = (await gltf.parser.getDependency('node', index)).name;
     pkg.isVrm = !!vrmNodes;
@@ -207,14 +220,19 @@ export class GlbHumanoid extends WireframeHumanoid {
       color: { value: new THREE.Color() }, on: { value: 0 }, ref: { value: zone.refLuminance }
     }));
     const materials = new Map();
-    this.model.traverse(node => {
-      if (!node.isMesh || !node.material || Array.isArray(node.material)) return;
-      const name = node.material.name;
+    const swap = material => {
+      if (!material) return material;
+      const name = material.name;
       const zones = outfit.zones.map((zone, i) => i)
         .filter(i => (outfit.zones[i].materials ? materialMatches(outfit.zones[i], name) : name === outfit.material));
-      if (!zones.length) return;
-      if (!materials.has(node.material)) materials.set(node.material, makeOutfitMaterial(node.material, outfit, zones, this._outfitUniforms, this.packageId));
-      node.material = materials.get(node.material);
+      if (!zones.length) return material;
+      if (!materials.has(material)) materials.set(material, makeOutfitMaterial(material, outfit, zones, this._outfitUniforms, this.packageId));
+      return materials.get(material);
+    };
+    this.model.traverse(node => {
+      if (!node.isMesh || !node.material) return;
+      // MMD models keep every material of the model on one mesh, as a list.
+      node.material = Array.isArray(node.material) ? node.material.map(swap) : swap(node.material);
     });
     this._outfitMaterials = [...materials.values()];
   }
@@ -278,7 +296,7 @@ async function loadOutfit(pkg, model, boneMap) {
   let base = null;
   if (outfit.zones.some(zone => !zone.materials)) {
     if (!outfit.material || outfit.material === 'auto') outfit.material = guessClothingMaterial(model, boneMap);
-    model.traverse(node => { if (!base && node.isMesh && node.material?.name === outfit.material) base = node.material; });
+    model.traverse(node => { for (const m of materialList(node)) if (!base && m.name === outfit.material) base = m; });
     if (!base) throw new Error(`outfit.material "${outfit.material}" not found in the model`);
     if (!base.map) throw new Error(`outfit material "${outfit.material}" has no texture`);
   }
@@ -308,24 +326,26 @@ async function loadOutfit(pkg, model, boneMap) {
  * (.vrm, or .glb converted from one) keep each garment in its own material,
  * named like "N00_002_01_Tops_01_CLOTH", so these need no mask.
  */
+const materialList = node => (!node.isMesh || !node.material ? [] : Array.isArray(node.material) ? node.material : [node.material]);
 const materialMatches = (zone, name) => zone.materials.some(part => (name ?? '').toLowerCase().includes(part.toLowerCase()));
 
+// English (VRoid), Japanese and Chinese (MMD) garment material names.
 const GARMENTS = [
-  { id: 'top', label: 'Top', materials: ['tops', 'onepiece', 'one_piece', 'dress', 'shirt', 'jacket', 'coat', 'outer'] },
-  { id: 'bottom', label: 'Bottom', materials: ['bottoms', 'skirt', 'pants', 'shorts', 'trousers'] },
-  { id: 'shoes', label: 'Shoes', materials: ['shoes', 'boots', 'socks', 'legwear'] }
+  { id: 'top', label: 'Top', materials: ['tops', 'onepiece', 'one_piece', 'dress', 'shirt', 'jacket', 'coat', 'outer', '服', '上衣', 'シャツ', 'ジャケット'] },
+  { id: 'bottom', label: 'Bottom', materials: ['bottoms', 'skirt', 'pants', 'shorts', 'trousers', '裙', 'スカート', 'ズボン', '裤', 'パンツ'] },
+  { id: 'shoes', label: 'Legs & shoes', materials: ['shoes', 'boots', 'socks', 'legwear', '靴', '鞋', '袜', '腿', 'ニーソ', 'タイツ', 'ストッキング'] }
 ];
 
 /** Outfit zones found from garment material names, for models without "outfit" in the manifest. */
 function garmentZones(model) {
   const names = new Set();
-  model.traverse(node => { if (node.isMesh && !Array.isArray(node.material) && node.material?.name) names.add(node.material.name); });
+  model.traverse(node => { for (const material of materialList(node)) if (material.name) names.add(material.name); });
   return GARMENTS.filter(zone => [...names].some(name => materialMatches(zone, name))).map(zone => ({ ...zone }));
 }
 
 function materialLuminance(model, zone) {
   let material = null;
-  model.traverse(node => { if (!material && node.isMesh && !Array.isArray(node.material) && materialMatches(zone, node.material?.name)) material = node.material; });
+  model.traverse(node => { for (const m of materialList(node)) if (!material && materialMatches(zone, m.name)) material = m; });
   if (!material) return 0.5;
   const color = material.color ?? new THREE.Color(1, 1, 1); // linear
   const tint = 0.299 * color.r + 0.587 * color.g + 0.114 * color.b;
