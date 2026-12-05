@@ -11,7 +11,7 @@ import './style.css';
 const $ = selector => document.querySelector(selector);
 const ui = {
   status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
-  add: $('#add'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+  add: $('#add'), credits: $('#credits'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
 const runtime = createRuntime($('#app'));
@@ -35,6 +35,12 @@ function refreshUi() {
   const selected = companions.selected;
   ui.companions.replaceChildren(...companions.items.map((item, i) => new Option(`${i + 1}. ${item.name}`, i, false, item === selected)));
   ui.poses.replaceChildren(...(selected?.poseOrder ?? []).map(key => new Option(selected.poses[key].label ?? key, key, false, key === selected.poseKey)));
+  const credits = selected?.manifest.credits;
+  ui.credits.replaceChildren();
+  if (credits) {
+    const link = Object.assign(document.createElement('a'), { href: credits.source ?? '#', target: '_blank', rel: 'noopener', textContent: `“${credits.title ?? selected.name}”` });
+    ui.credits.append('Model: ', link, ` by ${credits.author ?? 'unknown'}${credits.license ? ` · ${credits.license}` : ''}`);
+  }
   ui.poses.disabled = ui.remove.disabled = ui.swap.disabled = !selected;
   hud.set({
     title: selected ? selected.name : 'MR House',
@@ -114,7 +120,6 @@ runtime.onFrame((delta, frame) => {
 (async function start() {
   try {
     await library.load();
-    if (library.errors.length) console.warn('Some companion packages failed to load:', library.errors);
     if (!companions.restore(storage.get('layout'))) spawnDefault();
     refreshUi();
     report(navigator.xr

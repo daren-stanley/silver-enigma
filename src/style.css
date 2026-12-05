@@ -19,3 +19,4 @@ details { margin-top: 14px; color: #cbd5e1; }
 summary { cursor: pointer; color: #38e8ff; }
 ul { padding-left: 18px; line-height: 1.5; }
 .hint { font-size: 13px; color: #94a3b8; }
+#credits { margin: 6px 0 0; } #credits:empty { display: none; } #credits a { color: #7dd3fc; }
