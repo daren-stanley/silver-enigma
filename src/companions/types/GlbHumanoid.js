@@ -29,6 +29,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (!manifest.model) throw new Error('manifest has no "model" file');
     const gltf = await loader.loadAsync(new URL(manifest.model, pkg.folder).href);
     const model = gltf.scene;
+    if (manifest.depthFix !== false) fixLayeredBlending(model);
 
     const bones = [];
     model.traverse(node => { if (node.isBone) bones.push(node); });
@@ -297,6 +298,29 @@ function readPixels(image, size) {
   const ctx = canvas.getContext('2d', { willReadFrequently: true });
   ctx.drawImage(image, 0, 0, size, size);
   return ctx.getImageData(0, 0, size, size).data;
+}
+
+/**
+ * glTF "BLEND" materials load with depthWrite off. Character exports
+ * (VRoid/VRM conversions, many Sketchfab models) mark skin, clothes, eyes and
+ * mouth as BLEND even though they are mostly opaque, so with no depth writes
+ * the triangles paint in index order: inner layers and back faces show
+ * through as scattered triangles (skin through the skirt, sclera over the
+ * iris, inside of the mouth over the lips). Writing depth fixes the layering;
+ * a low alpha test keeps fully clear texels (lash and hair edges, empty parts
+ * of overlay textures) from hiding what is behind them, while soft edges
+ * still blend. Opt out per companion with "depthFix": false in the manifest.
+ */
+function fixLayeredBlending(model) {
+  model.traverse(node => {
+    if (!node.isMesh) return;
+    for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+      if (!material?.transparent || material.depthWrite) continue;
+      material.depthWrite = true;
+      material.alphaTest = Math.max(material.alphaTest, 0.02);
+      material.needsUpdate = true;
+    }
+  });
 }
 
 const toLinear = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
