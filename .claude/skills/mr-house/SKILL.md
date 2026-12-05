@@ -27,8 +27,8 @@ ask them to upload the file to the chat and test with it locally — never commi
 - GLB checks: `node tools/inspect-model.mjs <file>`; masks: `node tools/make-outfit-mask.mjs <file>`.
 
 ## 4. Ship
-- Commit on the session's dev branch, push, open a PR against `main` only when the user asks
-  (they usually do: "open the PR"). Offer to watch it.
+- Commit on the session's dev branch, push, and **always open a PR against `main`** unless the
+  user says not to (standing instruction, no need to ask). Offer to watch it.
 - After merge: watch the Pages run
   (`gh api 'repos/daren-stanley/silver-enigma/actions/runs?branch=main&per_page=1'`) and tell the
   user when it's live. "Deployment failed, try again later" is a GitHub-side blip: re-run once.
