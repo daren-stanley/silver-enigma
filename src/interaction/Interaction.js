@@ -37,6 +37,11 @@ export class Interaction {
   }
 
   press(hand, button) {
+    if (hand.ui) {
+      // The ray is on a menu: the trigger clicks it; nothing else goes through.
+      if (button === 'trigger') hand.ui.panel.click(hand.ui.id);
+      return;
+    }
     const left = hand.handedness === 'left';
     switch (button) {
       case 'trigger': return this.trigger(hand);
@@ -123,6 +128,30 @@ export class Interaction {
     companion.setPose(key);
     this.companions.changed('pose');
     this.report(`${companion.name}: ${companion.poseLabel}`);
+  }
+
+  setAccessory(slot, id) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    this.companions.equip(companion, slot, id);
+    const item = id && this.companions.accessories.get(id);
+    this.report(item ? `${companion.name}: ${item.name} on.` : `${companion.name}: ${slot} accessory off.`);
+  }
+
+  setAccessoryColor(slot, color) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    companion.setAccessoryColor(slot, color);
+    this.companions.changed('style');
+  }
+
+  setOutfitColor(zone, color) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    companion.setOutfitColor(zone, color);
+    this.companions.changed('style');
+    const label = companion.outfitZones.find(z => z.id === zone)?.label ?? zone;
+    this.report(color ? `${companion.name}: ${label} recoloured.` : `${companion.name}: ${label} back to original.`);
   }
 
   faceMe() {

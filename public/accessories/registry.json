@@ -1,0 +1,4 @@
+{
+  "_comment": "Accessories the app loads. Each is a folder next to this file with an accessory.json. Add the folder name here to make it appear in the in-MR Accessories menu. Guide: docs/ADDING-COMPANIONS.md",
+  "accessories": ["ribbon-back-bow", "ribbon-twin-bows", "ribbon-headband"]
+}

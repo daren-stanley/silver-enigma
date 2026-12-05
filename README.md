@@ -5,7 +5,7 @@ They stand by the window or sit on your sofa, turn their heads to follow you, an
 you pose and move them with the Touch controllers. Runs in Meta Quest Browser,
 hosted on GitHub Pages; no app install needed.
 
-> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb) companions, poses, file types and licences.
+> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb) companions, accessories, outfit colours, poses, file types and licences.
 
 ## Use it on the Quest
 
@@ -24,6 +24,7 @@ hosted on GitHub Pages; no app install needed.
 | **Y** | Swap the selected companion to the next character, keeping place and pose |
 | **Right stick click** | Turn the companion to face you |
 | **Left stick click** | Hide / show the wrist panel |
+| **Right ray + trigger on the wrist panel** | **Poses / Accessories / Outfit** opens a floating menu: choose poses, ribbons (or none) and their colour, and recolour top / skirt / socks |
 
 The wrist panel above your left controller shows the selected companion, its pose
 and what the last action did. The 2D page can't be seen once MR starts.
@@ -110,6 +111,10 @@ src/companions/types/               companion runtimes (wireframe-humanoid, glb-
 src/ui/WristHud.js                  in-headset panel
 tests/xr-controls.mjs               emulated-Quest controller test
 tools/inspect-model.mjs             check a .glb before adding it
+tools/make-outfit-mask.mjs          make an outfit-zone mask for a .glb
+src/accessories/                    accessory library + ribbon shapes
+src/ui/                             wrist menu, floating menu (CanvasPanel)
+public/accessories/                 accessory packages (ribbons)
 ```
 
 ## Develop

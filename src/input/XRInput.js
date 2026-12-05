@@ -28,6 +28,7 @@ export class XRInput {
     this.handlers = { press: [], release: [] };
     this.raycaster = new THREE.Raycaster();
     this.raycastTargets = () => [];
+    this.uiPanels = () => []; // CanvasPanels the ray can point at
 
     for (let index = 0; index < 2; index++) this.hands.push(this._createHand(index));
   }
@@ -65,6 +66,7 @@ export class XRInput {
       origin: new THREE.Vector3(),
       direction: new THREE.Vector3(0, 0, -1),
       surface: null,     // { point, normal, distance, horizontal, fallback }
+      ui: null,          // { panel, id, distance } when the ray is on a menu
       companion: null,   // companion under the ray
       companionDistance: Infinity,
       get connected() { return !!this.source; },
@@ -124,17 +126,32 @@ export class XRInput {
   update(frame) {
     const referenceSpace = this.runtime.renderer.xr.getReferenceSpace();
     const targets = this.raycastTargets();
+    const panels = this.uiPanels().filter(panel => panel.mesh.visible);
+    const hovers = new Map();
     for (const hand of this.hands) {
       if (!hand.source) continue;
       hand.controller.updateMatrixWorld(true);
       hand.origin.setFromMatrixPosition(hand.controller.matrixWorld);
       hand.direction.set(0, 0, -1).transformDirection(hand.controller.matrixWorld);
 
+      this._updateUiHit(hand, panels);
+      if (hand.ui) hovers.set(hand.ui.panel, hand.ui.id);
       this._updateSurface(hand, frame, referenceSpace);
       this._updateCompanionHit(hand, targets);
       this._updateVisuals(hand);
       this._pollGamepad(hand);
     }
+    for (const panel of this.uiPanels()) panel.setHover(hovers.get(panel) ?? null);
+  }
+
+  _updateUiHit(hand, panels) {
+    hand.ui = null;
+    if (!panels.length) return;
+    this.raycaster.set(hand.origin, hand.direction);
+    const hit = this.raycaster.intersectObjects(panels.map(panel => panel.mesh), false)[0];
+    if (!hit) return;
+    const panel = hit.object.userData.panel;
+    hand.ui = { panel, id: panel.hitTest(hit.uv), distance: hit.distance };
   }
 
   _updateSurface(hand, frame, referenceSpace) {
@@ -163,7 +180,7 @@ export class XRInput {
   _updateCompanionHit(hand, targets) {
     hand.companion = null;
     hand.companionDistance = Infinity;
-    if (!targets.length) return;
+    if (!targets.length || hand.ui) return;
     this.raycaster.set(hand.origin, hand.direction);
     const hit = this.raycaster.intersectObjects(targets, false)[0];
     if (hit && (!hand.surface || hit.distance < hand.surface.distance + 0.25)) {
@@ -174,10 +191,10 @@ export class XRInput {
   }
 
   _updateVisuals(hand) {
-    const length = hand.companion ? hand.companionDistance : hand.surface?.distance ?? 3;
+    const length = hand.ui ? hand.ui.distance : hand.companion ? hand.companionDistance : hand.surface?.distance ?? 3;
     hand.ray.scale.z = Math.max(0.05, length);
-    hand.ray.material.color.setHex(hand.companion ? RAY_COMPANION_COLOR : RAY_COLOR);
-    const showReticle = !!hand.surface && !hand.companion;
+    hand.ray.material.color.setHex(hand.ui || hand.companion ? RAY_COMPANION_COLOR : RAY_COLOR);
+    const showReticle = !!hand.surface && !hand.companion && !hand.ui;
     hand.reticle.visible = showReticle;
     if (showReticle) {
       hand.reticle.matrix.copy(hand.surface.matrix);

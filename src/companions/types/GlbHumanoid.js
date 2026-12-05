@@ -57,6 +57,8 @@ export class GlbHumanoid extends WireframeHumanoid {
     pivot.position.set(-hips.x, -box.min.y, -hips.z);
     template.updateMatrixWorld(true);
 
+    if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model);
+
     pkg.template = template;
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
     pkg.nativeHeight = box.max.y - box.min.y;
@@ -79,6 +81,8 @@ export class GlbHumanoid extends WireframeHumanoid {
     this.bones = {};
     for (const joint of JOINTS) this.bones[joint] = this.model.getObjectByName(pkg.boneNames[joint]);
     this._calibrate();
+    this._anchors = {};
+    if (pkg.outfit) this._setupOutfit(pkg.outfit);
   }
 
   _figureQuaternion(node, space, target = new THREE.Quaternion()) {
@@ -106,11 +110,85 @@ export class GlbHumanoid extends WireframeHumanoid {
     const toDriver = this.model.scale.x / this.scale;
     const length = (a, b) => this._modelPosition(this.bones[a]).distanceTo(this._modelPosition(this.bones[b])) * toDriver;
     this.legs = { thigh: length('lThigh', 'lShin'), shin: length('lShin', 'lFoot') };
+    // Head size (bone to top of hair) for sizing head accessories.
+    this._headLength = (this.package.nativeHeight - this._modelPosition(this.bones.head).y) * this.model.scale.x;
   }
 
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);
     this._retarget();
+    this._updateAnchors();
+  }
+
+  // ------------------------------------------------------ accessory slots --
+  /**
+   * Accessories follow the model's visible bones (not the hidden driver).
+   * Each slot gets an anchor under the companion root, re-aligned every
+   * frame to its bone but oriented like the figure at rest (+Y up, +Z
+   * forward) and without the bone's scale, so offsets read the same on
+   * every model.
+   */
+  getSlotAnchor(slot) {
+    const joints = { head: 'head', neck: 'neck', back: 'spine', lHand: 'lHand', rHand: 'rHand' };
+    const joint = joints[slot];
+    if (!joint) return null;
+    if (!this._anchors[slot]) {
+      const anchor = new THREE.Group();
+      anchor.matrixAutoUpdate = false;
+      anchor.userData.joint = joint;
+      this.root.add(anchor);
+      this._anchors[slot] = anchor;
+      this._updateAnchors();
+    }
+    const k = this.height / 1.75;
+    const base = {
+      head: { center: [0, this._headLength * 0.5, 0], radius: this._headLength * 0.5 },
+      neck: { center: [0, 0.04 * k, 0], radius: 0.06 * k },
+      back: { center: [0, 0.3 * k, -0.12 * k], radius: 0.16 * k },
+      lHand: { center: [0, -0.05 * k, 0], radius: 0.05 * k },
+      rHand: { center: [0, -0.05 * k, 0], radius: 0.05 * k }
+    }[slot];
+    return this._tuneSlot(slot, { parent: this._anchors[slot], center: new THREE.Vector3(...base.center), radius: base.radius });
+  }
+
+  _updateAnchors() {
+    const q = new THREE.Quaternion();
+    const p = new THREE.Vector3();
+    for (const anchor of Object.values(this._anchors)) {
+      const joint = anchor.userData.joint;
+      this._figureQuaternion(this.bones[joint], this.model, q).multiply(this._restInverse(joint));
+      this.root.worldToLocal(this.bones[joint].getWorldPosition(p));
+      anchor.matrix.compose(p, q, ONE);
+      anchor.matrixWorldNeedsUpdate = true;
+    }
+  }
+
+  _restInverse(joint) {
+    this._restInv ??= {};
+    return (this._restInv[joint] ??= this._rest[joint].clone().invert());
+  }
+
+  // --------------------------------------------------------------- outfit --
+  /** Per-companion copy of the outfit material with zone recolouring. */
+  _setupOutfit(outfit) {
+    this._outfitUniforms = outfit.zones.map(zone => ({
+      color: { value: new THREE.Color() }, on: { value: 0 }, ref: { value: zone.refLuminance }
+    }));
+    const materials = new Map();
+    this.model.traverse(node => {
+      if (!node.isMesh || node.material?.name !== outfit.material) return;
+      if (!materials.has(node.material)) materials.set(node.material, makeOutfitMaterial(node.material, outfit, this._outfitUniforms, this.packageId));
+      node.material = materials.get(node.material);
+    });
+    this._outfitMaterials = [...materials.values()];
+  }
+
+  _applyOutfitColor(zoneId, color) {
+    const index = this.outfitZones.findIndex(zone => zone.id === zoneId);
+    const uniforms = this._outfitUniforms?.[index];
+    if (!uniforms) return;
+    uniforms.on.value = color ? 1 : 0;
+    if (color) uniforms.color.value.set(color);
   }
 
   _retarget() {
@@ -141,8 +219,114 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   dispose() {
-    // Geometry, materials and textures are shared with the cached template.
+    // Geometry, materials and textures are shared with the cached template;
+    // only the per-companion outfit materials belong to this instance.
+    this._outfitMaterials?.forEach(material => material.dispose());
     this.root.remove(this.model);
     super.dispose();
   }
+}
+
+const ONE = new THREE.Vector3(1, 1, 1);
+const CHANNELS = { r: 'r', g: 'g', b: 'b', a: 'a' };
+
+/**
+ * Outfit zones for models: each zone either has a mask image (painted over
+ * the model's texture; one colour channel per zone, so one PNG holds up to
+ * three zones) or a "match" colour that selects texels close to it.
+ * The average brightness of each zone is measured so the chosen swatch
+ * colour lands exactly on the zone's average and its shading is kept.
+ */
+async function loadOutfit(pkg, model) {
+  const { outfit } = pkg.manifest;
+  let base = null;
+  model.traverse(node => { if (!base && node.isMesh && node.material?.name === outfit.material) base = node.material; });
+  if (!base) throw new Error(`outfit.material "${outfit.material}" not found in the model`);
+  if (!base.map) throw new Error(`outfit material "${outfit.material}" has no texture`);
+  const textureLoader = new THREE.TextureLoader();
+  const masks = new Map();
+  for (const zone of outfit.zones) {
+    if (zone.mask && !masks.has(zone.mask)) {
+      const texture = await textureLoader.loadAsync(new URL(zone.mask, pkg.folder).href);
+      texture.flipY = false; // glTF UV convention
+      texture.colorSpace = THREE.NoColorSpace;
+      masks.set(zone.mask, texture);
+    }
+  }
+  const basePixels = readPixels(base.map.image, 512);
+  const zones = outfit.zones.map(zone => {
+    const mask = zone.mask ? readPixels(masks.get(zone.mask).image, 512) : null;
+    return { ...zone, refLuminance: zoneLuminance(basePixels, mask, zone) };
+  });
+  const maskList = [...masks.keys()];
+  return { material: outfit.material, zones, masks: maskList.map(key => masks.get(key)), maskIndex: Object.fromEntries(maskList.map((k, i) => [k, i])) };
+}
+
+function readPixels(image, size) {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = size;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  ctx.drawImage(image, 0, 0, size, size);
+  return ctx.getImageData(0, 0, size, size).data;
+}
+
+const toLinear = v => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+
+function zoneLuminance(base, mask, zone) {
+  const channel = { r: 0, g: 1, b: 2, a: 3 }[zone.channel ?? 'r'];
+  const match = zone.match ? new THREE.Color(zone.match) : null; // linear
+  const tolerance = zone.tolerance ?? 0.15;
+  let sum = 0;
+  let count = 0;
+  for (let i = 0; i < base.length; i += 4) {
+    const r = toLinear(base[i] / 255), g = toLinear(base[i + 1] / 255), b = toLinear(base[i + 2] / 255);
+    let weight;
+    if (mask) weight = mask[i + channel] / 255;
+    else if (match) weight = Math.hypot(r - match.r, g - match.g, b - match.b) < tolerance ? 1 : 0;
+    else weight = 0;
+    if (weight < 0.5) continue;
+    sum += 0.299 * r + 0.587 * g + 0.114 * b;
+    count++;
+  }
+  return count ? Math.max(sum / count, 0.02) : 0.5;
+}
+
+function makeOutfitMaterial(source, outfit, uniforms, packageId) {
+  const material = source.clone();
+  material.customProgramCacheKey = () => `outfit:${packageId}:${outfit.zones.length}`;
+  material.onBeforeCompile = shader => {
+    outfit.masks.forEach((texture, i) => { shader.uniforms[`uOutfitMask${i}`] = { value: texture }; });
+    uniforms.forEach((u, i) => {
+      shader.uniforms[`uZoneColor${i}`] = u.color;
+      shader.uniforms[`uZoneOn${i}`] = u.on;
+      shader.uniforms[`uZoneRef${i}`] = u.ref;
+    });
+    const declarations = [
+      ...outfit.masks.map((_, i) => `uniform sampler2D uOutfitMask${i};`),
+      ...uniforms.map((_, i) => `uniform vec3 uZoneColor${i}; uniform float uZoneOn${i}; uniform float uZoneRef${i};`)
+    ].join('\n');
+    const body = outfit.zones.map((zone, i) => {
+      let weight;
+      if (zone.mask) weight = `texture2D(uOutfitMask${outfit.maskIndex[zone.mask]}, vMapUv).${CHANNELS[zone.channel ?? 'r']}`;
+      else {
+        const c = new THREE.Color(zone.match ?? '#000000');
+        const t = (zone.tolerance ?? 0.15).toFixed(4);
+        weight = `(1.0 - smoothstep(${t} * 0.6, ${t}, distance(baseRgb, vec3(${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)}))))`;
+      }
+      return `{ float w = ${weight} * uZoneOn${i};
+        vec3 tinted = clamp(uZoneColor${i} * (lum / uZoneRef${i}), 0.0, 1.0);
+        diffuseColor.rgb = mix(diffuseColor.rgb, tinted, w); }`;
+    }).join('\n');
+    shader.fragmentShader = shader.fragmentShader
+      .replace('#include <common>', `#include <common>\n${declarations}`)
+      .replace('#include <map_fragment>', `#include <map_fragment>
+        #ifdef USE_MAP
+        {
+          vec3 baseRgb = diffuseColor.rgb;
+          float lum = dot(baseRgb, vec3(0.299, 0.587, 0.114));
+          ${body}
+        }
+        #endif`);
+  };
+  return material;
 }
