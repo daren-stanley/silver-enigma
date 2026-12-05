@@ -1,4 +1,4 @@
-# Adding companions
+# Adding companions, accessories and outfits
 
 Each companion is its own folder under `public/companions/`. Adding, changing or
 removing one never needs code changes; you edit JSON files (and add a model file
@@ -119,7 +119,133 @@ published to anyone.
 
 ---
 
-## 3. Manifest reference
+## 3. Accessories (ribbons and more)
+
+Accessories live in their own folders under `public/accessories/`, separate from
+companions, so any companion can wear any accessory:
+
+```
+public/accessories/
+  registry.json                 ← list of accessory folders the app loads
+  ribbon-back-bow/accessory.json
+  ribbon-twin-bows/accessory.json
+  ribbon-headband/accessory.json
+```
+
+In MR: point the right ray at **Accessories** on the wrist panel and pull the
+trigger. In the floating menu, choose an accessory for each slot (or **None**),
+then a colour.
+
+### Add an accessory
+
+1. Copy a ribbon folder (e.g. `ribbon-back-bow`) and rename it.
+2. Edit `accessory.json`:
+
+   ```json
+   {
+     "id": "ribbon-big-bow",
+     "name": "Big bow",
+     "slot": "head",
+     "type": "ribbon",
+     "style": "back-bow",
+     "colors": ["#e11d48", "#f472b6", "#ffffff", "#111827"],
+     "defaultColor": "#e11d48"
+   }
+   ```
+
+3. Add the folder name to `public/accessories/registry.json`.
+
+| Field | What it does |
+| --- | --- |
+| `slot` | Where it goes: `head`, `neck`, `back`, `lHand`, `rHand` |
+| `type` | How it's made: `ribbon` (built-in shapes). New types are added once in `src/accessories/AccessoryLibrary.js` |
+| `style` | For ribbons: `back-bow`, `twin-bows` or `headband` |
+| `colors` | Swatches shown in the menu |
+| `defaultColor` | Colour when first put on |
+
+### Fitting accessories to a companion
+
+Accessories are sized to the body part (the head's size for head
+accessories), so they fit most companions automatically. If one sits wrong on
+a particular companion, tune that slot in the **companion's** manifest:
+
+```json
+"slots": {
+  "head": { "offset": [0, 0.02, -0.01], "scale": 1.1, "rotation": [0, 0, 0] }
+}
+```
+
+`offset` is in metres (+Y up, +Z towards the face), `scale` multiplies the
+size and `rotation` is in degrees. `radius` can replace the automatic head size.
+
+---
+
+## 4. Outfit colours
+
+Each companion lists its **zones** (parts that can be recoloured) in its
+manifest. The menu shows them, so a male character can have *Top / Trousers /
+Shoes* while another has *Top / Skirt / Socks*. Recolouring keeps the fabric's
+shading: the chosen swatch becomes the zone's average colour.
+
+In MR: wrist panel → **Outfit** → choose a part → choose a colour, or
+**Original** to undo.
+
+### Wireframe companions
+
+Zones list the joints whose lines change colour:
+
+```json
+"outfit": {
+  "zones": [
+    { "id": "top", "label": "Top", "joints": ["spine", "neck", "lUpperArm", "lForearm", "rUpperArm", "rForearm"] },
+    { "id": "skirt", "label": "Skirt", "joints": ["hips", "lThigh", "rThigh"] },
+    { "id": "socks", "label": "Socks", "joints": ["lShin", "rShin", "lFoot", "rFoot"] }
+  ]
+}
+```
+
+### 3D model companions: make a mask
+
+Models usually paint skin and clothes on one texture, so the app needs a **mask**:
+a PNG the same layout as the texture, where red, green and blue mark up to three
+zones. Make a first version automatically:
+
+```bash
+node tools/make-outfit-mask.mjs path/to/model.glb --out public/companions/my-character/outfit-mask.png
+```
+
+It works out which parts of the texture belong to the top (arms and body), skirt
+(hips and thighs) and socks (lower legs and feet) from the model's skeleton, leaves
+out skin-coloured areas, and prints the `outfit` block to paste into the manifest:
+
+```json
+"outfit": {
+  "material": "cloth",
+  "zones": [
+    { "id": "top", "label": "Top", "mask": "outfit-mask.png", "channel": "r" },
+    { "id": "skirt", "label": "Skirt", "mask": "outfit-mask.png", "channel": "g" },
+    { "id": "socks", "label": "Socks", "mask": "outfit-mask.png", "channel": "b" }
+  ]
+}
+```
+
+- **Too little recoloured?** Run it again with `--skin-tolerance 15`. **Catching
+  skin?** Try `--skin-tolerance 35`.
+- **Different wardrobe** (e.g. trousers): pass `--zones zones.json`; the format is
+  in the comment at the top of the tool.
+- **More than three zones:** make a second mask with other zones and point those
+  zones at it (`"mask": "outfit-mask-2.png"`).
+- **Touch-ups:** open the mask over the texture in Krita, Photopea or GIMP and
+  paint pure red, green or blue.
+- **No mask?** A zone can use `"match": "#hex"` (with optional `"tolerance": 0.15`)
+  instead, which recolours texels close to that colour.
+
+Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
+16-colour palette is used.
+
+---
+
+## 5. Manifest reference
 
 | Field | What it does |
 | --- | --- |
@@ -138,10 +264,12 @@ published to anyone.
 | `behaviours.breathing` | `false` stops the slight breathing movement |
 | `autoPose` | `false` stops automatic sitting on seats and standing on the floor |
 | `credits` | `title`, `author`, `source`, `license`, shown in the page panel |
+| `outfit` | Recolourable zones and swatches (see *Outfit colours*) |
+| `slots` | Per-companion accessory fit tweaks (see *Accessories*) |
 
 ---
 
-## 4. Making poses
+## 6. Making poses
 
 A pose lists joint angles in degrees as `[x, y, z]`:
 
@@ -178,7 +306,7 @@ Sit & wave, Sit back, Lie down.
 
 ---
 
-## 5. Controls (for reference)
+## 7. Controls (for reference)
 
 | Control | Action |
 | --- | --- |
@@ -191,3 +319,5 @@ Sit & wave, Sit back, Lie down.
 | Y | Swap the selected companion to the next package |
 | Right stick click | Turn the companion to face you |
 | Left stick click | Hide / show the wrist panel |
+| Right ray + trigger on the wrist panel | **Poses / Accessories / Outfit** opens the floating menu |
+| Right ray + trigger on the floating menu | Choose; **✕** closes it |

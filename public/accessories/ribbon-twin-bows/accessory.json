@@ -1,0 +1,10 @@
+{
+  "id": "ribbon-twin-bows",
+  "name": "Twin bows",
+  "description": "A small bow on each side of the head.",
+  "slot": "head",
+  "type": "ribbon",
+  "style": "twin-bows",
+  "colors": ["#e11d48", "#f472b6", "#fb923c", "#facc15", "#ffffff", "#22c55e", "#38bdf8", "#6366f1", "#a855f7", "#111827"],
+  "defaultColor": "#f472b6"
+}

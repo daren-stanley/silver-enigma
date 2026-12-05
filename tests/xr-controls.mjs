@@ -65,7 +65,7 @@ try {
   const step = async (name, fn, check) => {
     await fn();
     const s = await state();
-    check(s);
+    await check(s);
     console.log(`  ✓ ${name} — ${s.status}`);
   };
   const hand = [0.25, 1.2, -0.2];
@@ -99,8 +99,41 @@ try {
   await step('right stick click turns it to face you', () => tap('right', 'thumbstick'), s => assert.ok(Math.abs(s.yaw - yawBefore) > 0.05));
   await step('X adds the next companion package', () => tap('left', 'x-button'), s => { assert.equal(s.count, 2); assert.equal(s.packageId, 'wire-scout'); });
   await step('Y swaps the selected companion package', () => tap('left', 'y-button'), s => { assert.equal(s.count, 2); assert.equal(s.packageId, 'wire-friend'); });
+  // Menus: aim the right ray at a button on the wrist panel / floating menu and pull the trigger.
+  const aimAtButton = async (panel, id) => {
+    const p = await page.evaluate(({ panel, id }) => window.mrHouse[panel].buttonWorldPosition(id)?.toArray(), { panel, id });
+    assert.ok(p, `button ${id} exists on ${panel}`);
+    await aim('right', [0.2, 1.25, -0.15], p);
+  };
+  const positionBefore = (await state()).position;
+  await step('wrist menu "Accessories" opens the floating menu', async () => {
+    await aimAtButton('hud', 'menu:accessories');
+    await tap('right', 'trigger');
+  }, async () => {});
+  assert.ok(await page.evaluate(() => window.mrHouse.menu.visible), 'floating menu visible');
+  assert.deepEqual((await state()).position, positionBefore, 'clicking a menu does not move the companion');
+  const style = () => page.evaluate(() => window.mrHouse.companions.selected.style);
+  await step('menu: choose twin bows', async () => { await aimAtButton('menu', 'acc:head:ribbon-twin-bows'); await tap('right', 'trigger'); }, () => {});
+  assert.equal((await style()).accessories.head?.id, 'ribbon-twin-bows');
+  await step('menu: pick a ribbon colour', async () => { await aimAtButton('menu', 'acccolor:head:6'); await tap('right', 'trigger'); }, () => {});
+  assert.equal((await style()).accessories.head?.color, '#38bdf8');
+  await step('menu: Outfit tab, Skirt, colour', async () => {
+    await aimAtButton('menu', 'tab:outfit'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'zone:skirt'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'outfit:skirt:3'); await tap('right', 'trigger');
+  }, () => {});
+  assert.equal((await style()).outfit.skirt, '#e11d48');
+  await step('menu: accessory off', async () => {
+    await aimAtButton('menu', 'tab:accessories'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'acc:head:none'); await tap('right', 'trigger');
+  }, () => {});
+  assert.equal((await style()).accessories.head, undefined);
+  await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+  assert.equal(await page.evaluate(() => window.mrHouse.menu.visible), false);
+
   const layout = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
   assert.equal(layout.companions.length, 2, 'layout saved');
+  assert.equal(layout.companions[layout.selected].style.outfit.skirt, '#e11d48', 'outfit saved');
   console.log('  ✓ layout saved to localStorage');
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');

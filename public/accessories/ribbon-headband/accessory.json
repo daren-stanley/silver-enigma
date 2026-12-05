@@ -1,0 +1,10 @@
+{
+  "id": "ribbon-headband",
+  "name": "Headband",
+  "description": "Ribbon headband with a side bow.",
+  "slot": "head",
+  "type": "ribbon",
+  "style": "headband",
+  "colors": ["#e11d48", "#f472b6", "#fb923c", "#facc15", "#ffffff", "#22c55e", "#38bdf8", "#6366f1", "#a855f7", "#111827"],
+  "defaultColor": "#38bdf8"
+}

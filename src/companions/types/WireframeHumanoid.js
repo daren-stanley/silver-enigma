@@ -87,6 +87,9 @@ export class WireframeHumanoid {
     this._buildSkeleton();
     this._buildGroundRing();
     this._buildHitProxy();
+    this.style = { accessories: {}, outfit: {} };
+    this._accessoryObjects = {};
+    this._buildOutfitZones();
 
     this.poseKey = null;
     this.setPose(options.pose ?? this.manifest.defaultPose ?? this.poseOrder[0], true);
@@ -282,6 +285,7 @@ export class WireframeHumanoid {
     this._writeJoints();
     if (viewerPosition && this.lookAtUser) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
+    this._updateAccessories(this._clock);
     if (this.selected) {
       const pulse = 0.55 + 0.45 * Math.sin(this._clock * 5);
       this.lineMaterial.color.copy(this.color).lerp(this.highlightColor, pulse * 0.6);
@@ -335,19 +339,122 @@ export class WireframeHumanoid {
     this.root.rotation.set(0, Math.atan2(point.x - p.x, point.z - p.z), 0);
   }
 
+  // ---------------------------------------------------- accessory slots --
+  /**
+   * Where an accessory goes: the object to parent it to, the centre of the
+   * body part in that object's space and its radius in the same units.
+   * The object is oriented like the figure at rest (+Y up, +Z forward).
+   * Manifest "slots": { head: { offset: [x, y, z], radius, scale } } tunes it.
+   */
+  getSlotAnchor(slot) {
+    const defaults = {
+      head: { joint: 'head', center: [0, 0.09, 0], radius: 0.11 },
+      neck: { joint: 'neck', center: [0, 0.05, 0], radius: 0.06 },
+      back: { joint: 'spine', center: [0, 0.3, -0.12], radius: 0.16 },
+      lHand: { joint: 'lHand', center: [0, -0.05, 0], radius: 0.05 },
+      rHand: { joint: 'rHand', center: [0, -0.05, 0], radius: 0.05 }
+    }[slot];
+    if (!defaults) return null;
+    return this._tuneSlot(slot, { parent: this.joints[defaults.joint], center: new THREE.Vector3(...defaults.center), radius: defaults.radius });
+  }
+
+  _tuneSlot(slot, anchor) {
+    const tune = this.manifest.slots?.[slot] ?? {};
+    if (tune.offset) anchor.center.add(new THREE.Vector3(...tune.offset));
+    if (tune.radius) anchor.radius = tune.radius;
+    anchor.radius *= tune.scale ?? 1;
+    anchor.rotation = tune.rotation ? new THREE.Euler(...tune.rotation.map(THREE.MathUtils.degToRad)) : null;
+    return anchor;
+  }
+
+  /** Attach an accessory object (built in units of the slot radius). */
+  setAccessory(slot, object, state) {
+    this._accessoryObjects[slot]?.removeFromParent();
+    disposeObject(this._accessoryObjects[slot]);
+    delete this._accessoryObjects[slot];
+    delete this.style.accessories[slot];
+    if (!object) return;
+    const anchor = this.getSlotAnchor(slot);
+    if (!anchor) return;
+    object.position.copy(anchor.center);
+    object.scale.setScalar(anchor.radius);
+    if (anchor.rotation) object.rotation.copy(anchor.rotation);
+    anchor.parent.add(object);
+    this._accessoryObjects[slot] = object;
+    this.style.accessories[slot] = state;
+  }
+
+  setAccessoryColor(slot, color) {
+    const object = this._accessoryObjects[slot];
+    if (!object || !this.style.accessories[slot]) return;
+    object.userData.material?.color.set(color);
+    this.style.accessories[slot].color = color;
+  }
+
+  _updateAccessories(time) {
+    for (const object of Object.values(this._accessoryObjects)) object.userData.update?.(time);
+  }
+
+  // ------------------------------------------------------------- outfit --
+  /** Zones from manifest "outfit.zones"; swatches from "outfit.swatches". */
+  get outfitZones() { return this.manifest.outfit?.zones ?? []; }
+  get outfitSwatches() { return this.manifest.outfit?.swatches ?? DEFAULT_SWATCHES; }
+
+  /** Wireframe zones colour the line segments of the joints they list. */
+  _buildOutfitZones() {
+    this._zoneMaterials = {};
+    for (const zone of this.outfitZones) {
+      const material = this.lineMaterial.clone();
+      this._zoneMaterials[zone.id] = material;
+      for (const name of zone.joints ?? []) {
+        for (const child of this.joints[name]?.children ?? []) {
+          if (child.isLineSegments) child.material = material;
+        }
+      }
+    }
+  }
+
+  setOutfitColor(zoneId, color) {
+    if (!this.outfitZones.some(zone => zone.id === zoneId)) return;
+    if (color) this.style.outfit[zoneId] = color;
+    else delete this.style.outfit[zoneId];
+    this._applyOutfitColor(zoneId, color);
+  }
+
+  _applyOutfitColor(zoneId, color) {
+    this._zoneMaterials[zoneId]?.color.set(color ?? this.color);
+  }
+
+  applyStyle(style, accessories) {
+    for (const [slot, state] of Object.entries(style?.accessories ?? {})) {
+      if (state?.id) this.setAccessory(slot, accessories.build(state.id, state.color), { ...state });
+    }
+    for (const [zone, color] of Object.entries(style?.outfit ?? {})) this.setOutfitColor(zone, color);
+  }
+
   serialize() {
     return {
       packageId: this.packageId,
       position: this.root.position.toArray().map(v => +v.toFixed(4)),
       yaw: +this.root.rotation.y.toFixed(4),
-      pose: this.poseKey
+      pose: this.poseKey,
+      style: structuredClone(this.style)
     };
   }
 
   dispose() {
-    this.root.traverse(obj => {
-      obj.geometry?.dispose();
-      if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(m => m.dispose());
-    });
+    disposeObject(this.root);
   }
 }
+
+function disposeObject(object) {
+  object?.traverse(obj => {
+    obj.geometry?.dispose();
+    if (obj.material) (Array.isArray(obj.material) ? obj.material : [obj.material]).forEach(m => m.dispose());
+  });
+}
+
+export const DEFAULT_SWATCHES = [
+  '#f8fafc', '#111827', '#64748b', '#e11d48', '#f472b6', '#fb923c', '#facc15', '#84cc16',
+  '#22c55e', '#14b8a6', '#38bdf8', '#2563eb', '#6366f1', '#a855f7', '#92400e', '#d6b48c'
+];

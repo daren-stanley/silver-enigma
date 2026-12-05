@@ -1,8 +1,9 @@
 /** Owns the companions in the room, the current selection and layout saving. */
 export class CompanionManager {
-  constructor(scene, library, storage) {
+  constructor(scene, library, storage, accessories) {
     this.scene = scene;
     this.library = library;
+    this.accessories = accessories;
     this.storage = storage;
     this.items = [];
     this.selected = null;
@@ -15,8 +16,9 @@ export class CompanionManager {
     for (const fn of this._listeners) fn(reason);
   }
 
-  add(packageId, { position, yaw = 0, pose } = {}) {
+  add(packageId, { position, yaw = 0, pose, style } = {}) {
     const companion = this.library.create(packageId, { pose });
+    if (style) companion.applyStyle(style, this.accessories);
     if (position) companion.root.position.fromArray(position);
     companion.root.rotation.set(0, yaw, 0);
     this.items.push(companion);
@@ -45,6 +47,8 @@ export class CompanionManager {
     this.scene.remove(companion.root);
     companion.dispose();
     const replacement = this.library.create(next.id, { pose });
+    // Accessories carry over; outfit colours carry over for zones with the same id.
+    replacement.applyStyle(state.style, this.accessories);
     replacement.root.position.fromArray(state.position);
     replacement.root.rotation.set(0, state.yaw, 0);
     this.items[index] = replacement;
@@ -52,6 +56,20 @@ export class CompanionManager {
     this.select(replacement, false);
     this.changed('swap');
     return replacement;
+  }
+
+  /** Put accessory `id` in `slot` (null removes it), keeping a chosen colour. */
+  equip(companion, slot, id) {
+    if (!id) {
+      companion.setAccessory(slot, null);
+    } else {
+      const item = this.accessories.get(id);
+      if (!item) return;
+      const previous = companion.style.accessories[slot]?.color;
+      const color = previous && item.colors.includes(previous) ? previous : item.defaultColor ?? item.colors[0];
+      companion.setAccessory(slot, this.accessories.build(id, color), { id, color });
+    }
+    this.changed('style');
   }
 
   select(companion, notify = true) {
@@ -91,6 +109,7 @@ export class CompanionManager {
     for (const entry of layout.companions) {
       if (!this.library.get(entry.packageId)) continue;
       const companion = this.library.create(entry.packageId, { pose: entry.pose });
+      if (entry.style) companion.applyStyle(entry.style, this.accessories);
       companion.root.position.fromArray(entry.position ?? [0, 0, -1.5]);
       companion.root.rotation.set(0, entry.yaw ?? 0, 0);
       this.items.push(companion);

@@ -7,7 +7,8 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
  * click-to-place. Everything here is hidden while an MR session runs.
  */
 export class DesktopPreview {
-  constructor(runtime, interaction, companions) {
+  constructor(runtime, interaction, companions, uiPanels = () => []) {
+    this.uiPanels = uiPanels;
     this.runtime = runtime;
     this.interaction = interaction;
     this.companions = companions;
@@ -68,6 +69,13 @@ export class DesktopPreview {
     const rect = this.runtime.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
     this.raycaster.setFromCamera(ndc, this.runtime.camera);
+    const panels = this.uiPanels().filter(panel => panel.mesh.visible);
+    const uiHit = this.raycaster.intersectObjects(panels.map(panel => panel.mesh), false)[0];
+    if (uiHit) {
+      const panel = uiHit.object.userData.panel;
+      panel.click(panel.hitTest(uiHit.uv));
+      return;
+    }
     const companionHit = this.raycaster.intersectObjects(this.companions.hitTargets(), false)[0];
     if (companionHit) {
       const companion = companionHit.object.userData.companion;

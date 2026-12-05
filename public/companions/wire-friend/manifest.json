@@ -18,5 +18,25 @@
     "headYawLimit": 75,
     "headPitchLimit": 40,
     "breathing": true
+  },
+  "outfit": {
+    "_comment": "Wireframe zones colour the lines of the listed joints. Swatches are optional (a default palette is used).",
+    "zones": [
+      {
+        "id": "top",
+        "label": "Top",
+        "joints": ["spine", "neck", "lUpperArm", "lForearm", "rUpperArm", "rForearm"]
+      },
+      {
+        "id": "skirt",
+        "label": "Skirt",
+        "joints": ["hips", "lThigh", "rThigh"]
+      },
+      {
+        "id": "socks",
+        "label": "Socks",
+        "joints": ["lShin", "rShin", "lFoot", "rFoot"]
+      }
+    ]
   }
 }

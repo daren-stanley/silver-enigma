@@ -14,6 +14,13 @@ export function createRuntime(container) {
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   container.appendChild(renderer.domElement);
 
+  // Lights only affect lit materials (accessories); the wireframe and unlit
+  // models ignore them.
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x556070, 1.8));
+  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  sun.position.set(1, 3, 2);
+  scene.add(sun);
+
   const frameCallbacks = [];
   const startCallbacks = [];
   const endCallbacks = [];

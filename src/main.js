@@ -5,20 +5,23 @@ import { CompanionManager } from './companions/CompanionManager.js';
 import { XRInput } from './input/XRInput.js';
 import { Interaction } from './interaction/Interaction.js';
 import { WristHud } from './ui/WristHud.js';
+import { FloatingMenu } from './ui/FloatingMenu.js';
+import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
 const ui = {
   status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
-  add: $('#add'), credits: $('#credits'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+  add: $('#add'), credits: $('#credits'), customise: $('#customise'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
 const runtime = createRuntime($('#app'));
 const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
 const library = new CompanionLibrary(`${import.meta.env.BASE_URL}companions/`);
-const companions = new CompanionManager(runtime.scene, library, storage);
+const accessories = new AccessoryLibrary(`${import.meta.env.BASE_URL}accessories/`);
+const companions = new CompanionManager(runtime.scene, library, storage, accessories);
 const input = new XRInput(runtime);
 const hud = new WristHud(runtime, input);
 
@@ -27,9 +30,16 @@ function report(message) {
   hud.set({ message });
 }
 const interaction = new Interaction({ runtime, input, companions, library, hud, report });
-const preview = new DesktopPreview(runtime, interaction, companions);
+const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction });
+function openMenu(tab) {
+  menu.open(tab, runtime.getViewerPosition().clone(), runtime.getViewerForward());
+}
+// Wrist main menu buttons open the floating menu on that tab.
+hud.onClick = id => { if (id.startsWith('menu:')) openMenu(id.slice(5)); };
+input.uiPanels = () => [hud, menu];
+const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { runtime, library, companions, input, interaction, preview };
+window.mrHouse = { runtime, library, accessories, companions, input, interaction, preview, hud, menu };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -54,6 +64,7 @@ ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
 ui.add.addEventListener('click', () => interaction.addCompanion());
 ui.remove.addEventListener('click', () => interaction.removeCompanion());
 ui.swap.addEventListener('click', () => interaction.swapCompanion());
+ui.customise.addEventListener('click', () => openMenu('accessories'));
 ui.reset.addEventListener('click', () => {
   companions.clear();
   storage.remove('layout');
@@ -96,6 +107,7 @@ runtime.onSessionStart(session => {
   report('Mixed reality active. Aim at the floor or sofa and pull the trigger to place your companion.');
 });
 runtime.onSessionEnd(() => {
+  menu.close();
   input.detachSession();
   preview.setActive(true);
   ui.enter.disabled = false;
@@ -119,7 +131,7 @@ runtime.onFrame((delta, frame) => {
 
 (async function start() {
   try {
-    await library.load();
+    await Promise.all([library.load(), accessories.load()]);
     if (!companions.restore(storage.get('layout'))) spawnDefault();
     refreshUi();
     report(navigator.xr
