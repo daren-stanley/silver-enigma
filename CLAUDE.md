@@ -1,7 +1,7 @@
 # MR House companions
 
 WebXR mixed-reality companion app for Meta Quest 3S, served from GitHub Pages
-(`https://daren-stanley.github.io/silver-enigma/`). Wireframe or rigged .glb
+(`https://daren-stanley.github.io/silver-enigma/`). Wireframe or rigged .glb / .vrm
 humanoid companions that sit on the sofa / stand by the window, turn their head
 to follow the user, and are posed, moved and dressed with Touch controllers.
 Issue #1 is the brief. PRs #2–#5 are merged (see "State" below).
@@ -47,6 +47,10 @@ For a work session (feedback → change → test → PR → deploy) use the
   meshes (Chizuru: skin through clothes, sclera over iris, mouth interior over lips)
   rendered as scattered triangles. `fixLayeredBlending` in GlbHumanoid turns depth
   writes on + alphaTest 0.02; manifest `"depthFix": false` opts out.
+- .vrm support (VRM 0.x/1.0): bones from the VRM humanoid table (`vrmJointNodes` in boneMap),
+  licence via `vrmMeta` (inspect-model). Outfit zones can be whole materials (`"materials": [...]`);
+  models without an outfit get Top/Bottom/Shoes from VRoid garment material names (`garmentZones`).
+  Tested with a procedural .vrm only; no real VRoid file tested yet.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

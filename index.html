@@ -33,12 +33,12 @@
 
       <details id="my-models-section">
         <summary>My models (stay on this device)</summary>
-        <p class="hint">Add your own rigged <b>.glb</b> character. It's stored in this browser on this headset only, never uploaded.</p>
-        <label for="model-file">Model file (.glb)</label>
+        <p class="hint">Add your own rigged <b>.glb</b> or <b>.vrm</b> character. It's stored in this browser on this headset only, never uploaded.</p>
+        <label for="model-file">Model file (.glb or .vrm)</label>
         <input type="file" id="model-file">
         <label for="model-name">Name</label>
         <input type="text" id="model-name" placeholder="e.g. Chizuru" maxlength="40">
-        <label for="mask-file">Outfit mask (.png, optional)</label>
+        <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid models)</label>
         <input type="file" id="mask-file" accept="image/png,image/*">
         <button id="add-model" class="wide">Add to my models</button>
         <ul id="my-models"></ul>

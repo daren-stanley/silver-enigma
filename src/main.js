@@ -82,7 +82,7 @@ function spawnDefault() {
 }
 
 // ------------------------------------------------------------- My models --
-// Rigged .glb files added from this device. Kept in IndexedDB, never uploaded.
+// Rigged .glb / .vrm files added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
   for (const record of await LocalModelStore.all()) {
@@ -108,10 +108,10 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a .glb model file first.');
+  if (!file) return report('Choose a .glb or .vrm model file first.');
   const header = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
-  if (header !== 'glTF') return report(`"${file.name}" isn't a .glb file. Convert it to glTF Binary (.glb) first.`);
-  const name = ui.modelName.value.trim() || file.name.replace(/\.glb$/i, '');
+  if (header !== 'glTF') return report(`"${file.name}" isn't a .glb or .vrm file. Convert it to glTF Binary (.glb) first.`);
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
   ui.addModel.disabled = true;
   report(`Loading "${name}"…`);

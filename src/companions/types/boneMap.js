@@ -90,3 +90,50 @@ export function mapBones(bones, overrides = {}) {
   const missing = JOINTS.filter(joint => !map[joint]);
   return { map, missing };
 }
+
+// VRM humanoid bone names for each joint (same in VRM 0.x and 1.0).
+const VRM_BONES = {
+  hips: 'hips', spine: 'spine', neck: 'neck', head: 'head',
+  lUpperArm: 'leftUpperArm', lForearm: 'leftLowerArm', lHand: 'leftHand',
+  rUpperArm: 'rightUpperArm', rForearm: 'rightLowerArm', rHand: 'rightHand',
+  lThigh: 'leftUpperLeg', lShin: 'leftLowerLeg', lFoot: 'leftFoot',
+  rThigh: 'rightUpperLeg', rShin: 'rightLowerLeg', rFoot: 'rightFoot'
+};
+
+/**
+ * A .vrm is a .glb whose JSON names its humanoid bones (VRMC_vrm for VRM 1.0,
+ * VRM for 0.x). Returns { joint: nodeIndex } for the joints it lists, or null
+ * for a plain .glb.
+ */
+export function vrmJointNodes(json) {
+  const v1 = json.extensions?.VRMC_vrm?.humanoid?.humanBones;
+  const v0 = json.extensions?.VRM?.humanoid?.humanBones;
+  if (!v1 && !v0) return null;
+  const nodeOf = bone => (v1 ? v1[bone]?.node : v0.find(b => b.bone === bone)?.node);
+  const out = {};
+  for (const [joint, bone] of Object.entries(VRM_BONES)) {
+    const node = nodeOf(bone);
+    if (Number.isInteger(node)) out[joint] = node;
+  }
+  return out;
+}
+
+/** VRM credits and licence ({ version, title, author, license } or null). */
+export function vrmMeta(json) {
+  const v1 = json.extensions?.VRMC_vrm?.meta;
+  if (v1) {
+    return {
+      version: '1.0', title: v1.name, author: (v1.authors ?? []).join(', '),
+      license: [v1.licenseUrl, v1.commercialUsage && `commercial use: ${v1.commercialUsage}`,
+        v1.allowRedistribution !== undefined && `redistribution: ${v1.allowRedistribution ? 'allowed' : 'not allowed'}`].filter(Boolean).join('; ')
+    };
+  }
+  const v0 = json.extensions?.VRM?.meta;
+  if (v0) {
+    return {
+      version: '0.x', title: v0.title, author: v0.author,
+      license: [v0.licenseName, v0.otherLicenseUrl, v0.commercialUssageName && `commercial use: ${v0.commercialUssageName}`].filter(Boolean).join('; ')
+    };
+  }
+  return null;
+}
