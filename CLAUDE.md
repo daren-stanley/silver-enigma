@@ -1,0 +1,49 @@
+# MR House companions
+
+WebXR mixed-reality companion app for Meta Quest 3S, served from GitHub Pages
+(`https://daren-stanley.github.io/silver-enigma/`). Wireframe or rigged .glb
+humanoid companions that sit on the sofa / stand by the window, turn their head
+to follow the user, and are posed, moved and dressed with Touch controllers.
+Issue #1 is the brief. PRs #2–#5 are merged (see "State" below).
+
+For a work session (feedback → change → test → PR → deploy) use the
+`mr-house` skill in `.claude/skills/mr-house/SKILL.md`.
+
+## Stack
+- Three.js **0.170.0 pinned**, Vite 7 (`base: './'`), plain ES modules, no framework.
+- Runtime data lives in `public/` (companions, poses, accessories) — it is fetched,
+  not imported, so new packages need no code changes.
+- Deploy: push/merge to `main` → `.github/workflows/deploy.yml` → Pages.
+
+## Map
+- `src/main.js` wiring + side panel + My models; `window.mrHouse` exposes everything (tests use it).
+- `src/core/` Runtime (renderer, `enterAR`), DesktopPreview (mock room, orbit, click-to-place).
+- `src/input/XRInput.js` gamepad polling + edge detection, hit-test, UI ray hits.
+- `src/interaction/Interaction.js` all controller actions (`press`, place, grab, poses, style).
+- `src/companions/` CompanionLibrary (registry + `addLocal` blob models), CompanionManager
+  (instances, layout save/restore), `types/` WireframeHumanoid (pose/IK/look-at, slots, outfit),
+  GlbHumanoid (retargets wireframe driver onto model bones), boneMap (auto bone detection).
+- `src/accessories/` AccessoryLibrary + procedural ribbons. `src/ui/` CanvasPanel, WristHud, FloatingMenu.
+- `src/persistence/` StorageManager (localStorage `mr-house:`), LocalModelStore (IndexedDB).
+- `public/companions/registry.json` + one folder per companion; `_glb-template/` to copy.
+- `tools/inspect-model.mjs`, `tools/make-outfit-mask.mjs`; `tests/xr-controls.mjs`.
+- User docs: `docs/ADDING-COMPANIONS.md` (keep it updated when features change).
+
+## Hard rules
+- Quest: no DOM overlay in MR → in-headset feedback goes on 3D canvas panels.
+  Keep `requiredFeatures: ['local-floor']` only; everything else optional.
+- Controller buttons via gamepad polling (xr-standard: 0 trigger, 1 grip, 3 stick,
+  4 A/X, 5 B/Y; axes 2/3). select/squeeze events only for gamepad-less hands.
+- Pose Euler order YXZ, degrees. Keep `public/companions/poses/humanoid.json` compact-formatted.
+- **Never commit the user's character models** (e.g. the Chizuru .glb, CC-BY-NC-SA + character IP).
+  They load privately on the headset via "My models" (IndexedDB). Only original/procedural assets in repo.
+- Run `npm run test:xr` before every PR; extend it for new controls.
+
+## State (2026-12)
+- Done: wireframe companions (wire-friend, wire-scout), fixed controls, GLB retargeting,
+  ribbons (back-bow, twin-bows, headband), outfit zones top/skirt/socks with fixed swatches,
+  wrist HUD → floating menu (poses / accessories / outfit), My models (private .glb + mask).
+- Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
+  ribbon fit, sofa sitting, file picker accepting .glb).
+- Ideas not started: male characters + wider wardrobe zones, more accessory types,
+  idle animations / blinking, room-mesh seat detection, encrypted or Cloudflare-Access hosting.
