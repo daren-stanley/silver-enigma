@@ -5,6 +5,8 @@ They stand by the window or sit on your sofa, turn their heads to follow you, an
 you pose and move them with the Touch controllers. Runs in Meta Quest Browser,
 hosted on GitHub Pages; no app install needed.
 
+> **Adding or changing companions?** See **[docs/ADDING-COMPANIONS.md](docs/ADDING-COMPANIONS.md)**: wireframe and 3D model (.glb) companions, poses, file types and licences.
+
 ## Use it on the Quest
 
 1. Open the GitHub Pages URL for this repo in **Meta Quest Browser**.

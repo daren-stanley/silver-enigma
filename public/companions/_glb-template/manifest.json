@@ -1,5 +1,5 @@
 {
-  "_comment": "Template for a rigged 3D model companion. Copy this folder, rename it (e.g. my-character), put your rigged humanoid model next to this file as model.glb, fill in the fields below, then add the folder name to ../registry.json.",
+  "_comment": "Template for a rigged 3D model companion. Copy this folder, rename it (e.g. my-character), put your rigged humanoid model next to this file as model.glb, fill in the fields below, then add the folder name to ../registry.json. Full guide: docs/ADDING-COMPANIONS.md in the repo.",
   "id": "my-character",
   "name": "My Character",
   "runtime": "glb-humanoid",
