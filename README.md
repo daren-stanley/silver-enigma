@@ -36,6 +36,10 @@ floor automatically for whatever height the companion is sitting at.
 The room layout is saved in the browser and restored next time. Positions are
 relative to where you start the session (see *Next steps*).
 
+**Private models:** use *My models* in the page's side panel to add your own
+rigged `.glb` from the headset's storage. It stays on that device and is never
+uploaded (see the guide below).
+
 On a desktop browser the same page opens a preview room with a sofa and window
 sill: click a surface to place, click a companion to change pose, drag to orbit.
 

@@ -8,12 +8,14 @@ import { WristHud } from './ui/WristHud.js';
 import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
+import { LocalModelStore } from './persistence/LocalModelStore.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
 const ui = {
   status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
-  add: $('#add'), credits: $('#credits'), customise: $('#customise'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+  add: $('#add'), credits: $('#credits'), customise: $('#customise'),
+  modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
 const runtime = createRuntime($('#app'));
@@ -79,6 +81,70 @@ function spawnDefault() {
   companions.changed('add');
 }
 
+// ------------------------------------------------------------- My models --
+// Rigged .glb files added from this device. Kept in IndexedDB, never uploaded.
+async function loadLocalModels() {
+  if (!LocalModelStore.available) return;
+  for (const record of await LocalModelStore.all()) {
+    try { await library.addLocal(record); }
+    catch (error) { console.warn(`My model "${record.name}" could not be loaded:`, error); }
+  }
+  renderMyModels();
+}
+
+async function renderMyModels() {
+  const records = LocalModelStore.available ? await LocalModelStore.all() : [];
+  ui.myModels.replaceChildren(...records.map(record => {
+    const li = document.createElement('li');
+    const loaded = !!library.get(`local-${record.id}`);
+    const label = document.createElement('span');
+    label.textContent = `${record.name}${record.mask ? ' · outfit mask' : ''}${loaded ? '' : ' (failed to load)'}`;
+    const remove = Object.assign(document.createElement('button'), { textContent: 'Remove' });
+    remove.addEventListener('click', () => removeMyModel(record));
+    li.append(label, remove);
+    return li;
+  }));
+}
+
+async function addMyModel() {
+  const file = ui.modelFile.files[0];
+  if (!file) return report('Choose a .glb model file first.');
+  const header = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
+  if (header !== 'glTF') return report(`"${file.name}" isn't a .glb file. Convert it to glTF Binary (.glb) first.`);
+  const name = ui.modelName.value.trim() || file.name.replace(/\.glb$/i, '');
+  const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
+  ui.addModel.disabled = true;
+  report(`Loading "${name}"…`);
+  try {
+    const pkg = await library.addLocal(record); // check it works before saving
+    await LocalModelStore.put(record);
+    LocalModelStore.persist();
+    const companion = companions.add(pkg.id, { position: [0.6, 0, -1.4] });
+    companion.faceTowards(runtime.getViewerPosition());
+    companions.changed('add');
+    ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
+    report(`Added "${name}" to your models on this device. In MR, X adds it and Y swaps to it.`);
+  } catch (error) {
+    console.error(error);
+    library.removePackage(`local-${record.id}`);
+    report(`Couldn't add "${name}": ${error.message}`);
+  } finally {
+    ui.addModel.disabled = false;
+    renderMyModels();
+  }
+}
+
+async function removeMyModel(record) {
+  const id = `local-${record.id}`;
+  for (const companion of companions.items.filter(item => item.packageId === id)) companions.remove(companion);
+  library.removePackage(id);
+  await LocalModelStore.remove(record.id);
+  if (!companions.items.length) spawnDefault();
+  report(`Removed "${record.name}" from this device.`);
+  renderMyModels();
+}
+ui.addModel.addEventListener('click', addMyModel);
+
 let sessionStarting = false;
 ui.enter.addEventListener('click', async () => {
   if (sessionStarting || runtime.presenting) return;
@@ -132,6 +198,7 @@ runtime.onFrame((delta, frame) => {
 (async function start() {
   try {
     await Promise.all([library.load(), accessories.load()]);
+    await loadLocalModels();
     if (!companions.restore(storage.get('layout'))) spawnDefault();
     refreshUi();
     report(navigator.xr

@@ -119,6 +119,37 @@ published to anyone.
 
 ---
 
+## 2b. Private models: "My models" on the headset
+
+To use a model **without publishing it** (personal-use licences, fan models), add
+it on the headset instead of to the repo. It's stored in that browser on that
+device only and never uploaded.
+
+1. **Get the files onto the Quest** (`model.glb`, plus `outfit-mask.png` if you
+   have one). Any of these work:
+   - email or message them to yourself, or put them in Google Drive / Dropbox,
+     and open the link in **Meta Quest Browser** to download them;
+   - connect the Quest to a computer with a USB-C cable, allow file access in
+     the headset, and copy them into the Quest's **Download** folder.
+2. Open the site in Meta Quest Browser **before** entering MR.
+3. Open **My models (stay on this device)** in the side panel.
+4. **Model file:** choose the `.glb`. **Name:** type a name. **Outfit mask:**
+   optionally choose the mask PNG.
+5. Press **Add to my models**. The status line confirms it, and the companion
+   appears in the room.
+6. Enter mixed reality. Press **X** to add another one, or **Y** to swap a
+   selected companion to it. The ribbons and outfit menu work on it as normal.
+
+Notes:
+- It uses the shared poses. With a mask, the outfit zones are Top / Skirt / Socks
+  (red / green / blue channels) and the clothing material is detected
+  automatically.
+- **Remove** in the same list deletes it from the headset.
+- Clearing the browser's site data for the page removes it; add it again from the file.
+- It exists only on that headset's browser. Other devices won't see it.
+
+---
+
 ## 3. Accessories (ribbons and more)
 
 Accessories live in their own folders under `public/accessories/`, separate from

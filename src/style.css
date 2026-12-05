@@ -21,3 +21,8 @@ ul { padding-left: 18px; line-height: 1.5; }
 .hint { font-size: 13px; color: #94a3b8; }
 #credits { margin: 6px 0 0; } #credits:empty { display: none; } #credits a { color: #7dd3fc; }
 button.wide { display: block; width: 100%; margin-top: 10px; }
+input[type=file], input[type=text] { width: 100%; padding: 9px; border: 1px solid #334155; border-radius: 10px; background: #111827; color: #f8fafc; font: inherit; }
+#my-models { list-style: none; padding: 0; margin: 10px 0 0; }
+#my-models li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #1e293b; }
+#my-models li span { flex: 1; }
+#my-models li button { padding: 6px 10px; font-size: 13px; background: #7f1d1d; }
