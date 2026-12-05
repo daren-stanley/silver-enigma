@@ -104,6 +104,7 @@ controls as the wireframe figure. The app finds its bones automatically.
 | `appearance.height` | Resize to this height in metres (default: the model's own size) |
 | `rotationY` | Turn the model by this many degrees if it faces the wrong way (normally detected automatically) |
 | `bones` | Name a bone that auto-detection misses, e.g. `{ "lForearm": "LeftLowerArm" }`. `inspect-model.mjs` prints the block to paste |
+| `depthFix` | Default on. Materials exported as "BLEND" (common in VRoid/VRM and Sketchfab characters) are drawn with depth so clothes, eyes and mouth layer correctly instead of showing the skin or inner layers through as scattered triangles. Set `false` only if a genuinely see-through part (glasses, veil) looks wrong |
 
 ### Licences: read before publishing a model
 
@@ -147,6 +148,9 @@ Notes:
 - **Remove** in the same list deletes it from the headset.
 - Clearing the browser's site data for the page removes it; add it again from the file.
 - It exists only on that headset's browser. Other devices won't see it.
+- If clothes, eyes or mouth looked "broken into triangles" (skin showing
+  through) in an older version, reload the page: layered materials are now
+  drawn with depth automatically. No need to re-add the model.
 
 ---
 

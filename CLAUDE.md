@@ -43,6 +43,10 @@ For a work session (feedback → change → test → PR → deploy) use the
 - Done: wireframe companions (wire-friend, wire-scout), fixed controls, GLB retargeting,
   ribbons (back-bow, twin-bows, headband), outfit zones top/skirt/socks with fixed swatches,
   wrist HUD → floating menu (poses / accessories / outfit), My models (private .glb + mask).
+- Fixed (PR #7): glTF BLEND materials load with depthWrite off, so layered character
+  meshes (Chizuru: skin through clothes, sclera over iris, mouth interior over lips)
+  rendered as scattered triangles. `fixLayeredBlending` in GlbHumanoid turns depth
+  writes on + alphaTest 0.02; manifest `"depthFix": false` opts out.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,
