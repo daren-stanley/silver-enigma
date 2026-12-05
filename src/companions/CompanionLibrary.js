@@ -24,6 +24,55 @@ export class CompanionLibrary {
   async _loadPackage(id) {
     const folder = new URL(`${id}/`, this.baseUrl);
     const manifest = await fetchJson(new URL('manifest.json', folder));
+    return this._buildPackage(manifest, folder, id);
+  }
+
+  /**
+   * Add a model from this device ("My models"). Its files are blob URLs, so
+   * it uses the shared pose library and the default outfit zones.
+   */
+  async addLocal(record) {
+    const id = `local-${record.id}`;
+    this.removePackage(id);
+    const manifest = {
+      id,
+      name: record.name,
+      runtime: 'glb-humanoid',
+      model: URL.createObjectURL(record.model),
+      poseLibrary: '../poses/humanoid.json',
+      defaultPose: 'stand',
+      behaviours: { lookAtUser: true, headYawLimit: 70, headPitchLimit: 35, breathing: true },
+      local: true
+    };
+    if (record.mask) {
+      const mask = URL.createObjectURL(record.mask);
+      manifest.outfit = {
+        material: 'auto',
+        zones: [
+          { id: 'top', label: 'Top', mask, channel: 'r' },
+          { id: 'skirt', label: 'Skirt', mask, channel: 'g' },
+          { id: 'socks', label: 'Socks', mask, channel: 'b' }
+        ]
+      };
+    }
+    // Pose library paths resolve as if the model sat in companions/local/.
+    const pkg = await this._buildPackage(manifest, new URL('local/', this.baseUrl), id);
+    this.packages.push(pkg);
+    return pkg;
+  }
+
+  removePackage(id) {
+    const pkg = this.get(id);
+    if (!pkg) return;
+    this.packages = this.packages.filter(item => item !== pkg);
+    if (pkg.manifest.local) {
+      URL.revokeObjectURL(pkg.manifest.model);
+      const mask = pkg.manifest.outfit?.zones?.[0]?.mask;
+      if (mask) URL.revokeObjectURL(mask);
+    }
+  }
+
+  async _buildPackage(manifest, folder, id) {
     if (!companionTypes[manifest.runtime]) throw new Error(`unknown runtime "${manifest.runtime}"`);
     let poses = {};
     let order = [];

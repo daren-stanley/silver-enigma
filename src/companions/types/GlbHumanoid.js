@@ -57,7 +57,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     pivot.position.set(-hips.x, -box.min.y, -hips.z);
     template.updateMatrixWorld(true);
 
-    if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model);
+    if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model, map);
 
     pkg.template = template;
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
@@ -237,8 +237,9 @@ const CHANNELS = { r: 'r', g: 'g', b: 'b', a: 'a' };
  * The average brightness of each zone is measured so the chosen swatch
  * colour lands exactly on the zone's average and its shading is kept.
  */
-async function loadOutfit(pkg, model) {
-  const { outfit } = pkg.manifest;
+async function loadOutfit(pkg, model, boneMap) {
+  const outfit = { ...pkg.manifest.outfit };
+  if (!outfit.material || outfit.material === 'auto') outfit.material = guessClothingMaterial(model, boneMap);
   let base = null;
   model.traverse(node => { if (!base && node.isMesh && node.material?.name === outfit.material) base = node.material; });
   if (!base) throw new Error(`outfit.material "${outfit.material}" not found in the model`);
@@ -260,6 +261,34 @@ async function loadOutfit(pkg, model) {
   });
   const maskList = [...masks.keys()];
   return { material: outfit.material, zones, masks: maskList.map(key => masks.get(key)), maskIndex: Object.fromEntries(maskList.map((k, i) => [k, i])) };
+}
+
+/**
+ * "material": "auto": the textured material whose vertices are mostly moved
+ * by body bones (spine, arms, hips, legs) rather than the head, so hair and
+ * face materials are skipped.
+ */
+function guessClothingMaterial(model, boneMap) {
+  const jointOf = new Map(Object.entries(boneMap).map(([joint, bone]) => [bone, joint]));
+  const body = new Set(['spine', 'lUpperArm', 'lForearm', 'rUpperArm', 'rForearm', 'hips', 'lThigh', 'rThigh', 'lShin', 'rShin', 'lFoot', 'rFoot']);
+  const regionOf = bone => { for (let node = bone; node; node = node.parent) if (jointOf.has(node)) return jointOf.get(node); return null; };
+  const scores = new Map();
+  model.traverse(node => {
+    if (!node.isSkinnedMesh || !node.material?.map) return;
+    const index = node.geometry.attributes.skinIndex;
+    const weight = node.geometry.attributes.skinWeight;
+    const regions = node.skeleton.bones.map(regionOf);
+    let score = 0;
+    for (let v = 0; v < index.count; v++) {
+      let best = 0;
+      for (let c = 1; c < 4; c++) if (weight.getComponent(v, c) > weight.getComponent(v, best)) best = c;
+      if (body.has(regions[index.getComponent(v, best)])) score++;
+    }
+    scores.set(node.material.name, (scores.get(node.material.name) ?? 0) + score);
+  });
+  const best = [...scores.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (!best) throw new Error('could not find a textured clothing material');
+  return best[0];
 }
 
 function readPixels(image, size) {
