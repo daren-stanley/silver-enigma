@@ -40,10 +40,16 @@ export class GlbHumanoid extends WireframeHumanoid {
     for (const [joint, index] of Object.entries(vrmNodes ?? {})) vrmBones[joint] = (await gltf.parser.getDependency('node', index)).name;
     pkg.isVrm = !!vrmNodes;
     const { map, missing } = mapBones(bones, { ...vrmBones, ...manifest.bones });
+    const boneNames = bones.map(b => b.name);
     if (missing.length) {
-      throw new Error(`could not find bones for ${missing.join(', ')}. Add them under "bones" in the manifest. ` +
-        `Bones in the model: ${bones.map(b => b.name).join(', ')}`);
+      // code "bones": My models shows a mapping form from these fields.
+      throw Object.assign(new Error(`could not find bones for ${missing.join(', ')}. Map them by hand, or add them under "bones" in the manifest. ` +
+        `Bones in the model: ${boneNames.join(', ')}`), {
+        code: 'bones', missing, boneNames,
+        guess: Object.fromEntries(JOINTS.filter(joint => map[joint]).map(joint => [joint, map[joint].name]))
+      });
     }
+    pkg.allBoneNames = boneNames;
 
     // Template: template → pivot (turn to face +Z, move feet to 0) → model.
     const pivot = new THREE.Group();
@@ -122,6 +128,22 @@ export class GlbHumanoid extends WireframeHumanoid {
     this.legs = { thigh: length('lThigh', 'lShin'), shin: length('lShin', 'lFoot') };
     // Head size (bone to top of hair) for sizing head accessories.
     this._headLength = (this.package.nativeHeight - this._modelPosition(this.bones.head).y) * this.model.scale.x;
+  }
+
+  /** Grab points are the model's own hand and foot bones. */
+  grabJointWorld(joint, target = new THREE.Vector3()) {
+    return this.bones[joint].getWorldPosition(target);
+  }
+
+  /** The model's limbs are longer or shorter than the driver's: scale the reach. */
+  _driverTarget(end, worldTarget) {
+    const chain = { lHand: ['lUpperArm', 'lForearm'], rHand: ['rUpperArm', 'rForearm'], lFoot: ['lThigh', 'lShin'], rFoot: ['rThigh', 'rShin'] }[end];
+    const world = (node, v = new THREE.Vector3()) => node.getWorldPosition(v);
+    const reach = nodes => world(nodes[0]).distanceTo(world(nodes[1])) + world(nodes[1]).distanceTo(world(nodes[2]));
+    const model = [this.bones[chain[0]], this.bones[chain[1]], this.bones[end]];
+    const driver = [this.joints[chain[0]], this.joints[chain[1]], this.joints[end]];
+    const ratio = reach(driver) / Math.max(reach(model), 1e-4);
+    return world(driver[0]).add(worldTarget.clone().sub(world(model[0])).multiplyScalar(ratio));
   }
 
   update(delta, viewerPosition) {

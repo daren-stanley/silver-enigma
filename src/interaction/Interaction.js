@@ -4,13 +4,17 @@ const MAX_COMPANIONS = 6;
 const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
 const SEAT_MAX = 0.85;
 const FLOOR_SNAP = 0.12;
+const LIMB_REACH = 0.14;     // metres from the controller to a hand/foot to grab it directly
+const LIMB_RAY_REACH = 0.1;  // metres from the ray hit to a hand/foot to grab it from afar
 
 /**
  * Turns controller input into companion actions.
  *
  *   Trigger / pinch   aim at a surface: move the selected companion there
  *                     aim at a companion: select it (again: next pose)
- *   Grip (hold)       grab the companion you aim at and carry it;
+ *   Grip (hold)       near a hand or foot (or aiming at one): move that limb;
+ *                     it stays where you let go until the pose changes.
+ *                     Anywhere else on a companion: carry it;
  *                     thumbstick up/down pushes/pulls, left/right turns it
  *   Thumbstick L/R    turn the selected companion
  *   A / B             next / previous pose (right controller)
@@ -164,6 +168,7 @@ export class Interaction {
 
   // ---------------------------------------------------------------- grabs --
   startGrab(hand) {
+    if (this.startLimbGrab(hand)) return;
     const companion = hand.companion;
     if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
     for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
@@ -177,10 +182,43 @@ export class Interaction {
     this.report(`Moving ${companion.name}. Stick up/down: push/pull, left/right: turn. Release grip to drop.`);
   }
 
+  /**
+   * Grab a hand or foot: the one closest to the controller, or else the one
+   * the ray hits next to. Returns false when neither is close enough.
+   */
+  startLimbGrab(hand) {
+    let found = null;
+    for (const companion of this.companions.items) {
+      const near = companion.nearestGrabJoint(hand.origin, LIMB_REACH);
+      if (near && (!found || near.distance < found.distance)) found = { companion, joint: near.joint, distance: near.distance, ray: false };
+    }
+    if (!found && hand.companion && hand.companionPoint) {
+      const near = hand.companion.nearestGrabJoint(hand.companionPoint, LIMB_RAY_REACH);
+      if (near) found = { companion: hand.companion, joint: near.joint, ray: true };
+    }
+    if (!found) return false;
+    const { companion, joint } = found;
+    for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
+    this.companions.select(companion);
+    const jointPoint = companion.grabJointWorld(joint);
+    // Directly: the limb follows the controller. From afar: it rides the ray.
+    const distance = found.ray ? hand.companionDistance : 0;
+    const offset = jointPoint.clone().sub(hand.origin).addScaledVector(hand.direction, -distance);
+    companion.startLimbDrag(joint);
+    this.grabs.set(hand, { companion, joint, distance, offset });
+    this.report(`Moving ${companion.name}'s ${companion.constructor.limbLabel(joint)}. Release grip to leave it there; change pose to reset.`);
+    return true;
+  }
+
   endGrab(hand) {
     const grab = this.grabs.get(hand);
     if (!grab) return;
     this.grabs.delete(hand);
+    if (grab.joint) {
+      grab.companion.endLimbDrag();
+      this.companions.changed('pose');
+      return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there. Change pose (A/B) to reset.`);
+    }
     const where = this._settle(grab.companion);
     this.companions.changed('move');
     this.report(`${grab.companion.name} dropped ${where} — ${grab.companion.poseLabel}.`);
@@ -210,7 +248,13 @@ export class Interaction {
   update(delta) {
     const point = new THREE.Vector3();
     for (const [hand, grab] of this.grabs) {
-      if (!hand.source) { this.grabs.delete(hand); continue; }
+      if (!hand.source) { this.grabs.delete(hand); grab.companion.endLimbDrag?.(); continue; }
+      if (grab.joint) {
+        if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
+        point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
+        grab.companion.dragLimb(point);
+        continue;
+      }
       grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 2.0 * delta, 0.25, 8);
       point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
       point.y = Math.max(0, point.y);

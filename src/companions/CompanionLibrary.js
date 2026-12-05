@@ -44,6 +44,7 @@ export class CompanionLibrary {
       behaviours: { lookAtUser: true, headYawLimit: 70, headPitchLimit: 35, breathing: true },
       local: true
     };
+    if (record.bones) manifest.bones = { ...record.bones }; // hand mapping from the bone form
     if (record.mask) {
       const mask = URL.createObjectURL(record.mask);
       manifest.outfit = {

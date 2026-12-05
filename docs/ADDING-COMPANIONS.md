@@ -146,6 +146,16 @@ Notes:
   (red / green / blue channels) and the clothing material is detected
   automatically.
 - **Remove** in the same list deletes it from the headset.
+- **Skeleton not recognised?** Instead of an error, a **Bones for "…"** form
+  opens with a dropdown for each of the 16 joints (hips, spine, neck, head,
+  upper arm / forearm / hand and thigh / shin / foot on each side). The app's
+  guesses are filled in and the joints it couldn't find are marked yellow. Pick
+  the bone for each, press **Use these bones**, and the mapping is saved with
+  the model. Left/right are the character's own sides.
+- **Arms or legs bending oddly?** Press **Bones…** next to the model to check
+  and change its mapping at any time.
+- Japanese MMD/PMX bone names (`センター`, `上半身`, `左腕`, `左ひじ`, `左手首`,
+  `左足`, `左ひざ`, `左足首`…) are recognised automatically.
 - Clearing the browser's site data for the page removes it; add it again from the file.
 - It exists only on that headset's browser. Other devices won't see it.
 - If clothes, eyes or mouth looked "broken into triangles" (skin showing
@@ -375,6 +385,7 @@ Sit & wave, Sit back, Lie down.
 | Trigger / pinch at a surface | Move the selected companion there (sits on seats 25–85 cm high, stands on the floor) |
 | Trigger at a companion | Select it; again for the next pose |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
+| Grip (hold) on a hand or foot | Move that arm or leg (controller next to it, or the ray on it; stick pushes/pulls when using the ray). It stays when you let go and is saved with the room; a pose change resets it |
 | Thumbstick left/right | Turn the selected companion |
 | A / B | Next / previous pose |
 | X | Add a companion (up to 6) |

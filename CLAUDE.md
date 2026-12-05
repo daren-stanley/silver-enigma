@@ -51,6 +51,12 @@ For a work session (feedback → change → test → PR → deploy) use the
   licence via `vrmMeta` (inspect-model). Outfit zones can be whole materials (`"materials": [...]`);
   models without an outfit get Top/Bottom/Shoes from VRoid garment material names (`garmentZones`).
   Tested with a procedural .vrm only; no real VRoid file tested yet.
+- Bone mapping form (My models): preload throws `code: 'bones'` with bone names + guesses;
+  main.js `showBoneForm` saves `record.bones` (→ manifest.bones); "Bones…" remaps a saved model.
+  boneMap also reads MMD Japanese names and finds hips/spine from the legs/neck fork.
+- Limb grab: grip within 14 cm of a hand/foot (or ray hit within 10 cm) drags it with two-bone
+  IK (`_solveLimb` in WireframeHumanoid, GLB scales reach via `_driverTarget`). Result kept in
+  `_held` (saved in layout as `held`), cleared by setPose. Tested in test:xr (wireframe).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

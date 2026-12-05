@@ -131,6 +131,43 @@ try {
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
   assert.equal(await page.evaluate(() => window.mrHouse.menu.visible), false);
 
+  // Grab a hand directly with grip, move it, let go: the arm stays; a pose change resets it.
+  const jointPos = joint => page.evaluate(j => window.mrHouse.companions.selected.grabJointWorld(j).toArray(), joint);
+  const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]);
+  const handStart = await jointPos('lHand');
+  await page.evaluate(p => xrDevice.controllers.right.position.set(...p), handStart);
+  await wait(250);
+  // The ray origin sits a little off the grip position: line it up with the hand.
+  const origin = await page.evaluate(() => window.mrHouse.input.hands.find(h => h.handedness === 'right').origin.toArray());
+  const grip = handStart.map((v, i) => 2 * v - origin[i]);
+  await page.evaluate(p => xrDevice.controllers.right.position.set(...p), grip);
+  await wait(250);
+  const lift = [0.05, 0.3, 0.15];
+  await step('grip on a hand moves the arm', async () => {
+    await button('right', 'squeeze', 1);
+    await wait(250);
+    await page.evaluate(p => xrDevice.controllers.right.position.set(...p), grip.map((v, i) => v + lift[i]));
+    await wait(500);
+  }, async s => {
+    assert.match(s.status, /left hand/);
+    const now = await jointPos('lHand');
+    const want = handStart.map((v, i) => v + lift[i]);
+    assert.ok(dist(now, want) < 0.04, `hand followed the controller (${dist(now, want).toFixed(3)} m off)`);
+  });
+  const handMoved = await jointPos('lHand');
+  await step('releasing grip leaves the arm there', async () => {
+    await button('right', 'squeeze', 0);
+    await page.evaluate(p => xrDevice.controllers.right.position.set(...p), [0.3, 1.0, 0.3]);
+    await wait(600);
+  }, async s => {
+    assert.match(s.status, /stays there/);
+    assert.ok(dist(await jointPos('lHand'), handMoved) < 0.03, 'hand kept its place');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+    assert.ok(saved.companions[saved.selected].held?.lUpperArm, 'moved arm saved in the layout');
+  });
+  await step('a pose change resets the arm', async () => { await tap('right', 'a-button'); await wait(800); },
+    async () => assert.ok(dist(await jointPos('lHand'), handMoved) > 0.1, 'arm back in the pose'));
+
   const layout = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
   assert.equal(layout.companions.length, 2, 'layout saved');
   assert.equal(layout.companions[layout.selected].style.outfit.skirt, '#e11d48', 'outfit saved');

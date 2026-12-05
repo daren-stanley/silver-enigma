@@ -18,6 +18,7 @@ hosted on GitHub Pages; no app install needed.
 | **Trigger** (or pinch) aimed at the floor / sofa / table | Move the selected companion there. On seat-height surfaces (25–85 cm) they sit; on the floor they stand |
 | **Trigger** aimed at a companion | Select it. Trigger again for the next pose |
 | **Grip** (hold) aimed at a companion | Pick them up and carry them. Stick up/down pushes them away or pulls them in; stick left/right turns them. Let go to drop |
+| **Grip** (hold) on a hand or foot | Hold the controller next to their hand or foot (or aim the ray right at it) and move it: the arm or leg follows, bending at the elbow or knee. Let go and it stays there; changing pose (A/B) resets it |
 | **Thumbstick** left/right | Turn the selected companion |
 | **A / B** | Next / previous pose |
 | **X** | Add another companion (up to 6) |

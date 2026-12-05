@@ -26,3 +26,9 @@ input[type=file], input[type=text] { width: 100%; padding: 9px; border: 1px soli
 #my-models li { display: flex; align-items: center; gap: 8px; padding: 6px 0; border-top: 1px solid #1e293b; }
 #my-models li span { flex: 1; }
 #my-models li button { padding: 6px 10px; font-size: 13px; background: #7f1d1d; }
+#my-models li button.bones { background: #1e3a8a; }
+#bone-form { margin-top: 12px; padding: 10px; border: 1px solid #334155; border-radius: 10px; }
+#bone-form .bone-title { margin: 0 0 4px; font-weight: 600; }
+#bone-rows label { display: block; margin: 8px 0 0; font-size: 13px; }
+#bone-rows label.missing { color: #facc15; }
+#bone-rows select { margin-top: 3px; padding: 6px; }

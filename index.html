@@ -41,6 +41,15 @@
         <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid models)</label>
         <input type="file" id="mask-file" accept="image/png,image/*">
         <button id="add-model" class="wide">Add to my models</button>
+        <div id="bone-form" hidden>
+          <p id="bone-title" class="bone-title"></p>
+          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically.</p>
+          <div id="bone-rows"></div>
+          <div class="row">
+            <button id="bone-apply">Use these bones</button>
+            <button id="bone-cancel">Cancel</button>
+          </div>
+        </div>
         <ul id="my-models"></ul>
       </details>
 
@@ -49,6 +58,7 @@
         <ul>
           <li><b>Trigger</b>: aim at the floor/sofa to place; aim at a companion to select it, again to change pose</li>
           <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
+          <li><b>Grip on a hand or foot</b> (controller next to it, or the ray on it): move that arm or leg; it stays when you let go, until the pose changes</li>
           <li><b>Thumbstick</b>: turn the selected companion</li>
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X</b>: add a companion · <b>Y</b>: swap its character</li>

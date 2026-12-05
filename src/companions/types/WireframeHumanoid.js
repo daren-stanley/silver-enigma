@@ -42,6 +42,16 @@ const SHIN = 0.42;
 const ANKLE = 0.05;
 const SEAT_OFFSET = 0.1; // hips joint height above the seat surface
 
+// Hands and feet can be grabbed and moved; the limb bends with two-bone IK.
+// pole: which way the elbow / knee points (in the limb parent's space).
+const LIMBS = {
+  lHand: { root: 'lUpperArm', mid: 'lForearm', pole: [0.4, -0.6, -0.7], label: 'left hand' },
+  rHand: { root: 'rUpperArm', mid: 'rForearm', pole: [-0.4, -0.6, -0.7], label: 'right hand' },
+  lFoot: { root: 'lThigh', mid: 'lShin', pole: [0.1, 0, 1], label: 'left foot' },
+  rFoot: { root: 'rThigh', mid: 'rShin', pole: [-0.1, 0, 1], label: 'right foot' }
+};
+export const GRAB_JOINTS = Object.keys(LIMBS);
+
 export class WireframeHumanoid {
   constructor(pkg, options = {}) {
     this.package = pkg;
@@ -76,6 +86,8 @@ export class WireframeHumanoid {
     this.joints = {};
     this._current = {};
     this._target = {};
+    this._held = {};    // joint -> quaternion left by a limb drag; cleared by a pose change
+    this._drag = null;  // { end, target } while a hand or foot is being moved
     this._clock = Math.random() * 10;
     this._look = { yaw: 0, pitch: 0 };
     this._hipsY = STAND_HIPS;
@@ -195,6 +207,8 @@ export class WireframeHumanoid {
 
   setPose(key, immediate = false) {
     if (!this.poses[key]) key = this.poseOrder[0];
+    this._held = {};
+    this._drag = null;
     this.poseKey = key;
     this._applyPoseTargets(0);
     if (immediate) {
@@ -241,6 +255,7 @@ export class WireframeHumanoid {
       this._target[name].setFromEuler(euler);
     }
     if (pose.seated) this._solveSeatedLegs(pose);
+    for (const name in this._held) this._target[name].copy(this._held[name]);
   }
 
   /** Two-bone IK in the sagittal plane: hips on the seat, feet on the floor. */
@@ -275,6 +290,85 @@ export class WireframeHumanoid {
     this.joints.hips.position.y = this._hipsY;
   }
 
+  // ------------------------------------------------------- limb dragging --
+  get heldJoints() { return Object.keys(this._held); }
+  static limbLabel(end) { return LIMBS[end]?.label ?? end; }
+
+  /** World position of a hand or foot as the user sees it. */
+  grabJointWorld(joint, target = new THREE.Vector3()) {
+    return this.joints[joint].getWorldPosition(target);
+  }
+
+  /** The grabbable hand / foot closest to a world point, within maxDistance metres. */
+  nearestGrabJoint(point, maxDistance) {
+    let best = null;
+    const p = new THREE.Vector3();
+    for (const joint of GRAB_JOINTS) {
+      const distance = this.grabJointWorld(joint, p).distanceTo(point);
+      if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
+    }
+    return best;
+  }
+
+  startLimbDrag(end) {
+    this._drag = { end, target: this.grabJointWorld(end) };
+  }
+
+  /** Where the dragged hand / foot should be, in world space. */
+  dragLimb(worldTarget) {
+    this._drag?.target.copy(worldTarget);
+  }
+
+  endLimbDrag() {
+    this._drag = null;
+  }
+
+  /** Restore limbs left in place (from a saved layout). */
+  setHeld(held) {
+    this._held = {};
+    for (const [name, q] of Object.entries(held ?? {})) {
+      if (!this._current[name]) continue;
+      this._held[name] = new THREE.Quaternion().fromArray(q);
+      this._current[name].copy(this._held[name]);
+    }
+  }
+
+  /**
+   * Map a target for the visible hand / foot onto the driver skeleton. The
+   * wireframe is what you see, so nothing to do; GlbHumanoid scales between
+   * its model's limb lengths and the driver's.
+   */
+  _driverTarget(end, worldTarget) { return worldTarget.clone(); }
+
+  /** Two-bone IK: shoulder/hip and elbow/knee turn so the hand/foot reaches the target. */
+  _solveLimb(end, worldTarget) {
+    const { root, mid, pole } = LIMBS[end];
+    const rootJ = this.joints[root], midJ = this.joints[mid], endJ = this.joints[end];
+    rootJ.parent.updateWorldMatrix(true, false);
+    const local = rootJ.parent.worldToLocal(this._driverTarget(end, worldTarget)).sub(rootJ.position);
+    const L1 = midJ.position.length(), L2 = endJ.position.length();
+    const length = local.length();
+    if (length < 1e-4) return;
+    const d = THREE.MathUtils.clamp(length, Math.abs(L1 - L2) + 1e-3, L1 + L2 - 1e-3);
+    const u = local.divideScalar(length);
+    const w = new THREE.Vector3().fromArray(pole).normalize();
+    w.addScaledVector(u, -w.dot(u));
+    if (w.lengthSq() < 1e-6) w.set(0, 0, 1).addScaledVector(u, -u.z);
+    w.normalize();
+    const a = Math.acos(THREE.MathUtils.clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1));
+    const upper = u.clone().multiplyScalar(Math.cos(a)).addScaledVector(w, Math.sin(a));
+    const lower = u.clone().multiplyScalar(d).addScaledVector(upper, -L1).normalize();
+    const qRoot = new THREE.Quaternion().setFromUnitVectors(midJ.position.clone().normalize(), upper);
+    lower.applyQuaternion(qRoot.clone().invert());
+    const qMid = new THREE.Quaternion().setFromUnitVectors(endJ.position.clone().normalize(), lower);
+    for (const [name, q] of [[root, qRoot], [mid, qMid]]) {
+      this._held[name] = q;
+      this._target[name].copy(q);
+      this._current[name].copy(q);
+    }
+    this._writeJoints();
+  }
+
   // ----------------------------------------------------------- per frame --
   update(delta, viewerPosition) {
     this._clock += delta;
@@ -283,6 +377,7 @@ export class WireframeHumanoid {
     for (const name in this._current) this._current[name].slerp(this._target[name], blend);
     this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
     this._writeJoints();
+    if (this._drag) this._solveLimb(this._drag.end, this._drag.target);
     if (viewerPosition && this.lookAtUser) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
     this._updateAccessories(this._clock);
@@ -438,6 +533,7 @@ export class WireframeHumanoid {
       position: this.root.position.toArray().map(v => +v.toFixed(4)),
       yaw: +this.root.rotation.y.toFixed(4),
       pose: this.poseKey,
+      ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };
   }
