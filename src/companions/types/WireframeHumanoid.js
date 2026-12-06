@@ -99,7 +99,7 @@ export class WireframeHumanoid {
     this._buildSkeleton();
     this._buildGroundRing();
     this._buildHitProxy();
-    this.style = { accessories: {}, outfit: {} };
+    this.style = { accessories: {}, outfit: {}, garments: {} };
     this._accessoryObjects = {};
     this._buildOutfitZones();
 
@@ -520,11 +520,33 @@ export class WireframeHumanoid {
     this._zoneMaterials[zoneId]?.color.set(color ?? this.color);
   }
 
+  // ------------------------------------------------------------ clothes --
+  /** Separate clothing parts that can be taken off (models only; see GlbHumanoid). */
+  get garments() { return []; }
+
+  isWorn(id) {
+    const garment = this.garments.find(g => g.id === id);
+    return !!garment && (this.style.garments?.[id] ?? garment.worn);
+  }
+
+  /** style.garments keeps only the parts changed from how the model comes. */
+  setGarment(id, worn) {
+    const garment = this.garments.find(g => g.id === id);
+    if (!garment) return;
+    this.style.garments ??= {};
+    if (worn === garment.worn) delete this.style.garments[id];
+    else this.style.garments[id] = worn;
+    this._applyGarment(id, worn);
+  }
+
+  _applyGarment() {}
+
   applyStyle(style, accessories) {
     for (const [slot, state] of Object.entries(style?.accessories ?? {})) {
       if (state?.id) this.setAccessory(slot, accessories.build(state.id, state.color), { ...state });
     }
     for (const [zone, color] of Object.entries(style?.outfit ?? {})) this.setOutfitColor(zone, color);
+    for (const [id, worn] of Object.entries(style?.garments ?? {})) this.setGarment(id, worn);
   }
 
   serialize() {
