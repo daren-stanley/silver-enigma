@@ -1,11 +1,9 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid } from './WireframeHumanoid.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
-import { loadMmd, sniffModel } from './mmd.js';
+import { loadModelFile } from './modelFiles.js';
 
-const loader = new GLTFLoader();
 const DOWN = new THREE.Vector3(0, -1, 0);
 const LIMB_CHILD = {
   lUpperArm: 'lForearm', lForearm: 'lHand', rUpperArm: 'rForearm', rForearm: 'rHand',
@@ -24,7 +22,7 @@ const CALIBRATE_LIKE = { lHand: 'lForearm', rHand: 'rForearm', lFoot: 'lShin', r
  * pose, so T-pose and A-pose rigs with any bone axes behave the same.
  */
 export class GlbHumanoid extends WireframeHumanoid {
-  /** Loads the model (.glb, .vrm, or MMD .pmx/.zip) once per package; instances clone it. */
+  /** Loads the model (.glb, .vrm, .fbx, MMD .pmx/.pmd, or a .zip of one) once per package; instances clone it. */
   static async preload(pkg) {
     const { manifest } = pkg;
     if (!manifest.model) throw new Error('manifest has no "model" file');
@@ -32,16 +30,8 @@ export class GlbHumanoid extends WireframeHumanoid {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`${manifest.model}: ${response.status} ${response.statusText}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const kind = sniffModel(bytes);
-    let gltf = null;
-    let model;
-    if (kind === 'zip' || kind === 'pmx' || kind === 'pmd') {
-      model = await loadMmd(bytes, { entry: manifest.entry });
-      pkg.isMmd = true;
-    } else {
-      gltf = await loader.parseAsync(bytes.buffer, THREE.LoaderUtils.extractUrlBase(url));
-      model = gltf.scene;
-    }
+    const { model, kind, gltf } = await loadModelFile(bytes, { entry: manifest.entry, url });
+    pkg.format = kind;
     if (manifest.depthFix !== false) fixLayeredBlending(model);
 
     const bones = [];
@@ -70,6 +60,12 @@ export class GlbHumanoid extends WireframeHumanoid {
     const template = new THREE.Group();
     template.add(pivot);
     template.updateMatrixWorld(true);
+    // Stand up models exported lying down (Z-up FBX and the like).
+    const spineUp = map.head.getWorldPosition(new THREE.Vector3()).sub(map.hips.getWorldPosition(new THREE.Vector3())).normalize();
+    if (spineUp.y < 0.7) {
+      model.quaternion.premultiply(new THREE.Quaternion().setFromUnitVectors(spineUp, new THREE.Vector3(0, 1, 0)));
+      template.updateMatrixWorld(true);
+    }
     const lHand = map.lHand.getWorldPosition(new THREE.Vector3());
     const rHand = map.rHand.getWorldPosition(new THREE.Vector3());
     // The character's left hand is on +X when it faces +Z.
@@ -91,7 +87,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     pkg.template = template;
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
     pkg.nativeHeight = box.max.y - box.min.y;
-    pkg.height = manifest.appearance?.height ?? pkg.nativeHeight;
+    pkg.height = manifest.appearance?.height ?? plausibleHeight(pkg.nativeHeight);
     console.info(`[companions] ${pkg.id}: ${pkg.nativeHeight.toFixed(2)} m model, bones`, pkg.boneNames);
     return pkg;
   }
@@ -282,6 +278,19 @@ export class GlbHumanoid extends WireframeHumanoid {
 }
 
 const ONE = new THREE.Vector3(1, 1, 1);
+
+/**
+ * Models carry no reliable unit: FBX exports are often in centimetres,
+ * some in millimetres. Read heights that can't be a person in metres as
+ * those units; anything else odd becomes 1.65 m. "appearance.height" in a
+ * manifest always wins.
+ */
+function plausibleHeight(height) {
+  if (height >= 0.3 && height <= 3) return height;
+  if (height >= 30 && height <= 300) return height / 100;
+  if (height >= 300 && height <= 3000) return height / 1000;
+  return 1.65;
+}
 const CHANNELS = { r: 'r', g: 'g', b: 'b', a: 'a' };
 
 /**

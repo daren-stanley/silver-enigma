@@ -9,7 +9,7 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
-import { sniffModel, listMmdModels } from './companions/types/mmd.js';
+import { sniffModel, listZipModels } from './companions/types/modelFiles.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -85,7 +85,7 @@ function spawnDefault() {
 }
 
 // ------------------------------------------------------------- My models --
-// Rigged .glb / .vrm / MMD (.zip, .pmx) files added from this device. Kept in IndexedDB, never uploaded.
+// Rigged .glb / .vrm / .fbx / MMD (.pmx) files, or zips of them, added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
   for (const record of await LocalModelStore.all()) {
@@ -113,16 +113,16 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a model file first (.glb, .vrm, or an MMD .zip / .pmx).');
-  if (!sniffModel(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
-    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, or an MMD .pmx (best as the .zip it came in, so its textures come too).`);
+  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, or a .zip with one).');
+  if (!sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()))) {
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x) or MMD .pmx, ideally as the .zip it came in so its textures come too.`);
   }
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|zip|pmx|pmd)$/i, '');
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
-  // An MMD zip can hold several characters or outfits: let the user pick.
+  // A zip can hold several characters or outfits: let the user pick.
   let models = [];
-  try { models = listMmdModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
-  if (models.length > 1) return chooseMmdModel(file, models);
+  try { models = listZipModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
+  if (models.length > 1) return chooseZipModel(file, models);
   ui.addModel.disabled = true;
   try {
     if (await installMyModel(record)) ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
@@ -131,7 +131,7 @@ async function addMyModel() {
   }
 }
 
-function chooseMmdModel(file, models) {
+function chooseZipModel(file, models) {
   ui.mmdChoose.hidden = false;
   const mb = size => `${(size / 1048576).toFixed(1)} MB`;
   ui.mmdModel.replaceChildren(...models.map((model, i) => new Option(`${model.name} (${model.path}, ${mb(model.size)})`, i)));
