@@ -23,6 +23,10 @@
         <p id="credits" class="hint"></p>
         <label for="pose-list">Pose</label>
         <select id="pose-list"></select>
+        <div class="row">
+          <button id="save-pose" title="Keep the current pose (with any joints you moved) for every companion">Save pose</button>
+          <button id="delete-pose" hidden>Delete saved pose</button>
+        </div>
         <button id="customise" class="wide">Customise (accessories, outfit)…</button>
         <div class="row">
           <button id="add">Add companion</button>
@@ -69,7 +73,7 @@
         <ul>
           <li><b>Trigger</b>: aim at the floor/sofa to place; aim at a companion to select it, again to change pose</li>
           <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
-          <li><b>Grip on a hand or foot</b> (controller next to it, or the ray on it): move that arm or leg; it stays when you let go, until the pose changes</li>
+          <li><b>Grip on a joint</b> — hand, foot, elbow, knee, head or chest (controller next to it, or the ray on it; dots show what can be grabbed): move it like you'd move a person; turn the controller to turn a hand, foot or head. It stays when you let go. <b>Poses menu → Save pose</b> keeps it as a ★ pose every companion can use</li>
           <li><b>Thumbstick</b>: turn the selected companion</li>
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X</b>: add a companion · <b>Y</b>: swap its character</li>

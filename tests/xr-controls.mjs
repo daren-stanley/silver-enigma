@@ -169,6 +169,83 @@ try {
   await step('a pose change resets the arm', async () => { await tap('right', 'a-button'); await wait(800); },
     async () => assert.ok(dist(await jointPos('lHand'), handMoved) > 0.1, 'arm back in the pose'));
 
+  // Any joint: put the controller on it (the ray origin sits a little off the grip position).
+  const gripAt = async point => {
+    await page.evaluate(p => xrDevice.controllers.right.position.set(...p), point);
+    await wait(250);
+    const o = await page.evaluate(() => window.mrHouse.input.hands.find(h => h.handedness === 'right').origin.toArray());
+    const g = point.map((v, i) => 2 * v - o[i]);
+    await page.evaluate(p => xrDevice.controllers.right.position.set(...p), g);
+    await wait(250);
+    return g;
+  };
+  const moveTo = p => page.evaluate(p => xrDevice.controllers.right.position.set(...p), p).then(() => wait(500));
+  const sub = (a, b) => a.map((v, i) => v - b[i]);
+  const angle = (a, b) => Math.acos(Math.min(1, a.reduce((t, v, i) => t + v * b[i], 0) / Math.hypot(...a) / Math.hypot(...b)));
+  const markers = () => page.evaluate(() => window.mrHouse.interaction.markers.children.filter(d => d.visible).length);
+
+  const elbow = await jointPos('lForearm');
+  const shoulder = await jointPos('lUpperArm');
+  let g = await gripAt(elbow);
+  assert.ok(await markers() >= 10, 'joint dots show when the controller is near a companion');
+  const elbowTarget = [elbow[0] + 0.15, elbow[1] + 0.15, elbow[2] + 0.1];
+  await step('grip on an elbow swings the upper arm', async () => {
+    await button('right', 'squeeze', 1); await wait(250);
+    await moveTo(g.map((v, i) => v + elbowTarget[i] - elbow[i]));
+    await button('right', 'squeeze', 0); await wait(300);
+  }, async s => {
+    assert.match(s.status, /left elbow/);
+    const now = await jointPos('lForearm');
+    const off = angle(sub(now, shoulder), sub(elbowTarget, shoulder));
+    assert.ok(off < 0.08, `elbow points at the controller (${off.toFixed(3)} rad off)`);
+  });
+
+  const headQ = () => page.evaluate(() => { const head = window.mrHouse.companions.selected.joints.head; return head.getWorldQuaternion(head.quaternion.clone()).toArray(); });
+  const headPoint = await jointPos('head');
+  g = await gripAt(headPoint);
+  const q0 = await headQ();
+  await step('grip on the head: move it and turn the controller to turn the head', async () => {
+    await button('right', 'squeeze', 1); await wait(250);
+    await page.evaluate(({ p }) => {
+      const c = xrDevice.controllers.right;
+      c.position.set(p[0] + 0.08, p[1], p[2]);
+      c.quaternion.set(0, Math.sin(0.3), 0, Math.cos(0.3)); // 0.6 rad about Y
+    }, { p: g });
+    await wait(500);
+    await button('right', 'squeeze', 0); await wait(300);
+  }, async s => {
+    assert.match(s.status, /head/);
+    const held = await page.evaluate(() => window.mrHouse.companions.selected.heldJoints);
+    assert.ok(held.includes('neck') && held.includes('head'), `neck and head held (${held})`);
+    const q1 = await headQ();
+    const dot = Math.abs(q0.reduce((t, v, i) => t + v * q1[i], 0));
+    assert.ok(2 * Math.acos(Math.min(1, dot)) > 0.3, 'head turned with the controller');
+  });
+  await page.evaluate(() => xrDevice.controllers.right.quaternion.set(0, 0, 0, 1));
+
+  // Save the hand-made pose from the floating menu; every companion gets it.
+  const posed = await page.evaluate(() => window.mrHouse.companions.selected.capturePose().joints);
+  await step('menu: Poses → Save pose', async () => {
+    await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'savepose'); await tap('right', 'trigger');
+  }, s => { assert.match(s.status, /Saved "My pose 1"/); assert.match(s.pose, /^my-/); });
+  const savedPoses = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')));
+  assert.equal(savedPoses.order.length, 1, 'pose saved to localStorage');
+  const key = savedPoses.order[0];
+  assert.equal(savedPoses.poses[key].lookWeight, 0, 'head placed by hand keeps still');
+  await page.evaluate(() => { const { companions } = window.mrHouse; companions.select(companions.items.find(c => c !== companions.selected)); });
+  await wait(300);
+  await step('the saved pose works on the other companion', async () => { await aimAtButton('menu', `pose:${key}`); await tap('right', 'trigger'); await wait(900); },
+    async s => {
+      assert.equal(s.pose, key);
+      const other = await page.evaluate(() => window.mrHouse.companions.selected.capturePose().joints);
+      for (const joint of ['lUpperArm', 'neck', 'head']) {
+        assert.ok(other[joint] && posed[joint].every((v, i) => Math.abs(v - other[joint][i]) < 1), `${joint} matches (${posed[joint]} vs ${other[joint]})`);
+      }
+    });
+  await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+  await page.evaluate(() => { const { companions } = window.mrHouse; companions.select(companions.items.find(c => c !== companions.selected)); });
+
   const layout = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
   assert.equal(layout.companions.length, 2, 'layout saved');
   assert.equal(layout.companions[layout.selected].style.outfit.skirt, '#e11d48', 'outfit saved');
@@ -187,6 +264,35 @@ try {
       topsVisible: c.model.getObjectByName('N00_002_01_Tops_01_CLOTH').visible };
   });
   assert.deepEqual((await clothes()).ids, ['tops', 'bottoms', 'shoes'], 'VRoid garment meshes found, body skipped');
+
+  // Saved poses reach models loaded later; joints grab on the model's own bones.
+  assert.ok(await page.evaluate(k => window.mrHouse.companions.selected.poseOrder.includes(k), key), 'saved pose offered on a rigged model loaded later');
+  await page.evaluate(k => window.mrHouse.interaction.setPose(k), key);
+  await wait(600);
+  assert.equal((await state()).pose, key);
+  {
+    const elbow = await jointPos('lForearm');
+    const shoulder = await jointPos('lUpperArm');
+    const g = await gripAt(elbow);
+    const target = [elbow[0] - 0.1, elbow[1] + 0.12, elbow[2] + 0.12];
+    await step('grip on a rigged model\'s elbow', async () => {
+      await button('right', 'squeeze', 1); await wait(250);
+      await moveTo(g.map((v, i) => v + target[i] - elbow[i]));
+      await wait(300);
+      await button('right', 'squeeze', 0); await wait(300);
+    }, async s => {
+      assert.match(s.status, /left elbow/);
+      const off = angle(sub(await jointPos('lForearm'), shoulder), sub(target, shoulder));
+      assert.ok(off < 0.1, `model elbow points at the controller (${off.toFixed(3)} rad off)`);
+    });
+  }
+  await step('menu: Poses tab', async () => { await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger'); await aimAtButton('menu', `pose:${key}`); await tap('right', 'trigger'); }, () => {});
+  await step('menu: delete the saved pose', async () => { await aimAtButton('menu', 'deletepose'); await tap('right', 'trigger'); },
+    async s => {
+      assert.match(s.status, /Deleted/);
+      assert.ok(await page.evaluate(k => window.mrHouse.companions.items.every(c => !c.poseOrder.includes(k) && c.poseKey !== k), key), 'gone from every companion');
+      assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')))).order.length, 0);
+    });
   await step('menu: Clothes tab, take the top off', async () => {
     await aimAtButton('hud', 'menu:outfit'); await tap('right', 'trigger');
     await aimAtButton('menu', 'tab:clothes'); await tap('right', 'trigger');
