@@ -12,9 +12,11 @@ import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js';
  *   .glb / .vrm   glTF binary
  *   .fbx          Autodesk FBX 7.x, binary or ASCII (Mixamo, Unity/Sketchfab exports)
  *   .pmx / .pmd   MikuMikuDance
- *   .zip          any of the above plus its textures; may hold several models
+ *   .zip .7z .rar any of the above plus its textures; may hold several models
  *
- * Zips are opened in the browser; nothing is uploaded. Zips made on Japanese
+ * Archives are opened in the browser; nothing is uploaded. .7z and .rar use
+ * 7-Zip compiled to WebAssembly (the 7z-wasm package, LGPL + unRAR
+ * restriction), downloaded only the first time one is opened. Zips made on Japanese
  * or Chinese Windows store file names in Shift-JIS or GBK while the model
  * names its textures in Unicode, so every entry is indexed under each
  * plausible decoding of its name.
@@ -27,11 +29,13 @@ const MODEL = /\.(pmx|pmd|fbx|glb|vrm)$/i;
 const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const gltfLoader = new GLTFLoader();
 
-/** 'glb' | 'fbx' | 'pmx' | 'pmd' | 'zip' | null from a file's first bytes (pass at least 32). */
+/** 'glb' | 'fbx' | 'pmx' | 'pmd' | 'zip' | '7z' | 'rar' | null from a file's first bytes (pass at least 32). */
 export function sniffModel(bytes) {
   const head = String.fromCharCode(...bytes.slice(0, 32));
   if (head.startsWith('glTF')) return 'glb';
   if (head.startsWith('PK\x03\x04')) return 'zip';
+  if (head.startsWith('7z\xBC\xAF\x27\x1C')) return '7z';
+  if (head.startsWith('Rar!\x1A\x07')) return 'rar';
   if (head.startsWith('PMX ')) return 'pmx';
   if (head.startsWith('Pmd')) return 'pmd';
   if (head.startsWith('Kaydara FBX Binary')) return 'fbx';
@@ -89,14 +93,64 @@ function zipModels(entries) {
     .sort((a, b) => b[1].length - a[1].length);
 }
 
+export const isArchive = kind => kind === 'zip' || kind === '7z' || kind === 'rar';
+
 /**
- * The models inside a zip (some hold several characters or outfits):
+ * 7-Zip in WebAssembly for .7z and .rar: extracts into its in-memory file
+ * system and returns [[path, bytes]]. modelsOnly extracts just the model
+ * files (for listing what's inside).
+ */
+async function extractWith7zip(bytes, { modelsOnly = false } = {}) {
+  const [{ default: SevenZip }, { default: wasmUrl }] = await Promise.all([import('7z-wasm'), import('7z-wasm/7zz.wasm?url')]);
+  const messages = [];
+  const sevenZip = await SevenZip({ locateFile: () => wasmUrl, print: t => messages.push(t), printErr: t => messages.push(t) });
+  const { FS } = sevenZip;
+  FS.writeFile('/archive', bytes);
+  // A made-up password: encrypted archives then fail instead of waiting for input.
+  const args = ['x', '/archive', '-o/out', '-y', '-pmr-house-no-password', '-bso0', '-bsp0'];
+  if (modelsOnly) args.push('-r', '*.pmx', '*.pmd', '*.fbx', '*.glb', '*.vrm', '*.PMX', '*.PMD', '*.FBX', '*.GLB', '*.VRM');
+  try {
+    sevenZip.callMain(args);
+  } catch (error) {
+    if (!(error?.name === 'ExitStatus' && error.status === 0)) messages.push(String(error?.message ?? error));
+  }
+  const out = [];
+  const walk = dir => {
+    if (!FS.analyzePath(dir).exists) return;
+    for (const name of FS.readdir(dir)) {
+      if (name === '.' || name === '..') continue;
+      const path = `${dir}/${name}`;
+      if (FS.isDir(FS.stat(path).mode)) walk(path);
+      else out.push([path.slice('/out/'.length), FS.readFile(path)]);
+    }
+  };
+  walk('/out');
+  if (!out.length) {
+    const text = messages.join(' ');
+    if (/password|encrypted/i.test(text)) throw new Error('the archive is password-protected; extract it on a computer and zip the files without a password');
+    throw new Error(`could not open the archive${text ? ` (${text.slice(0, 200)})` : ''}`);
+  }
+  return out;
+}
+
+/** [[path, bytes]] for every file in a .zip, .7z or .rar. */
+async function archiveEntries(bytes, kind, options = {}) {
+  if (kind === 'zip') {
+    const filter = options.modelsOnly ? file => MODEL.test(file.name) : undefined;
+    return Object.entries(unzipSync(bytes, filter ? { filter } : undefined));
+  }
+  return extractWith7zip(bytes, options);
+}
+
+/**
+ * The models inside an archive (some hold several characters or outfits):
  * [{ entry, path, name, kind, size }], biggest first. entry is what
  * loadModelFile takes to pick one.
  */
-export function listZipModels(bytes) {
-  if (sniffModel(bytes) !== 'zip') return [];
-  const entries = Object.entries(unzipSync(bytes, { filter: file => MODEL.test(file.name) }));
+export async function listArchiveModels(bytes) {
+  const archive = sniffModel(bytes);
+  if (!isArchive(archive)) return [];
+  const entries = await archiveEntries(bytes, archive, { modelsOnly: true });
   return zipModels(entries).map(([entry, data]) => {
     const path = readableName(nameVariants(entry));
     const kind = sniffModel(data);
@@ -106,15 +160,15 @@ export function listZipModels(bytes) {
 }
 
 /**
- * Pick the model out of a zip (entry, or the biggest) and index the other
- * files by their path relative to it, and by bare file name as a fallback.
+ * Pick the model out of an archive (entry, or the biggest) and index the
+ * other files by their path relative to it, and by bare file name as a fallback.
  */
-function openZip(bytes, entry) {
-  const entries = Object.entries(unzipSync(bytes)).filter(([, data]) => data.length);
+async function openArchive(bytes, kind, entry) {
+  const entries = (await archiveEntries(bytes, kind)).filter(([, data]) => data.length);
   const models = zipModels(entries);
-  if (!models.length) throw new Error('no model (.glb, .vrm, .fbx, .pmx, .pmd) inside the zip');
+  if (!models.length) throw new Error('no model (.glb, .vrm, .fbx, .pmx, .pmd) inside the archive');
   const chosen = entry ? models.find(([name]) => name === entry) : models[0];
-  if (!chosen) throw new Error(`"${entry}" is not in the zip any more`);
+  if (!chosen) throw new Error(`"${entry}" is not in the archive any more`);
   const [modelName, modelBytes] = chosen;
   const files = new Map();
   const byName = new Map();
@@ -158,11 +212,11 @@ function zipManager({ files = new Map(), byName = new Map() } = {}, extra = {}) 
  */
 export async function loadModelFile(bytes, { entry, url } = {}) {
   let kind = sniffModel(bytes);
-  if (!kind) throw new Error('not a model file the app can read (.glb, .vrm, .fbx, .pmx, .pmd, or a .zip with one)');
+  if (!kind) throw new Error('not a model file the app can read (.glb, .vrm, .fbx, .pmx, .pmd, or a .zip / .7z / .rar with one)');
   let zip = null;
   let modelBytes = bytes;
-  if (kind === 'zip') {
-    zip = openZip(bytes, entry);
+  if (isArchive(kind)) {
+    zip = await openArchive(bytes, kind, entry);
     modelBytes = zip.modelBytes;
     kind = sniffModel(modelBytes);
   }
