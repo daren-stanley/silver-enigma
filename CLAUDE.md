@@ -54,6 +54,8 @@ For a work session (feedback → change → test → PR → deploy) use the
 - Bone mapping form (My models): preload throws `code: 'bones'` with bone names + guesses;
   main.js `showBoneForm` saves `record.bones` (→ manifest.bones); "Bones…" remaps a saved model.
   boneMap also reads MMD Japanese names and finds hips/spine from the legs/neck fork.
+  3D picker in the form: `src/ui/BonePicker.js` (own canvas; ghost model via overrideMaterial + bone
+  dots on top; borrows `error.model` or `pkg.template` and restores it). `mrHouse.bonePicker` for tests.
 - Limb grab: grip within 14 cm of a hand/foot (or ray hit within 10 cm) drags it with two-bone
   IK (`_solveLimb` in WireframeHumanoid, GLB scales reach via `_driverTarget`). Result kept in
   `_held` (saved in layout as `held`), cleared by setPose. Tested in test:xr (wireframe).

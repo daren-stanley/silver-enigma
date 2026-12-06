@@ -52,7 +52,9 @@
         </div>
         <div id="bone-form" hidden>
           <p id="bone-title" class="bone-title"></p>
-          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically.</p>
+          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically. In the 3D view, the highlighted joint's bone is picked by clicking its dot (blue: left side, red: right side, green: middle).</p>
+          <div id="bone-preview" hidden></div>
+          <p id="bone-caption" class="hint" hidden></p>
           <div id="bone-rows"></div>
           <div class="row">
             <button id="bone-apply">Use these bones</button>

@@ -48,7 +48,7 @@ export class GlbHumanoid extends WireframeHumanoid {
       // code "bones": My models shows a mapping form from these fields.
       throw Object.assign(new Error(`could not find bones for ${missing.join(', ')}. Map them by hand, or add them under "bones" in the manifest. ` +
         `Bones in the model: ${boneNames.join(', ')}`), {
-        code: 'bones', missing, boneNames,
+        code: 'bones', missing, boneNames, model, // model: for the bone form's 3D preview
         guess: Object.fromEntries(JOINTS.filter(joint => map[joint]).map(joint => [joint, map[joint].name]))
       });
     }

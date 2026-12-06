@@ -169,6 +169,13 @@ Notes:
   guesses are filled in and the joints it couldn't find are marked yellow. Pick
   the bone for each, press **Use these bones**, and the mapping is saved with
   the model. Left/right are the character's own sides.
+- **Map by clicking:** the form shows the model as a see-through 3D figure with
+  every bone as a dot. The highlighted joint in the list is the one being
+  picked: click its dot and the next missing joint is highlighted. Hover a dot
+  to see the bone's name (and what it's mapped to); drag to turn the figure,
+  scroll or pinch to zoom. Mapped bones are blue (left side), red (right side)
+  or green (middle), so a swapped left/right shows at a glance. Click a row to
+  re-pick that joint.
 - **Arms or legs bending oddly?** Press **Bones…** next to the model to check
   and change its mapping at any time.
 - Japanese MMD/PMX bone names (`センター`, `上半身`, `左腕`, `左ひじ`, `左手首`,
