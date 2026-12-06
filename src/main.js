@@ -10,7 +10,7 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
-import { sniffModel, listZipModels } from './companions/types/modelFiles.js';
+import { sniffModel, listArchiveModels } from './companions/types/modelFiles.js';
 import { BonePicker } from './ui/BonePicker.js';
 import './style.css';
 
@@ -116,15 +116,19 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, or a .zip with one).');
+  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, or a .zip / .7z / .rar with one).');
   if (!sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()))) {
-    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x) or MMD .pmx, ideally as the .zip it came in so its textures come too.`);
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x) or MMD .pmx, ideally as the .zip / .7z / .rar it came in so its textures come too.`);
   }
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|pmx|pmd)$/i, '');
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|7z|rar|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
-  // A zip can hold several characters or outfits: let the user pick.
+  // An archive can hold several characters or outfits: let the user pick.
   let models = [];
-  try { models = listZipModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
+  if (/^(zip|7z|rar)$/.test(sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer())))) {
+    report(`Opening "${file.name}"…`);
+    ui.addModel.disabled = true;
+    try { models = await listArchiveModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); } finally { ui.addModel.disabled = false; }
+  }
   if (models.length > 1) return chooseZipModel(file, models);
   ui.addModel.disabled = true;
   try {
