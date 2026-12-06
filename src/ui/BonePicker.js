@@ -31,6 +31,7 @@ export class BonePicker {
     this.ghostScene = new THREE.Scene();
     this.ghostScene.overrideMaterial = new THREE.MeshBasicMaterial({ color: 0x94a3b8, transparent: true, opacity: 0.18, depthWrite: false });
     this.boneScene = new THREE.Scene();
+    this.floorScene = new THREE.Scene(); // a floor grid, so the model stands in a room
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.addEventListener('change', () => this.render());
     this.raycaster = new THREE.Raycaster();
@@ -89,10 +90,14 @@ export class BonePicker {
     this.boneScene.add(lines);
     this._lines = lines;
 
+    if (this._floor) { this.floorScene.remove(this._floor); this._floor.geometry.dispose(); this._floor.material.dispose(); }
+    this._floor = new THREE.GridHelper(height * 4, 16, 0x38e8ff, 0x1e3a5f);
+    this._floor.position.set(center.x, box.min.y, center.z);
+    this.floorScene.add(this._floor);
     this.controls.target.copy(center);
     this.camera.near = height / 100;
     this.camera.far = height * 20;
-    this.camera.position.set(center.x, center.y, center.z + faceZ * height * 1.9);
+    this.camera.position.set(center.x + height * 0.35, center.y + height * 0.1, center.z + faceZ * height * 2.1);
     this.camera.updateProjectionMatrix();
     this.controls.update();
     this._resize();
@@ -113,8 +118,10 @@ export class BonePicker {
   }
 
   _resize() {
+    // Fills its container (the big stage beside the form); a container
+    // without a height gets a portrait view.
     const width = this.container.clientWidth || 300;
-    const height = Math.round(width * 1.2);
+    const height = this.container.clientHeight > 100 ? this.container.clientHeight : Math.round(width * 1.2);
     this.renderer.setSize(width, height);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -170,6 +177,7 @@ export class BonePicker {
   render() {
     if (!this.model) return;
     this.renderer.clear();
+    this.renderer.render(this.floorScene, this.camera);
     this.renderer.render(this.ghostScene, this.camera);
     this.renderer.clearDepth();
     this.renderer.render(this.boneScene, this.camera);

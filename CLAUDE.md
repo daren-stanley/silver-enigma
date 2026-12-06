@@ -92,6 +92,19 @@ For a work session (feedback → change → test → PR → deploy) use the
   Interaction draws joint dots (white, yellow = grip target). "Save pose" (menu + side panel) → `capturePose()`
   → `src/companions/CustomPoses.js` (localStorage `mr-house:poses`), appended to every package's poses via
   `library.extraPoses`; ★ in the menu, Delete ★. Head grabbed → lookWeight 0. Tested in test:xr (wireframe + GLB elbow).
+- PR #15 (feedback round): wrist HUD 768×700 with ◀▶ picker (`pick:±1`), Room / Joints / Exit MR
+  (`runtime.exitAR`); `src/ui/CompanionTags.js` sprites (number when >1, yellow ▼ on selected).
+  Floating menu tabs Room (select/addpkg/removecompanion), Poses, Animate, Extras, Outfit, Clothes.
+  Hips grab (`GRAB.hips.move`) = body offset from anchor (`_offset` figure units, figure+model position;
+  `_heldOffset` saved as layout `offset`, pose `offset`). Animations = pose with `frames`
+  [{joints, offset, blend, hold}] (`_frameBlend`, eased slerp; `previewPose` for the draft in
+  `Interaction.anim`). Breathing `_breathQ` on spine + GLB chest bone scale (children counter-scaled);
+  blink `_blinkAmount` → wireframe eye squash / GLB morphs from `findBlinks` (VRM expression binds, then names).
+  2D page: `#roster` character bar (cards with `Thumbnails.js` portraits; lit = in room) + room chips +
+  selected bar; side panel = Enter MR + Add a new character. Edit dialog: rename (`names` in storage for
+  built-ins, record.name for mine), Bones…, Replace file…, remove (built-ins hidden via `hidden`).
+  Bone form: panel.wide + `#bone-stage` fills the view (BonePicker sizes to container, floor grid).
+  All in test:xr (fixture face has an Fcl_EYE_Close morph). Not headset-tested.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

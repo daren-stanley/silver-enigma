@@ -86,6 +86,7 @@ export class GlbHumanoid extends WireframeHumanoid {
 
     pkg.template = template;
     pkg.garments = findGarments(template, manifest.garments);
+    pkg.blinks = await findBlinks(template, gltf);
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
     pkg.nativeHeight = box.max.y - box.min.y;
     pkg.height = manifest.appearance?.height ?? plausibleHeight(pkg.nativeHeight);
@@ -110,6 +111,38 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._anchors = {};
     if (pkg.outfit) this._setupOutfit(pkg.outfit);
     this._setupGarments(pkg.garments ?? []);
+    this._setupLife(pkg);
+  }
+
+  // ---------------------------------------------------- breathing, blinks --
+  /**
+   * Blinks: the model's own eye-close morph (VRM blink expression, VRoid
+   * Fcl_EYE_Close, MMD まばたき, ARKit eyeBlink…), found at load. Breathing:
+   * the chest bone (just below the neck) swells a little; its children are
+   * scaled back so only the chest itself changes size.
+   */
+  _setupLife(pkg) {
+    const meshes = [];
+    this.model.traverse(node => { if (node.isMesh) meshes.push(node); });
+    this._blinkTargets = (pkg.blinks ?? []).map(b => ({ mesh: meshes[b.mesh], index: b.index, weight: b.weight }))
+      .filter(b => b.mesh?.morphTargetInfluences);
+    const neck = this.bones.neck;
+    this._chest = neck?.parent?.isBone && neck.parent !== this.bones.hips ? neck.parent : this.bones.spine;
+  }
+
+  _applyBlink(amount) {
+    super._applyBlink(amount);
+    for (const { mesh, index, weight } of this._blinkTargets ?? []) mesh.morphTargetInfluences[index] = amount * weight;
+  }
+
+  get canBlink() { return !!this._blinkTargets?.length; }
+
+  _breatheChest() {
+    const chest = this._chest;
+    if (!chest) return;
+    const s = 1 + 0.025 * this.breathAmount;
+    chest.scale.setScalar(s);
+    for (const child of chest.children) if (child.isBone) child.scale.setScalar(1 / s);
   }
 
   _figureQuaternion(node, space, target = new THREE.Quaternion()) {
@@ -141,6 +174,11 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._headLength = (this.package.nativeHeight - this._modelPosition(this.bones.head).y) * this.model.scale.x;
   }
 
+  _applyOffset(v) {
+    super._applyOffset(v);
+    this.model?.position.copy(v);
+  }
+
   /** Grab points sit on the model's own bones (not the hidden driver). */
   _jointWorld(name, target = new THREE.Vector3()) {
     return this.bones[name].getWorldPosition(target);
@@ -160,6 +198,7 @@ export class GlbHumanoid extends WireframeHumanoid {
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);
     this._retarget();
+    this._breatheChest();
     this._updateAnchors();
   }
 
@@ -606,4 +645,48 @@ function makeOutfitMaterial(source, outfit, zoneIndices, uniforms, packageId) {
         }`);
   };
   return material;
+}
+
+const BLINK_BOTH = /^(blink|blink_?both|eyes?_?close[ds]?|fcl_eye_close|まばたき|瞬き|eyeblink|blinkboth|both_?eyes?_?close)$/i;
+const BLINK_SIDE = /(blink|eye_?close|fcl_eye_close).*?(_l|_r|left|right)$|^(eyeblink)(left|right)$/i;
+
+/**
+ * Eye-close morphs of a model, as { mesh (traversal index among meshes),
+ * index (morph target), weight }. VRM files say which ones in their blink
+ * expression; otherwise go by morph names, both eyes at once if there is
+ * such a morph, else left + right.
+ */
+async function findBlinks(template, gltf) {
+  const meshes = [];
+  template.traverse(node => { if (node.isMesh) meshes.push(node); });
+  const out = [];
+  const json = gltf?.parser?.json;
+  try {
+    const v1 = json?.extensions?.VRMC_vrm?.expressions?.preset?.blink?.morphTargetBinds;
+    const v0 = json?.extensions?.VRM?.blendShapeMaster?.blendShapeGroups?.find(g => (g.presetName ?? '').toLowerCase() === 'blink')?.binds;
+    const binds = v1 ? v1.map(b => ({ nodes: [b.node], index: b.index, weight: b.weight ?? 1 }))
+      : v0 ? v0.map(b => ({ nodes: json.nodes.flatMap((n, i) => (n.mesh === b.mesh ? [i] : [])), index: b.index, weight: (b.weight ?? 100) / 100 }))
+      : [];
+    for (const bind of binds) {
+      for (const nodeIndex of bind.nodes) {
+        const node = await gltf.parser.getDependency('node', nodeIndex);
+        node.traverse(mesh => {
+          const i = meshes.indexOf(mesh);
+          if (i >= 0 && mesh.morphTargetInfluences?.length > bind.index) out.push({ mesh: i, index: bind.index, weight: bind.weight });
+        });
+      }
+    }
+  } catch (error) {
+    console.warn('[companions] VRM blink expression unreadable', error);
+  }
+  if (out.length) return out;
+  const both = [], sides = [];
+  meshes.forEach((mesh, i) => {
+    for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
+      const clean = name.replace(/^.*[.|]/, '').trim();
+      if (BLINK_BOTH.test(clean)) both.push({ mesh: i, index, weight: 1 });
+      else if (BLINK_SIDE.test(clean)) sides.push({ mesh: i, index, weight: 1 });
+    }
+  });
+  return both.length ? both : sides;
 }

@@ -34,6 +34,27 @@ let failed = false;
 try {
   await page.goto(url);
   await page.waitForFunction(() => window.mrHouse?.companions.items.length === 1);
+
+  // 2D page: character bar (pool) vs the room.
+  const roomCount = () => page.evaluate(() => window.mrHouse.companions.items.length);
+  assert.equal(await page.locator('#pool .card[data-id]').count(), 2, 'a card per character');
+  await page.click('.card[data-id="wire-scout"]');
+  assert.equal(await roomCount(), 2, 'clicking a card adds it to the room');
+  assert.ok(await page.locator('.card[data-id="wire-scout"].in-room.selected').count(), 'card lit and selected');
+  assert.equal(await page.locator('#room-chips .chip').count(), 2);
+  await page.click('.card[data-id="wire-scout"] .toggle');
+  assert.equal(await roomCount(), 1, '● takes it out of the room');
+  await page.click('.card[data-id="wire-scout"] .more');
+  await page.fill('#edit-name', 'Scouty');
+  await page.click('#edit-save');
+  await page.waitForFunction(() => window.mrHouse.library.get('wire-scout').manifest.name === 'Scouty');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:names'))['wire-scout']), 'Scouty', 'rename saved');
+  await page.click('.card[data-id="wire-scout"] .more');
+  await page.fill('#edit-name', 'Wire Scout');
+  await page.click('#edit-save');
+  await page.waitForFunction(() => window.mrHouse.library.get('wire-scout').manifest.name === 'Wire Scout');
+  console.log('  ✓ character bar: add, take out, rename');
+
   await page.click('#enter-ar');
   await page.waitForFunction(() => window.mrHouse.runtime.presenting);
   await wait(500);
@@ -245,7 +266,87 @@ try {
     });
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
   await page.evaluate(() => { const { companions } = window.mrHouse; companions.select(companions.items.find(c => c !== companions.selected)); });
+  const styled = await page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
+  const selectedIndex = () => page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
 
+  // Wrist picker: which companion the controls act on, with a ▼ tag over it.
+  await step('wrist ▶ picks the next companion', async () => { await aimAtButton('hud', 'pick:1'); await tap('right', 'trigger'); },
+    async s => { assert.match(s.status, /Selected 1\./); assert.equal(await selectedIndex(), 0); });
+  assert.equal(await page.evaluate(() => [...window.mrHouse.tags.sprites.keys()].length), 2, 'number tags over both companions');
+  await step('wrist ◀ goes back', async () => { await aimAtButton('hud', 'pick:-1'); await tap('right', 'trigger'); },
+    async () => assert.equal(await selectedIndex(), styled));
+
+  // Grab the hips: the whole body shifts from its anchor.
+  {
+    const hips = await jointPos('hips');
+    const anchor = (await state()).position;
+    const g2 = await gripAt(hips);
+    await step('grip on the hips shifts the whole body', async () => {
+      await button('right', 'squeeze', 1); await wait(250);
+      await moveTo(g2.map((v, i) => v + [0.2, -0.1, 0][i]));
+      await button('right', 'squeeze', 0); await wait(300);
+    }, async s => {
+      assert.match(s.status, /whole body/);
+      assert.deepEqual(s.position, anchor, 'the anchor stays');
+      const moved = await jointPos('hips');
+      assert.ok(Math.abs(moved[0] - hips[0] - 0.2) < 0.03 && Math.abs(moved[1] - hips[1] + 0.1) < 0.03, `hips moved (${sub(moved, hips).map(v => v.toFixed(2))})`);
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.ok(saved.companions[saved.selected].offset, 'body shift saved in the layout');
+    });
+  }
+
+  // Joint dots on / off.
+  await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
+  await wait(250);
+  assert.ok(await markers() > 0);
+  await step('wrist "Joints" hides the dots', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); },
+    async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
+  await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
+  await wait(250);
+  assert.equal(await markers(), 0, 'no dots');
+  await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+  assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), true);
+
+  // Room tab: pick, add a chosen character, remove.
+  const count = async () => (await state()).count;
+  await step('menu: Room tab, pick companion 1', async () => {
+    await aimAtButton('hud', 'menu:room'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'select:0'); await tap('right', 'trigger');
+  }, async () => assert.equal(await selectedIndex(), 0));
+  await step('menu: add Wire Scout to the room', async () => { await aimAtButton('menu', 'addpkg:wire-scout'); await tap('right', 'trigger'); },
+    async s => { assert.equal(s.count, 3); assert.equal(s.packageId, 'wire-scout'); });
+  await step('menu: remove it from the room', async () => { await aimAtButton('menu', 'removecompanion'); await tap('right', 'trigger'); },
+    async s => { assert.equal(s.count, 2); assert.match(s.status, /Removed Wire Scout/); });
+
+  // Animate tab: two keyframes, a transition time, play, save for everyone.
+  await page.evaluate(i => window.mrHouse.companions.select(window.mrHouse.companions.items[i]), styled);
+  await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+  await step('menu: Animate tab, keyframe 1', async () => {
+    await aimAtButton('menu', 'tab:animate'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'anim:add'); await tap('right', 'trigger');
+  }, s => assert.match(s.status, /Keyframe 1 added/));
+  await page.evaluate(() => window.mrHouse.interaction.setPose('point'));
+  await wait(300);
+  await step('keyframe 2, longer move-in', async () => {
+    await aimAtButton('menu', 'anim:add'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'anim:blend:0.25'); await tap('right', 'trigger');
+  }, async () => {
+    const anim = await page.evaluate(() => window.mrHouse.interaction.anim);
+    assert.equal(anim.frames.length, 2);
+    assert.equal(anim.frames[1].blend, 1.25);
+  });
+  const arm = () => page.evaluate(() => window.mrHouse.companions.selected.joints.rUpperArm.quaternion.toArray());
+  await step('▶ Play loops between the keyframes', async () => { await aimAtButton('menu', 'anim:play'); await tap('right', 'trigger'); }, async () => {
+    const samples = [];
+    for (let i = 0; i < 8; i++) { samples.push(await arm()); await wait(300); }
+    const spread = Math.max(...samples.map(q => 2 * Math.acos(Math.min(1, Math.abs(q.reduce((t, v, j) => t + v * samples[0][j], 0))))));
+    assert.ok(spread > 0.8, `the arm moves (${spread.toFixed(2)} rad)`);
+  });
+  await step('Save animation', async () => { await aimAtButton('menu', 'anim:save'); await tap('right', 'trigger'); },
+    s => { assert.match(s.status, /Saved "My animation 1"/); assert.match(s.pose, /^my-/); });
+  const animKey = (await state()).pose;
+  assert.ok(await page.evaluate(k => window.mrHouse.companions.items.every(c => c.poses[k]?.frames?.length === 2), animKey), 'every companion has the animation');
+  await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
   const layout = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
   assert.equal(layout.companions.length, 2, 'layout saved');
   assert.equal(layout.companions[layout.selected].style.outfit.skirt, '#e11d48', 'outfit saved');
@@ -291,7 +392,7 @@ try {
     async s => {
       assert.match(s.status, /Deleted/);
       assert.ok(await page.evaluate(k => window.mrHouse.companions.items.every(c => !c.poseOrder.includes(k) && c.poseKey !== k), key), 'gone from every companion');
-      assert.equal((await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')))).order.length, 0);
+      assert.ok(!(await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')))).order.includes(key), 'removed from storage');
     });
   await step('menu: Clothes tab, take the top off', async () => {
     await aimAtButton('hud', 'menu:outfit'); await tap('right', 'trigger');
@@ -308,6 +409,26 @@ try {
   assert.equal(worn.topsVisible, true);
   assert.deepEqual(worn.style, {});
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+  // Blinking (the fixture face has a VRoid Fcl_EYE_Close morph) and breathing.
+  const life = await page.evaluate(() => {
+    const c = window.mrHouse.companions.selected;
+    c._applyBlink(1);
+    const face = c.model.getObjectByName('N00_000_00_Face_00_SKIN');
+    const shut = face?.morphTargetInfluences?.[0];
+    c._applyBlink(0);
+    return { canBlink: c.canBlink, shut, chest: c._chest?.name };
+  });
+  assert.ok(life.canBlink, 'blink morph found');
+  assert.equal(life.shut, 1, 'blink closes the eyes');
+  assert.equal(life.chest, 'Chest', 'breathing moves the chest bone');
+  console.log('  ✓ blinking and breathing set up on a rigged model');
+  // The saved animation also plays on the rigged model.
+  await page.evaluate(k => window.mrHouse.interaction.setPose(k), animKey);
+  await wait(400);
+  assert.equal((await state()).pose, animKey);
+
+  await step('wrist "Exit MR" leaves mixed reality', async () => { await aimAtButton('hud', 'exit'); await tap('right', 'trigger'); await wait(500); }, () => {});
+  assert.equal(await page.evaluate(() => window.mrHouse.runtime.presenting), false, 'session ended');
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');
 } catch (error) {

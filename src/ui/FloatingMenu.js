@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 
-const TABS = [['poses', 'Poses'], ['accessories', 'Accessories'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
+const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const POSES_PER_PAGE = 20;
 const W = 1024;
 const H = 768;
@@ -16,11 +16,12 @@ const H = 768;
  * public/accessories, zones and swatches from the companion's manifest.
  */
 export class FloatingMenu extends CanvasPanel {
-  constructor({ scene, companions, accessories, actions }) {
+  constructor({ scene, companions, accessories, actions, library }) {
     super({ width: W, height: H, worldWidth: 0.56 });
     this.companions = companions;
     this.accessories = accessories;
     this.actions = actions;
+    this.library = library;
     this.tab = 'poses';
     this.zone = null;
     this.posePage = 0;
@@ -47,6 +48,10 @@ export class FloatingMenu extends CanvasPanel {
     const companion = this.companions.selected;
     if (kind === 'close') return this.close();
     if (kind === 'tab') { this.tab = a; return this.redraw(); }
+    if (kind === 'select') { this.companions.select(this.companions.items[+a]); return this.redraw(); }
+    if (kind === 'addpkg') { this.actions.addCompanion(a); return this.redraw(); }
+    if (kind === 'anim') { this.actions.animation(a, b); return this.redraw(); }
+    if (kind === 'removecompanion') { this.actions.removeCompanion(); return this.redraw(); }
     if (!companion) return;
     if (kind === 'pose') this.actions.setPose(a);
     if (kind === 'posepage') this.posePage += +a;
@@ -73,8 +78,10 @@ export class FloatingMenu extends CanvasPanel {
     ctx.font = '700 46px system-ui, sans-serif';
     ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, 560);
     this.button('close', '✕', W - 116, 26, 80, 70);
-    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 210, 110, 200, 72, { selected: this.tab === key, small: true }));
+    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 160, 110, 150, 72, { selected: this.tab === key, small: true }));
+    if (this.tab === 'room') return this._room(companion);
     if (!companion) return this._note('Select a companion first: aim at one and pull the trigger.');
+    if (this.tab === 'animate') this._animate(companion);
     if (this.tab === 'poses') this._poses(companion);
     if (this.tab === 'accessories') this._accessories(companion);
     if (this.tab === 'outfit') this._outfit(companion);
@@ -106,7 +113,7 @@ export class FloatingMenu extends CanvasPanel {
       const x = 40 + (i % cols) * (w + 12);
       const y = 204 + Math.floor(i / cols) * (h + 10);
       const pose = companion.poses[key];
-      const label = `${pose.custom ? '★ ' : ''}${pose.label ?? key}`;
+      const label = `${pose.frames ? '▶ ' : pose.custom ? '★ ' : ''}${pose.label ?? key}`;
       this.button(`pose:${key}`, label, x, y, w, h, { selected: key === companion.poseKey, small: true });
     });
     const y = H - 104;
@@ -122,6 +129,66 @@ export class FloatingMenu extends CanvasPanel {
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
     this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, y - 14, W - 80);
+  }
+
+  /** Keyframes of the animation being made, their times, play / save. */
+  _animate() {
+    const anim = this.actions.anim;
+    const { ctx } = this;
+    this._label(anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224);
+    anim.frames.forEach((frame, i) => {
+      const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
+      this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
+    });
+    const rows = Math.max(1, Math.ceil(anim.frames.length / 8));
+    let y = 242 + rows * 80 + 10;
+    const frame = anim.frames[anim.index];
+    if (frame) {
+      const row = (label, key, value, hint) => {
+        this._label(label, y + 46);
+        this.button(`anim:${key}:-0.25`, '−', 300, y, 90, 66);
+        ctx.fillStyle = '#f8fafc';
+        ctx.font = '700 32px system-ui, sans-serif';
+        ctx.fillText(`${value.toFixed(2)} s`, 410, y + 45);
+        this.button(`anim:${key}:0.25`, '+', 540, y, 90, 66);
+        ctx.fillStyle = '#64748b';
+        ctx.font = '22px system-ui, sans-serif';
+        ctx.fillText(hint, 650, y + 42, W - 690);
+        y += 78;
+      };
+      row('Move in', 'blend', frame.blend ?? 0.8, anim.index === 0 ? 'from the last one (loop)' : 'from the one before');
+      row('Hold', 'hold', frame.hold ?? 0.4, 'stays still this long');
+      this.button('anim:update', 'Update from pose', 40, y, 300, 62, { small: true });
+      this.button('anim:del', 'Delete keyframe', 352, y, 280, 62, { small: true });
+    }
+    const by = H - 104;
+    this.button('anim:add', 'Add keyframe', 40, by, 250, 72, { small: true });
+    this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 302, by, 200, 72, { small: true, disabled: anim.frames.length < 2, selected: anim.playing });
+    this.button('anim:save', 'Save animation', 514, by, 270, 72, { small: true, disabled: anim.frames.length < 2 });
+    this.button('anim:clear', 'Clear', 796, by, 188, 72, { small: true, disabled: !anim.frames.length });
+  }
+
+  /** Companions in the room (pick one, remove it) and characters to add. */
+  _room(selected) {
+    const items = this.companions.items;
+    this._label(items.length ? 'In the room: pick one (the ▼ above them shows which)' : 'Nobody in the room yet', 224);
+    const cols = 3;
+    const w = (W - 80 - 12 * (cols - 1)) / cols;
+    items.forEach((item, i) => {
+      const x = 40 + (i % cols) * (w + 12);
+      const y = 242 + Math.floor(i / cols) * 80;
+      this.button(`select:${i}`, `${i + 1}. ${item.name}`, x, y, w, 70, { selected: item === selected, small: true });
+    });
+    let y = 242 + Math.ceil(items.length / cols) * 80 + 6;
+    if (selected) this.button('removecompanion', `Remove ${selected.name} from the room`, 40, y, W - 80, 66, { small: true });
+    y += 100;
+    this._label('Add to the room', y);
+    const packages = this.library?.packages ?? [];
+    const cols2 = 4;
+    const w2 = (W - 80 - 12 * (cols2 - 1)) / cols2;
+    packages.slice(0, 12).forEach((pkg, i) => {
+      this.button(`addpkg:${pkg.id}`, `+ ${pkg.manifest.name ?? pkg.id}`, 40 + (i % cols2) * (w2 + 12), y + 18 + Math.floor(i / cols2) * 74, w2, 64, { small: true });
+    });
   }
 
   _accessories(companion) {

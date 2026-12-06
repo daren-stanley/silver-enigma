@@ -13,16 +13,22 @@ import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
 import { sniffModel, listArchiveModels } from './companions/types/modelFiles.js';
 import { BonePicker } from './ui/BonePicker.js';
+import { CompanionTags } from './ui/CompanionTags.js';
+import { Thumbnails } from './ui/Thumbnails.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
 const ui = {
-  status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
-  add: $('#add'), credits: $('#credits'), customise: $('#customise'),
-  modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'),
+  status: $('#status'), enter: $('#enter-ar'), poses: $('#pose-list'), panel: $('#panel'),
+  credits: $('#credits'), customise: $('#customise'),
+  pool: $('#pool'), roomChips: $('#room-chips'), selectedName: $('#selected-name'), showHidden: $('#show-hidden'),
+  myModelsSection: $('#my-models-section'), boneStage: $('#bone-stage'),
+  edit: $('#edit-dialog'), editTitle: $('#edit-title'), editName: $('#edit-name'), editInfo: $('#edit-info'), editBones: $('#edit-bones'),
+  editFile: $('#edit-file'), editFileInput: $('#edit-file-input'), editRemove: $('#edit-remove'),
+  modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'),
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
-  boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset'),
+  boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), reset: $('#reset'),
   savePose: $('#save-pose'), deletePose: $('#delete-pose')
 };
 
@@ -41,20 +47,32 @@ function report(message) {
   hud.set({ message });
 }
 const interaction = new Interaction({ runtime, input, companions, library, hud, report, poses: customPoses });
-const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction });
+const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction, library });
+const tags = new CompanionTags(runtime.scene, companions);
+interaction.showJoints = storage.get('settings')?.joints !== false;
 function openMenu(tab) {
   menu.open(tab, runtime.getViewerPosition().clone(), runtime.getViewerForward());
 }
 // Wrist main menu buttons open the floating menu on that tab.
-hud.onClick = id => { if (id.startsWith('menu:')) openMenu(id.slice(5)); };
+hud.onClick = id => {
+  if (id.startsWith('menu:')) return openMenu(id.slice(5));
+  if (id.startsWith('pick:')) return interaction.selectStep(+id.slice(5));
+  if (id === 'joints') {
+    const joints = interaction.toggleJoints();
+    storage.set('settings', { ...storage.get('settings'), joints });
+    return hud.set({ joints });
+  }
+  if (id === 'exit') { menu.close(); return interaction.exit(); }
+};
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
+window.mrHouse = { get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
-  ui.companions.replaceChildren(...companions.items.map((item, i) => new Option(`${i + 1}. ${item.name}`, i, false, item === selected)));
+  renderRoster();
+  ui.selectedName.textContent = selected ? `${companions.items.indexOf(selected) + 1}. ${selected.name}` : 'Nobody selected';
   ui.poses.replaceChildren(...(selected?.poseOrder ?? []).map(key => new Option(selected.poses[key].label ?? key, key, false, key === selected.poseKey)));
   const credits = selected?.manifest.credits;
   ui.credits.replaceChildren();
@@ -62,22 +80,22 @@ function refreshUi() {
     const link = Object.assign(document.createElement('a'), { href: credits.source ?? '#', target: '_blank', rel: 'noopener', textContent: `“${credits.title ?? selected.name}”` });
     ui.credits.append('Model: ', link, ` by ${credits.author ?? 'unknown'}${credits.license ? ` · ${credits.license}` : ''}`);
   }
-  ui.poses.disabled = ui.remove.disabled = ui.swap.disabled = ui.savePose.disabled = !selected;
+  ui.poses.disabled = ui.remove.disabled = ui.savePose.disabled = ui.customise.disabled = !selected;
   ui.deletePose.hidden = !selected?.pose?.custom;
   hud.set({
     title: selected ? selected.name : 'MR House',
-    subtitle: selected ? `Pose: ${selected.poseLabel}  ·  ${companions.items.length} in room` : 'No companion selected'
+    subtitle: selected ? `Pose: ${selected.poseLabel}  ·  ${companions.items.length} in room` : 'No companion selected',
+    picker: selected ? `${companions.items.indexOf(selected) + 1}/${companions.items.length}  ${selected.name}` : '',
+    count: companions.items.length,
+    joints: interaction.showJoints
   });
 }
 companions.onChange(refreshUi);
 
-ui.companions.addEventListener('change', () => companions.select(companions.items[+ui.companions.value]));
 ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
-ui.add.addEventListener('click', () => interaction.addCompanion());
 ui.savePose.addEventListener('click', () => interaction.savePose());
 ui.deletePose.addEventListener('click', () => interaction.deletePose());
 ui.remove.addEventListener('click', () => interaction.removeCompanion());
-ui.swap.addEventListener('click', () => interaction.swapCompanion());
 ui.customise.addEventListener('click', () => openMenu('accessories'));
 ui.reset.addEventListener('click', () => {
   companions.clear();
@@ -93,6 +111,161 @@ function spawnDefault() {
   companions.changed('add');
 }
 
+// ------------------------------------------------------- character bar --
+// The pool of characters along the top (lit = in the room), the companions
+// in the room under it, and an edit dialog per character (rename, bones,
+// replace file, remove from the pool).
+const thumbnails = new Thumbnails(library);
+const records = new Map(); // package id -> My models record
+let hiddenPackages = [];   // built-in characters removed from the pool (restorable)
+
+function applyPoolSettings() {
+  const names = storage.get('names') ?? {};
+  for (const pkg of library.packages) if (names[pkg.id] && !pkg.manifest.local) pkg.manifest.name = names[pkg.id];
+  const hidden = new Set(storage.get('hidden') ?? []);
+  hiddenPackages = library.packages.filter(pkg => hidden.has(pkg.id));
+  if (hiddenPackages.length >= library.packages.length) hiddenPackages = []; // never hide everyone
+  library.packages = library.packages.filter(pkg => !hiddenPackages.includes(pkg));
+}
+
+function renderRoster() {
+  const selected = companions.selected;
+  const cards = library.packages.map(pkg => {
+    const placed = companions.items.filter(item => item.packageId === pkg.id);
+    const card = document.createElement('div');
+    card.className = `card${placed.length ? ' in-room' : ''}${selected?.packageId === pkg.id ? ' selected' : ''}`;
+    card.dataset.id = pkg.id;
+    card.title = placed.length ? `${pkg.manifest.name ?? pkg.id}: in the room. Click to select${placed.length > 1 ? ' (again: the next one)' : ''}.` : `${pkg.manifest.name ?? pkg.id}: click to add to the room.`;
+    const img = Object.assign(document.createElement('img'), { alt: '' });
+    const thumb = thumbnails.get(pkg.id);
+    if (thumb) img.src = thumb;
+    const name = Object.assign(document.createElement('span'), { className: 'name', textContent: pkg.manifest.name ?? pkg.id });
+    const toggle = Object.assign(document.createElement('button'), { className: 'toggle', textContent: '●', title: placed.length ? 'Take out of the room' : 'Put in the room' });
+    const more = Object.assign(document.createElement('button'), { className: 'more', textContent: '⋯', title: 'Rename, bones, remove' });
+    card.append(img, name, toggle, more);
+    if (placed.length > 1) card.append(Object.assign(document.createElement('span'), { className: 'count', textContent: `×${placed.length}` }));
+    card.addEventListener('click', event => {
+      if (event.target === more) return openEditDialog(pkg.id);
+      if (event.target === toggle) {
+        if (placed.length) {
+          for (const item of placed) companions.remove(item);
+          return report(`${pkg.manifest.name} left the room.`);
+        }
+        return interaction.addCompanion(pkg.id);
+      }
+      if (!placed.length) return interaction.addCompanion(pkg.id);
+      const next = placed[(placed.indexOf(selected) + 1) % placed.length];
+      companions.select(next);
+      report(`Selected ${companions.items.indexOf(next) + 1}. ${next.name}.`);
+    });
+    return card;
+  });
+  const add = Object.assign(document.createElement('div'), { className: 'card add', textContent: '+', title: 'Add a new character (side panel)' });
+  add.addEventListener('click', () => { ui.myModelsSection.open = true; ui.modelFile.focus(); ui.modelFile.scrollIntoView({ block: 'nearest' }); });
+  ui.pool.replaceChildren(...cards, add);
+
+  ui.roomChips.replaceChildren(...(companions.items.length ? companions.items.map((item, i) => {
+    const chip = Object.assign(document.createElement('span'), { className: `chip${item === selected ? ' selected' : ''}`, textContent: `${i + 1}. ${item.name}` });
+    chip.title = 'Select';
+    const x = Object.assign(document.createElement('button'), { className: 'x', textContent: '✕', title: 'Remove from the room' });
+    chip.append(x);
+    chip.addEventListener('click', event => {
+      if (event.target === x) { companions.remove(item); return report(`Removed ${item.name} from the room.`); }
+      companions.select(item);
+    });
+    return chip;
+  }) : [Object.assign(document.createElement('span'), { className: 'hint', textContent: 'Nobody yet: click a character above.' })]));
+
+  ui.showHidden.hidden = !hiddenPackages.length;
+  ui.showHidden.textContent = `Show removed characters (${hiddenPackages.length})`;
+}
+
+ui.showHidden.addEventListener('click', () => {
+  library.packages.push(...hiddenPackages);
+  hiddenPackages = [];
+  storage.remove('hidden');
+  refreshUi();
+});
+
+function openEditDialog(id) {
+  const pkg = library.get(id);
+  if (!pkg) return;
+  const record = records.get(id);
+  ui.editTitle.textContent = `Edit "${pkg.manifest.name ?? id}"`;
+  ui.editName.value = pkg.manifest.name ?? id;
+  ui.editInfo.textContent = record
+    ? `Your model (${pkg.format ?? 'model'}), on this device only.${record.bones ? ' Bones mapped by hand.' : ''}`
+    : `Built-in character. Removing only hides it; "Show removed characters" brings it back.`;
+  ui.editBones.hidden = ui.editFile.hidden = !record;
+  ui.editRemove.textContent = record ? 'Delete from this device' : 'Remove from pool';
+  ui.editBones.onclick = () => { ui.edit.close(); remapMyModel(record); };
+  ui.editFile.onclick = () => ui.editFileInput.click();
+  ui.editFileInput.value = '';
+  ui.editFileInput.onchange = async () => {
+    const file = ui.editFileInput.files[0];
+    if (!file) return;
+    ui.edit.close();
+    await replaceMyModelFile(record, file);
+  };
+  ui.editRemove.onclick = async () => {
+    if (record) {
+      if (!confirm(`Delete "${record.name}" from this device? Saved poses stay.`)) return;
+      ui.edit.close();
+      return removeMyModel(record);
+    }
+    if (library.packages.length < 2) return report('Keep at least one character in the pool.');
+    ui.edit.close();
+    for (const item of companions.items.filter(c => c.packageId === id)) companions.remove(item);
+    library.packages = library.packages.filter(p => p !== pkg);
+    hiddenPackages.push(pkg);
+    storage.set('hidden', hiddenPackages.map(p => p.id));
+    if (!companions.items.length) spawnDefault();
+    report(`Removed "${pkg.manifest.name}" from the pool.`);
+    refreshUi();
+  };
+  ui.edit.onclose = async () => {
+    if (ui.edit.returnValue !== 'save') return;
+    const name = ui.editName.value.trim();
+    if (!name || name === pkg.manifest.name) return;
+    await renameCharacter(pkg, name);
+  };
+  ui.edit.returnValue = '';
+  ui.edit.showModal();
+}
+
+async function renameCharacter(pkg, name) {
+  pkg.manifest.name = name;
+  for (const item of companions.items) if (item.packageId === pkg.id) item.name = name;
+  const record = records.get(pkg.id);
+  if (record) {
+    record.name = name;
+    await LocalModelStore.put(record);
+  } else {
+    storage.set('names', { ...storage.get('names'), [pkg.id]: name });
+  }
+  thumbnails.forget(pkg.id);
+  companions.changed('rename');
+  report(`Renamed to "${name}".`);
+}
+
+/** Swap a saved model's file (a fixed export, another outfit) and keep its name and place in the room. */
+async function replaceMyModelFile(record, file) {
+  const kind = sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
+  if (!kind) return report(`"${file.name}" isn't a model file the app can read.`);
+  const id = `local-${record.id}`;
+  const placed = companions.items.filter(item => item.packageId === id).map(item => item.serialize());
+  for (const item of companions.items.filter(item => item.packageId === id)) companions.remove(item);
+  library.removePackage(id);
+  thumbnails.forget(id);
+  const { bones, entry, ...rest } = record;
+  const ok = await installMyModel({ ...rest, model: file }, { replacing: true, place: !placed.length });
+  if (ok && placed.length) {
+    for (const { position, yaw, pose, style } of placed) companions.add(id, { position, yaw, pose, style });
+    companions.changed('add');
+  }
+  if (!companions.items.length) spawnDefault();
+}
+
 // ------------------------------------------------------------- My models --
 // Rigged .glb / .vrm / .fbx / MMD (.pmx) files, or zips of them, added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
@@ -104,20 +277,14 @@ async function loadLocalModels() {
   renderMyModels();
 }
 
+/** Refresh the saved-model records (for the edit dialog) and the character bar. */
 async function renderMyModels() {
-  const records = LocalModelStore.available ? await LocalModelStore.all() : [];
-  ui.myModels.replaceChildren(...records.map(record => {
-    const li = document.createElement('li');
-    const loaded = !!library.get(`local-${record.id}`);
-    const label = document.createElement('span');
-    label.textContent = `${record.name}${record.mask ? ' · outfit mask' : ''}${record.bones ? ' · bones mapped' : ''}${loaded ? '' : ' (failed to load)'}`;
-    const bones = Object.assign(document.createElement('button'), { textContent: 'Bones…', className: 'bones' });
-    bones.addEventListener('click', () => remapMyModel(record));
-    const remove = Object.assign(document.createElement('button'), { textContent: 'Remove' });
-    remove.addEventListener('click', () => removeMyModel(record));
-    li.append(label, bones, remove);
-    return li;
-  }));
+  records.clear();
+  const all = LocalModelStore.available ? await LocalModelStore.all() : [];
+  for (const record of all) records.set(`local-${record.id}`, record);
+  const failed = all.filter(record => !library.get(`local-${record.id}`));
+  if (failed.length) report(`Couldn't load ${failed.map(r => `"${r.name}"`).join(', ')}. Add the file again, or open the browser console for details.`);
+  refreshUi();
 }
 
 async function addMyModel() {
@@ -184,7 +351,7 @@ async function installMyModel(record, { replacing = false, place = true } = {}) 
       companions.changed('add');
     }
     report(replacing ? `Updated the bones of "${record.name}".`
-      : `Added "${record.name}" to your models on this device. In MR, X adds it and Y swaps to it.`);
+      : `Added "${record.name}" to your characters (top bar). ⋯ on its card renames it or remaps its bones.`);
     return true;
   } catch (error) {
     if (error.code === 'bones') console.info(`[my models] ${error.message}`); // expected: the form handles it
@@ -213,6 +380,8 @@ let bonePicker = null;
 
 function closeBoneForm() {
   ui.boneForm.hidden = true;
+  ui.boneStage.hidden = true;
+  ui.panel.classList.remove('wide');
   bonePicker?.dispose();
   bonePicker = null;
 }
@@ -224,6 +393,8 @@ function closeBoneForm() {
  */
 function showBoneForm(record, boneNames, chosen, missing = [], { model = null } = {}) {
   ui.boneForm.hidden = false;
+  ui.myModelsSection.open = true;
+  ui.panel.classList.add('wide');
   ui.boneTitle.textContent = `Bones for "${record.name}"`;
   const rows = {};
   ui.boneRows.replaceChildren(...Object.entries(JOINT_LABELS).map(([joint, text]) => {
@@ -250,7 +421,7 @@ function showBoneForm(record, boneNames, chosen, missing = [], { model = null } 
 
   bonePicker?.dispose();
   bonePicker = null;
-  ui.bonePreview.hidden = ui.boneCaption.hidden = !model;
+  ui.boneStage.hidden = !model;
   if (model) {
     bonePicker = new BonePicker(ui.bonePreview, ui.boneCaption);
     bonePicker.labels = Object.fromEntries(Object.entries(JOINT_LABELS).map(([joint, text]) => [joint, text.split(' (')[0]]));
@@ -290,7 +461,7 @@ function showBoneForm(record, boneNames, chosen, missing = [], { model = null } 
       library.removePackage(id);
       const ok = await installMyModel({ ...record, bones }, { replacing: true, place: !placed.length });
       if (ok && placed.length) {
-        for (const { position, yaw, pose, style, held } of placed) companions.add(id, { position, yaw, pose, style, held });
+        for (const { position, yaw, pose, style, held, offset } of placed) companions.add(id, { position, yaw, pose, style, held, offset });
         companions.changed('add');
       }
       if (!companions.items.length) spawnDefault();
@@ -369,11 +540,13 @@ runtime.onFrame((delta, frame) => {
   }
   companions.update(delta, runtime.getViewerPosition());
   hud.update(runtime.presenting);
+  tags.update(delta);
 });
 
 (async function start() {
   try {
     await Promise.all([library.load(), accessories.load()]);
+    applyPoolSettings();
     await loadLocalModels();
     if (!companions.restore(storage.get('layout'))) spawnDefault();
     refreshUi();

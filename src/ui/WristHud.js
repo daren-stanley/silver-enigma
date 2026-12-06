@@ -9,12 +9,12 @@ import { CanvasPanel, wrapText } from './CanvasPanel.js';
  */
 export class WristHud extends CanvasPanel {
   constructor(runtime, input) {
-    super({ width: 768, height: 560, worldWidth: 0.2 });
+    super({ width: 768, height: 700, worldWidth: 0.2 });
     this.runtime = runtime;
     this.input = input;
     this.mesh.visible = false;
     this.enabled = true;
-    this.state = { title: 'MR House', subtitle: '', message: '' };
+    this.state = { title: 'MR House', subtitle: '', message: '', picker: '', count: 0, joints: true };
     this._host = null;
     this._float = new THREE.Group();
     this.redraw();
@@ -36,20 +36,35 @@ export class WristHud extends CanvasPanel {
     ctx.font = '600 32px system-ui, sans-serif';
     ctx.fillText(this.state.subtitle, 34, 114, 700);
     ctx.fillStyle = '#fde68a';
-    ctx.font = '29px system-ui, sans-serif';
-    wrapText(ctx, this.state.message, 34, 162, 700, 36, 3);
+    ctx.font = '28px system-ui, sans-serif';
+    wrapText(ctx, this.state.message, 34, 160, 700, 34, 2);
 
-    const y = 290;
+    // Which companion the controls act on: step through the ones in the room.
+    const many = this.state.count > 1;
+    this.button('pick:-1', '◀', 34, 222, 100, 84, { disabled: !many });
+    ctx.fillStyle = '#0b1020';
+    ctx.fillRect(146, 222, 476, 84);
+    ctx.fillStyle = '#fde047';
+    ctx.font = '700 34px system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText(this.state.picker || 'No companion', 384, 276, 460);
+    ctx.textAlign = 'left';
+    this.button('pick:1', '▶', 634, 222, 100, 84, { disabled: !many });
+
     const w = 222;
-    this.button('menu:poses', 'Poses', 34, y, w, 96);
-    this.button('menu:accessories', 'Accessories', 34 + w + 12, y, w, 96);
-    this.button('menu:outfit', 'Outfit', 34 + (w + 12) * 2, y, w, 96);
+    const col = i => 34 + (w + 12) * i;
+    this.button('menu:poses', 'Poses', col(0), 322, w, 84);
+    this.button('menu:accessories', 'Accessories', col(1), 322, w, 84);
+    this.button('menu:outfit', 'Outfit', col(2), 322, w, 84);
+    this.button('menu:room', 'Room', col(0), 418, w, 84);
+    this.button('joints', this.state.joints ? 'Joints: on' : 'Joints: off', col(1), 418, w, 84, { selected: this.state.joints });
+    this.button('exit', 'Exit MR', col(2), 418, w, 84);
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '24px system-ui, sans-serif';
-    ctx.fillText('Point the right ray at a button and pull the trigger.', 34, 432);
-    ctx.fillText('Trigger: place/select · Grip: carry, or move a joint · A/B: pose', 34, 470);
-    ctx.fillText('X: add · Y: swap · L-stick click: hide panel', 34, 506);
+    ctx.fillText('Point the right ray at a button and pull the trigger.', 34, 552);
+    ctx.fillText('Trigger: place/select · Grip: carry, or move a joint · A/B: pose', 34, 590);
+    ctx.fillText('X: add · Y: swap · L-stick click: hide panel', 34, 628);
   }
 
   update(active) {

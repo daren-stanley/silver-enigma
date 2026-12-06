@@ -14,29 +14,8 @@
       <button id="enter-ar" class="primary">Enter mixed reality</button>
       <p id="status" role="status">Loading companions…</p>
 
-      <div class="group">
-        <label for="companion-list">Selected companion</label>
-        <div class="row">
-          <select id="companion-list"></select>
-          <button id="swap" title="Swap to the next companion package">Swap</button>
-        </div>
-        <p id="credits" class="hint"></p>
-        <label for="pose-list">Pose</label>
-        <select id="pose-list"></select>
-        <div class="row">
-          <button id="save-pose" title="Keep the current pose (with any joints you moved) for every companion">Save pose</button>
-          <button id="delete-pose" hidden>Delete saved pose</button>
-        </div>
-        <button id="customise" class="wide">Customise (accessories, outfit)…</button>
-        <div class="row">
-          <button id="add">Add companion</button>
-          <button id="remove">Remove</button>
-          <button id="reset">Reset room</button>
-        </div>
-      </div>
-
-      <details id="my-models-section">
-        <summary>My models (stay on this device)</summary>
+      <details id="my-models-section" open>
+        <summary>Add a new character</summary>
         <p class="hint">Add your own rigged character: <b>.glb</b>, <b>.vrm</b>, <b>.fbx</b>, MMD <b>.pmx</b> or XNALara <b>.xps</b>, ideally as the <b>.zip</b>, <b>.7z</b> or <b>.rar</b> it came in so its textures come too. It's stored in this browser on this headset only, never uploaded.</p>
         <label for="model-file">Model file (.glb, .vrm, .fbx, .pmx, .xps, .zip, .7z, .rar)</label>
         <input type="file" id="model-file">
@@ -56,16 +35,13 @@
         </div>
         <div id="bone-form" hidden>
           <p id="bone-title" class="bone-title"></p>
-          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically. In the 3D view, the highlighted joint's bone is picked by clicking its dot (blue: left side, red: right side, green: middle).</p>
-          <div id="bone-preview" hidden></div>
-          <p id="bone-caption" class="hint" hidden></p>
+          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically. In the big 3D view, click the dot of the highlighted joint's bone (blue: left side, red: right side, green: middle). Drag to turn, scroll to zoom.</p>
           <div id="bone-rows"></div>
           <div class="row">
             <button id="bone-apply">Use these bones</button>
             <button id="bone-cancel">Cancel</button>
           </div>
         </div>
-        <ul id="my-models"></ul>
       </details>
 
       <details>
@@ -73,17 +49,67 @@
         <ul>
           <li><b>Trigger</b>: aim at the floor/sofa to place; aim at a companion to select it, again to change pose</li>
           <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
-          <li><b>Grip on a joint</b> — hand, foot, elbow, knee, head or chest (controller next to it, or the ray on it; dots show what can be grabbed): move it like you'd move a person; turn the controller to turn a hand, foot or head. It stays when you let go. <b>Poses menu → Save pose</b> keeps it as a ★ pose every companion can use</li>
+          <li><b>Grip on a joint</b> — hand, foot, elbow, knee, head, chest, or hips to shift the whole body (controller next to it, or the ray on it; dots show what can be grabbed): move it like you'd move a person; turn the controller to turn a hand, foot or head. It stays when you let go. <b>Poses menu → Save pose</b> keeps it as a ★ pose every companion can use</li>
           <li><b>Thumbstick</b>: turn the selected companion</li>
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X</b>: add a companion · <b>Y</b>: swap its character</li>
-          <li><b>Wrist panel</b> (left controller): point the right ray at Poses / Accessories / Outfit and pull the trigger to open the floating menu</li>
+          <li><b>Wrist panel</b> (left controller): <b>◀ ▶</b> picks which companion you control (yellow ▼ over it); Poses / Accessories / Outfit / Room open the floating menu; Joints shows/hides the dots; Exit MR</li>
+          <li><b>Animate</b> tab: pose, Add keyframe, repeat; set Move in / Hold times; Play; Save animation</li>
           <li><b>Right stick click</b>: face me · <b>Left stick click</b>: hide panel</li>
           <li>Hands: pinch acts as trigger</li>
         </ul>
         <p class="hint">On the desktop preview: click the floor, sofa or sill to place; click a companion to select / change pose; drag to orbit.</p>
       </details>
     </section>
+
+    <section id="roster" aria-label="Characters and room">
+      <div class="roster-head">
+        <b>Characters</b>
+        <span class="hint">Lit = in the room. Click a card to add it or select it · ● toggles it in/out of the room · ⋯ rename, bones, remove</span>
+        <button id="show-hidden" class="link" hidden></button>
+      </div>
+      <div id="pool"></div>
+      <div id="room-row">
+        <span class="room-label">In the room</span>
+        <div id="room-chips"></div>
+      </div>
+      <div id="selected-bar">
+        <span id="selected-name" class="selected-name"></span>
+        <select id="pose-list" aria-label="Pose"></select>
+        <button id="save-pose" title="Keep the current pose (with any joints you moved) for every companion">Save pose</button>
+        <button id="delete-pose" hidden>Delete saved pose</button>
+        <button id="customise">Customise…</button>
+        <button id="remove" class="danger">Remove from room</button>
+        <button id="reset" class="quiet">Reset room</button>
+      </div>
+      <p id="credits" class="hint"></p>
+    </section>
+
+    <div id="bone-stage" hidden>
+      <div id="bone-preview"></div>
+      <p id="bone-caption" class="hint"></p>
+    </div>
+
+    <dialog id="edit-dialog">
+      <form method="dialog">
+        <p class="bone-title" id="edit-title">Edit character</p>
+        <label for="edit-name">Name</label>
+        <input type="text" id="edit-name" maxlength="40">
+        <p class="hint" id="edit-info"></p>
+        <div class="row">
+          <button type="button" id="edit-bones">Bones…</button>
+          <button type="button" id="edit-file">Replace file…</button>
+        </div>
+        <input type="file" id="edit-file-input" hidden>
+        <div class="row">
+          <button type="button" id="edit-remove" class="danger">Remove from pool</button>
+        </div>
+        <div class="row">
+          <button value="save" id="edit-save" class="primary-small">Save</button>
+          <button value="cancel" class="quiet">Close</button>
+        </div>
+      </form>
+    </dialog>
   </main>
   <script type="module" src="/src/main.js"></script>
 </body>
