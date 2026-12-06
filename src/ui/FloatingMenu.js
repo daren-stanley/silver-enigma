@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 
-const TABS = [['poses', 'Poses'], ['accessories', 'Accessories'], ['outfit', 'Outfit']];
+const TABS = [['poses', 'Poses'], ['accessories', 'Accessories'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const W = 1024;
 const H = 768;
 
@@ -53,6 +53,7 @@ export class FloatingMenu extends CanvasPanel {
       if (item) this.actions.setAccessoryColor(a, item.colors[+b]);
     }
     if (kind === 'zone') { this.zone = a; this.redraw(); }
+    if (kind === 'garment') this.actions.toggleGarment(a);
     if (kind === 'outfit') this.actions.setOutfitColor(a, b === 'original' ? null : companion.outfitSwatches[+b]);
     this.redraw();
   }
@@ -64,11 +65,12 @@ export class FloatingMenu extends CanvasPanel {
     ctx.font = '700 46px system-ui, sans-serif';
     ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, 560);
     this.button('close', '✕', W - 116, 26, 80, 70);
-    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 236, 110, 224, 72, { selected: this.tab === key }));
+    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 210, 110, 200, 72, { selected: this.tab === key, small: true }));
     if (!companion) return this._note('Select a companion first: aim at one and pull the trigger.');
     if (this.tab === 'poses') this._poses(companion);
     if (this.tab === 'accessories') this._accessories(companion);
     if (this.tab === 'outfit') this._outfit(companion);
+    if (this.tab === 'clothes') this._clothes(companion);
   }
 
   _note(text, y = 250) {
@@ -132,6 +134,27 @@ export class FloatingMenu extends CanvasPanel {
     this._swatches(swatches, current, (color, i) => `outfit:${this.zone}:${i}`, 378);
     const rows = Math.ceil(swatches.length / 9);
     this.button(`outfit:${this.zone}:original`, 'Original', 40, 378 + rows * 92 + 8, 220, 70, { selected: !current, small: true });
+  }
+
+  /** Separate clothing parts as on/off buttons (lit = worn). */
+  _clothes(companion) {
+    const garments = companion.garments;
+    if (!garments.length) {
+      this._note('No separate clothes found in this model.');
+      this._note('Clothes painted onto the body can only be recoloured (Outfit tab).', 300);
+      return;
+    }
+    this._label('Lit = worn. Aim and pull the trigger to take off / put on.', 224);
+    const cols = 4;
+    const w = (W - 80 - 12 * (cols - 1)) / cols;
+    const h = 62;
+    garments.forEach((garment, i) => {
+      const x = 40 + (i % cols) * (w + 12);
+      const y = 246 + Math.floor(i / cols) * (h + 10);
+      this.button(`garment:${garment.id}`, garment.label, x, y, w, h, { selected: companion.isWorn(garment.id), small: true });
+    });
+    const rows = Math.ceil(garments.length / cols);
+    this.button('garment:all', 'All on', 40, Math.min(246 + rows * (h + 10) + 8, H - 80), 220, 64, { small: true });
   }
 
   _swatches(colors, current, idFor, y) {

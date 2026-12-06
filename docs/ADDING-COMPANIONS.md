@@ -270,6 +270,35 @@ shading: the chosen swatch becomes the zone's average colour.
 In MR: wrist panel → **Outfit** → choose a part → choose a colour, or
 **Original** to undo.
 
+### Clothes (take off / put on)
+
+In MR: wrist panel → **Outfit** → **Clothes** tab. Each button is one piece of
+clothing; lit means worn. Aim and pull the trigger to take it off or put it
+back on; **All on** puts everything back. Choices are saved with the layout.
+
+The list is found automatically from the model's mesh and material names:
+VRoid parts (`…_Tops_01_CLOTH`, `Bottoms`, `Shoes`, `Accessory`), English names
+(skirt, jacket, socks, gloves, hat, ribbon…), Japanese / Chinese names
+(スカート, 服, 靴下, 裙…) and XPS alternate parts (meshes hidden by default
+start switched off). On MMD models, which keep everything in one mesh, each
+garment material is switched separately.
+
+Only clothes that are **separate parts** can be listed. Clothes painted onto the
+body texture (common in game rips and some VRoid body textures) can't be taken
+off, only recoloured. A model whose body was cut away under its clothes shows a
+gap when they're removed; that's in the model, not the app.
+
+To choose the list yourself, add `garments` to the manifest (names from
+`node tools/inspect-model.mjs`):
+
+```json
+"garments": [
+  { "id": "jacket", "label": "Jacket", "meshes": ["Coat"] },
+  { "id": "skirt", "label": "Skirt", "materials": ["Skirt_mat"] },
+  { "id": "apron", "label": "Apron", "meshes": ["Apron"], "worn": false }
+]
+```
+
 ### Wireframe companions
 
 Zones list the joints whose lines change colour:
@@ -306,9 +335,11 @@ names (any case):
 `inspect-model.mjs` prints the VRM's title, author and licence; check them
 before publishing (many VRoid models allow personal use only).
 
-**Changing clothes, not just colours:** VRM has no outfit swapping of its own;
-clothes are baked in when VRoid exports the model. Export the same character
-once per outfit, add each as a model, and press **Y** in MR to swap between them.
+**Changing clothes, not just colours:** clothes that are separate parts of the
+model can be taken off and put back on from the **Clothes** tab (see *Clothes*
+below). VRoid exports keep each garment separate, so they usually work. To
+change into clothes the model doesn't have, export the same character once per
+outfit, add each as a model, and press **Y** in MR to swap between them.
 They share VRoid's skeleton, so poses and ribbons carry over.
 
 ### 3D model companions: make a mask
@@ -372,6 +403,7 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
 | `autoPose` | `false` stops automatic sitting on seats and standing on the floor |
 | `credits` | `title`, `author`, `source`, `license`, shown in the page panel |
 | `outfit` | Recolourable zones and swatches (see *Outfit colours*) |
+| `garments` | Clothes that can be taken off; found automatically when left out (see *Clothes*) |
 | `slots` | Per-companion accessory fit tweaks (see *Accessories*) |
 
 ---

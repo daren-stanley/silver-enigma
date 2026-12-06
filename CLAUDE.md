@@ -79,6 +79,13 @@ For a work session (feedback → change → test → PR → deploy) use the
   group (alpha groups → transparent) and +/- = shown/hidden by default (alternate parts). Textures
   flipY false, first texture = diffuse. .blend in the same package is ignored. Tested with the user's
   Yoruichi package (local only, NOT committed: game rip).
+- Clothes on/off (Clothes tab in the floating menu): `findGarments` in GlbHumanoid lists separate garment
+  meshes (or, on one-mesh MMD models, materials) by name (VRoid `_CLOTH`, English/CJK words, XPS hidden
+  alternates), merged by label, max 24; manifest `garments` overrides. Parts by template traversal index;
+  per-companion material copies for MMD. `style.garments` keeps only changes from default (saved in layout).
+  `toggleGarment` in Interaction. Tested in test:xr with `tests/fixtures/clothed-model.mjs` (procedural
+  VRoid-style .glb). The user's "VRoid texture" .rar (F1 suit) was only a 2D illustration, not UV-mapped:
+  not usable. Texture swapping not built.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

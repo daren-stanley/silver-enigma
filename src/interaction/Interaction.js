@@ -158,6 +158,23 @@ export class Interaction {
     this.report(color ? `${companion.name}: ${label} recoloured.` : `${companion.name}: ${label} back to original.`);
   }
 
+  /** Take off / put on one clothing part; id "all" puts everything back on. */
+  toggleGarment(id) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    if (id === 'all') {
+      for (const garment of companion.garments) companion.setGarment(garment.id, true);
+      this.companions.changed('style');
+      return this.report(`${companion.name}: all clothes on.`);
+    }
+    const garment = companion.garments.find(g => g.id === id);
+    if (!garment) return;
+    const worn = !companion.isWorn(id);
+    companion.setGarment(id, worn);
+    this.companions.changed('style');
+    this.report(`${companion.name}: ${garment.label} ${worn ? 'on' : 'off'}.`);
+  }
+
   faceMe() {
     const companion = this.companions.selected;
     if (!companion) return;

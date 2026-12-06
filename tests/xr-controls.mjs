@@ -11,6 +11,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { preview } from 'vite';
+import { clothedModel } from './fixtures/clothed-model.mjs';
 
 const require = createRequire(import.meta.url);
 const { chromium } = require('playwright'); // project-local or global (NODE_PATH) install
@@ -172,6 +173,35 @@ try {
   assert.equal(layout.companions.length, 2, 'layout saved');
   assert.equal(layout.companions[layout.selected].style.outfit.skirt, '#e11d48', 'outfit saved');
   console.log('  ✓ layout saved to localStorage');
+
+  // Clothes: a VRoid-style model with separate Tops / Bottoms / Shoes meshes (made in memory).
+  const glb = [...await clothedModel()];
+  await page.evaluate(async bytes => {
+    const { library, companions } = window.mrHouse;
+    await library.addLocal({ id: 'clothes-test', name: 'Clothes test', model: new Blob([new Uint8Array(bytes)]) });
+    companions.add('local-clothes-test', { position: [0.5, 0, -1.4] });
+  }, glb);
+  const clothes = () => page.evaluate(() => {
+    const c = window.mrHouse.companions.selected;
+    return { ids: c.garments.map(g => g.id), worn: Object.fromEntries(c.garments.map(g => [g.id, c.isWorn(g.id)])), style: c.style.garments,
+      topsVisible: c.model.getObjectByName('N00_002_01_Tops_01_CLOTH').visible };
+  });
+  assert.deepEqual((await clothes()).ids, ['tops', 'bottoms', 'shoes'], 'VRoid garment meshes found, body skipped');
+  await step('menu: Clothes tab, take the top off', async () => {
+    await aimAtButton('hud', 'menu:outfit'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'tab:clothes'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'garment:tops'); await tap('right', 'trigger');
+  }, s => assert.match(s.status, /Tops off/));
+  let worn = await clothes();
+  assert.equal(worn.topsVisible, false, 'top mesh hidden');
+  assert.deepEqual(worn.style, { tops: false });
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+  assert.equal(saved.companions[saved.selected].style.garments.tops, false, 'clothes saved in the layout');
+  await step('menu: All on', async () => { await aimAtButton('menu', 'garment:all'); await tap('right', 'trigger'); }, () => {});
+  worn = await clothes();
+  assert.equal(worn.topsVisible, true);
+  assert.deepEqual(worn.style, {});
+  await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');
 } catch (error) {

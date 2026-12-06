@@ -85,6 +85,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model, map);
 
     pkg.template = template;
+    pkg.garments = findGarments(template, manifest.garments);
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
     pkg.nativeHeight = box.max.y - box.min.y;
     pkg.height = manifest.appearance?.height ?? plausibleHeight(pkg.nativeHeight);
@@ -108,6 +109,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._calibrate();
     this._anchors = {};
     if (pkg.outfit) this._setupOutfit(pkg.outfit);
+    this._setupGarments(pkg.garments ?? []);
   }
 
   _figureQuaternion(node, space, target = new THREE.Quaternion()) {
@@ -241,6 +243,42 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (color) uniforms.color.value.set(color);
   }
 
+  // -------------------------------------------------------------- clothes --
+  get garments() { return this.package.garments ?? []; }
+
+  /** Clothes are found on the template by traversal index; the clone traverses in the same order. */
+  _setupGarments(garments) {
+    const nodes = [];
+    this.model.traverse(node => nodes.push(node));
+    this._garmentParts = {};
+    this._garmentMaterials = [];
+    for (const garment of garments) {
+      this._garmentParts[garment.id] = garment.parts.map(({ node, slot }) => {
+        const mesh = nodes[node];
+        if (slot === null || slot === undefined) return { mesh };
+        // One mesh, many materials (MMD): hide that material only, on a copy owned by this companion.
+        if (!this._ownsMaterialList?.has(mesh)) {
+          mesh.material = mesh.material.slice();
+          (this._ownsMaterialList ??= new Set()).add(mesh);
+        }
+        const material = mesh.material[slot];
+        if (!this._outfitMaterials?.includes(material) && !this._garmentMaterials.includes(material)) {
+          mesh.material[slot] = material.clone();
+          this._garmentMaterials.push(mesh.material[slot]);
+        }
+        return { mesh, slot };
+      });
+      this._applyGarment(garment.id, garment.worn);
+    }
+  }
+
+  _applyGarment(id, worn) {
+    for (const { mesh, slot } of this._garmentParts?.[id] ?? []) {
+      if (slot === undefined) mesh.visible = worn;
+      else mesh.material[slot].visible = worn;
+    }
+  }
+
   _retarget() {
     const pose = this.pose ?? {};
     // Hips height: standing poses keep the model's own hip height; seated and
@@ -272,6 +310,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     // Geometry, materials and textures are shared with the cached template;
     // only the per-companion outfit materials belong to this instance.
     this._outfitMaterials?.forEach(material => material.dispose());
+    this._garmentMaterials?.forEach(material => material.dispose());
     this.root.remove(this.model);
     super.dispose();
   }
@@ -350,6 +389,87 @@ function garmentZones(model) {
   const names = new Set();
   model.traverse(node => { for (const material of materialList(node)) if (material.name) names.add(material.name); });
   return GARMENTS.filter(zone => [...names].some(name => materialMatches(zone, name))).map(zone => ({ ...zone }));
+}
+
+/**
+ * Clothes that can be taken off: separate meshes (or, on one-mesh models such
+ * as MMD, separate materials) whose mesh or material name reads as a garment
+ * (VRoid "N00_002_01_Tops_01_CLOTH", XPS "Skirt", MMD "スカート"), plus XPS
+ * parts the model hides by default (alternates). Same-named parts merge into
+ * one item. Clothes painted onto the body texture can't be found this way;
+ * those are only recoloured. A manifest "garments" list replaces the search:
+ *   [{ "id": "jacket", "label": "Jacket", "meshes": ["Coat"], "materials": ["Coat_mat"], "worn": true }]
+ * Returns [{ id, label, worn, parts: [{ node: traversal index, slot? }] }].
+ */
+export function findGarments(root, manual) {
+  const nodes = [];
+  root.traverse(node => nodes.push(node));
+  const items = new Map();
+  const add = (label, part, worn) => {
+    const key = label.toLowerCase();
+    if (!items.has(key)) items.set(key, { label, worn, parts: [] });
+    const item = items.get(key);
+    item.parts.push(part);
+    item.worn &&= worn;
+  };
+  nodes.forEach((node, index) => {
+    if (!node.isMesh || !node.material) return;
+    const list = Array.isArray(node.material) ? node.material : null;
+    if (manual) {
+      for (const garment of manual) {
+        const label = garment.label ?? garment.id;
+        if (garment.meshes?.includes(node.name)) add(label, { node: index }, garment.worn !== false);
+        else if (garment.materials) {
+          if (list) list.forEach((m, slot) => { if (garment.materials.includes(m.name)) add(label, { node: index, slot }, garment.worn !== false); });
+          else if (garment.materials.includes(node.material.name)) add(label, { node: index }, garment.worn !== false);
+        }
+      }
+      return;
+    }
+    const xps = node.userData.xps;
+    if (list && list.length > 1) {
+      list.forEach((m, slot) => { if (isGarmentName(m.name)) add(garmentLabel(m.name), { node: index, slot }, m.visible !== false); });
+    } else {
+      const material = list ? list[0] : node.material;
+      const name = xps?.name ?? node.name;
+      if (xps?.hidden || isGarmentName(name)) add(garmentLabel(name), { node: index }, node.visible);
+      else if (isGarmentName(material?.name)) add(garmentLabel(material.name), { node: index }, node.visible);
+    }
+  });
+  const used = new Set();
+  return [...items.values()].slice(0, MAX_GARMENTS).map(item => {
+    let id = item.label.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'part';
+    while (used.has(id)) id += '+';
+    used.add(id);
+    return { id, ...item };
+  });
+}
+const MAX_GARMENTS = 24;
+
+// English words match the start of a word in the name ("Tops", "ShoesL"), so
+// "elbow" is not a bow; Japanese / Chinese match anywhere.
+const GARMENT_WORDS = ['top', 'bottom', 'onepiece', 'cloth', 'dress', 'shirt', 'blouse', 'jacket', 'coat', 'outer', 'hoodie', 'sweater',
+  'vest', 'cardigan', 'uniform', 'suit', 'skirt', 'pants', 'shorts', 'trouser', 'jeans', 'sock', 'stocking', 'tights', 'legwear',
+  'shoe', 'boot', 'sandal', 'heel', 'sneaker', 'glove', 'hat', 'cap', 'beret', 'hood', 'ribbon', 'bow', 'belt', 'tie', 'necktie',
+  'scarf', 'muffler', 'cape', 'cloak', 'collar', 'sleeve', 'apron', 'armor', 'armour', 'bra', 'pant', 'underwear', 'bikini',
+  'swimsuit', 'accessory', 'acce', 'glasses', 'earring', 'necklace', 'bracelet', 'choker', 'garter', 'frill', 'lace', 'kimono'];
+const GARMENT_CJK = ['服', '衣', '裙', '裤', '褲', '袜', '襪', '鞋', '靴', '帽', '袖', '襟', '带', '帯', '手袋', '手套', 'リボン', 'スカート',
+  'シャツ', 'ジャケット', 'コート', 'パンツ', 'ズボン', 'ニーソ', 'タイツ', 'ストッキング', 'ベルト', 'ネクタイ', 'ブーツ', 'アクセ', 'ドレス', '下着'];
+
+export function isGarmentName(name) {
+  if (!name) return false;
+  if (GARMENT_CJK.some(word => name.includes(word))) return true;
+  const words = name.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z]+/);
+  return words.some(word => GARMENT_WORDS.some(g => word.startsWith(g)));
+}
+
+/** "N00_002_01_Tops_01_CLOTH (Instance)" → "Tops"; "skirt_long.001" → "Skirt long". */
+function garmentLabel(name) {
+  let label = name.replace(/\s*\(Instance\)/gi, '').replace(/\.\d+$/, '');
+  const vroid = label.match(/^N\d+_\d+_\d+_(.+?)_\d+_[A-Z]+/);
+  if (vroid) label = vroid[1];
+  label = label.replace(/[_\s]+/g, ' ').replace(/\s*\d+$/, '').trim() || name;
+  return (label[0].toUpperCase() + label.slice(1)).slice(0, 22);
 }
 
 function materialLuminance(model, zone) {
