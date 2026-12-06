@@ -86,7 +86,7 @@ For a work session (feedback → change → test → PR → deploy) use the
   `toggleGarment` in Interaction. Tested in test:xr with `tests/fixtures/clothed-model.mjs` (procedural
   VRoid-style .glb). The user's "VRoid texture" .rar (F1 suit) was only a 2D illustration, not UV-mapped:
   not usable. Texture swapping not built.
-- Pose by hand (this session): grab points = GRAB in WireframeHumanoid (hands/feet IK + controller twist,
+- Pose by hand (PR #14): grab points = GRAB in WireframeHumanoid (hands/feet IK + controller twist,
   elbows/knees swing upper arm/thigh, head swings neck + twist, chest swings spine; chest is reach-only).
   Swing works from visible positions (`_jointWorld`, GLB overrides with model bones) so it fits rigged models.
   Interaction draws joint dots (white, yellow = grip target). "Save pose" (menu + side panel) → `capturePose()`
