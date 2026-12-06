@@ -4,6 +4,7 @@ import { FBXLoader } from 'three/examples/jsm/loaders/FBXLoader.js';
 import { MMDLoader } from 'three/examples/jsm/loaders/MMDLoader.js';
 import { TGALoader } from 'three/examples/jsm/loaders/TGALoader.js';
 import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js';
+import { isXps, parseXps, buildXpsModel } from './xps.js';
 
 /**
  * Reads every model file the app accepts, from the bytes alone (file names
@@ -12,6 +13,7 @@ import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js';
  *   .glb / .vrm   glTF binary
  *   .fbx          Autodesk FBX 7.x, binary or ASCII (Mixamo, Unity/Sketchfab exports)
  *   .pmx / .pmd   MikuMikuDance
+ *   .xps          XNALara / XPS (game-character ports); see xps.js
  *   .zip .7z .rar any of the above plus its textures; may hold several models
  *
  * Archives are opened in the browser; nothing is uploaded. .7z and .rar use
@@ -25,14 +27,15 @@ import { unzipSync } from 'three/examples/jsm/libs/fflate.module.js';
 export const MMD_UNIT = 0.08; // MMD models are built in units of 8 cm
 const BASE = 'local-model://files/';
 const IMAGE = /\.(png|jpe?g|bmp|tga|gif|webp|spa|sph|dds|tif|tiff)$/i;
-const MODEL = /\.(pmx|pmd|fbx|glb|vrm)$/i;
+const MODEL = /\.(pmx|pmd|fbx|glb|vrm|xps)$/i;
 const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=';
 const gltfLoader = new GLTFLoader();
 
-/** 'glb' | 'fbx' | 'pmx' | 'pmd' | 'zip' | '7z' | 'rar' | null from a file's first bytes (pass at least 32). */
+/** 'glb' | 'fbx' | 'xps' | 'pmx' | 'pmd' | 'zip' | '7z' | 'rar' | null from a file's first bytes (pass at least 32). */
 export function sniffModel(bytes) {
   const head = String.fromCharCode(...bytes.slice(0, 32));
   if (head.startsWith('glTF')) return 'glb';
+  if (isXps(bytes)) return 'xps';
   if (head.startsWith('PK\x03\x04')) return 'zip';
   if (head.startsWith('7z\xBC\xAF\x27\x1C')) return '7z';
   if (head.startsWith('Rar!\x1A\x07')) return 'rar';
@@ -108,7 +111,7 @@ async function extractWith7zip(bytes, { modelsOnly = false } = {}) {
   FS.writeFile('/archive', bytes);
   // A made-up password: encrypted archives then fail instead of waiting for input.
   const args = ['x', '/archive', '-o/out', '-y', '-pmr-house-no-password', '-bso0', '-bsp0'];
-  if (modelsOnly) args.push('-r', '*.pmx', '*.pmd', '*.fbx', '*.glb', '*.vrm', '*.PMX', '*.PMD', '*.FBX', '*.GLB', '*.VRM');
+  if (modelsOnly) args.push('-r', '*.pmx', '*.pmd', '*.fbx', '*.glb', '*.vrm', '*.xps', '*.PMX', '*.PMD', '*.FBX', '*.GLB', '*.VRM', '*.XPS');
   try {
     sevenZip.callMain(args);
   } catch (error) {
@@ -166,7 +169,7 @@ export async function listArchiveModels(bytes) {
 async function openArchive(bytes, kind, entry) {
   const entries = (await archiveEntries(bytes, kind)).filter(([, data]) => data.length);
   const models = zipModels(entries);
-  if (!models.length) throw new Error('no model (.glb, .vrm, .fbx, .pmx, .pmd) inside the archive');
+  if (!models.length) throw new Error('no model (.glb, .vrm, .fbx, .xps, .pmx, .pmd) inside the archive (a .blend has to be exported from Blender first)');
   const chosen = entry ? models.find(([name]) => name === entry) : models[0];
   if (!chosen) throw new Error(`"${entry}" is not in the archive any more`);
   const [modelName, modelBytes] = chosen;
@@ -212,7 +215,7 @@ function zipManager({ files = new Map(), byName = new Map() } = {}, extra = {}) 
  */
 export async function loadModelFile(bytes, { entry, url } = {}) {
   let kind = sniffModel(bytes);
-  if (!kind) throw new Error('not a model file the app can read (.glb, .vrm, .fbx, .pmx, .pmd, or a .zip / .7z / .rar with one)');
+  if (!kind) throw new Error('not a model file the app can read (.glb, .vrm, .fbx, .xps, .pmx, .pmd, or a .zip / .7z / .rar with one)');
   let zip = null;
   let modelBytes = bytes;
   if (isArchive(kind)) {
@@ -236,6 +239,20 @@ export async function loadModelFile(bytes, { entry, url } = {}) {
         throw new Error(`could not read the FBX (${error.message}). FBX 7.x is supported; re-export older files from Blender.`);
       } finally {
         manager.itemEnd('fbx');
+      }
+      await done;
+      return { kind, model };
+    }
+    if (kind === 'xps') {
+      const { manager, done } = zipManager(zip ?? {});
+      manager.itemStart('xps');
+      let model;
+      try {
+        model = buildXpsModel(THREE, parseXps(modelBytes), new THREE.TextureLoader(manager), file => BASE + file);
+      } catch (error) {
+        throw new Error(`could not read the XPS model (${error.message})`);
+      } finally {
+        manager.itemEnd('xps');
       }
       await done;
       return { kind, model };
