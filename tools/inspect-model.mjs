@@ -17,6 +17,10 @@ if (magic === 'PK\x03\x04' || magic === 'PMX ' || magic.startsWith('Pmd')) {
   await inspectMmd(data, magic);
   process.exit(0);
 }
+if (magic === 'Kayd' || /^\s*; FB/.test(data.toString('latin1', 0, 8))) {
+  console.log(`File: ${file} (${(data.length / 1048576).toFixed(1)} MB)\nFBX model. This tool can't read FBX; add it through My models, which checks the bones (and shows the bone form if needed).`);
+  process.exit(0);
+}
 if (magic !== 'glTF') { console.error('Not a .glb, .vrm or MMD (.pmx / .zip) file. Export it from Blender as glTF Binary (.glb).'); process.exit(1); }
 const jsonLength = data.readUInt32LE(12);
 const gltf = JSON.parse(data.toString('utf8', 20, 20 + jsonLength));

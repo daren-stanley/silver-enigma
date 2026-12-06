@@ -38,7 +38,7 @@ The room layout is saved in the browser and restored next time. Positions are
 relative to where you start the session (see *Next steps*).
 
 **Private models:** use *My models* in the page's side panel to add your own
-rigged `.glb`, `.vrm` or MMD model (`.zip` / `.pmx`) from the headset's storage. It stays on that device and is never
+rigged `.glb`, `.vrm`, `.fbx` or MMD model (`.pmx`, or a `.zip` with one) from the headset's storage. It stays on that device and is never
 uploaded (see the guide below).
 
 On a desktop browser the same page opens a preview room with a sofa and window
@@ -92,7 +92,7 @@ Optional manifest fields for models:
 | `bones` | Name specific bones if auto-detection misses one, e.g. `{ "lForearm": "LeftLowerArm" }` |
 
 Model requirements: `.glb` (glTF binary) or `.vrm` with a skeleton (rigged), human-shaped,
-ideally under ~15 MB. It doesn't need animations. Convert `.fbx` or `.obj`
+ideally under ~15 MB. It doesn't need animations. Convert `.obj`
 files with Blender (File → Export → glTF 2.0 → glTF Binary). A static `.obj` has to
 be rigged first, e.g. with Mixamo's auto-rigger.
 

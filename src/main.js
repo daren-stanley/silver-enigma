@@ -1,3 +1,4 @@
+import * as THREE from 'three';
 import { createRuntime } from './core/Runtime.js';
 import { DesktopPreview } from './core/DesktopPreview.js';
 import { CompanionLibrary } from './companions/CompanionLibrary.js';
@@ -9,7 +10,8 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
-import { sniffModel, listMmdModels } from './companions/types/mmd.js';
+import { sniffModel, listZipModels } from './companions/types/modelFiles.js';
+import { BonePicker } from './ui/BonePicker.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -18,6 +20,7 @@ const ui = {
   add: $('#add'), credits: $('#credits'), customise: $('#customise'),
   modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'),
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
+  bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
   boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
@@ -44,7 +47,7 @@ hud.onClick = id => { if (id.startsWith('menu:')) openMenu(id.slice(5)); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { runtime, library, accessories, companions, input, interaction, preview, hud, menu };
+window.mrHouse = { runtime, library, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -85,7 +88,7 @@ function spawnDefault() {
 }
 
 // ------------------------------------------------------------- My models --
-// Rigged .glb / .vrm / MMD (.zip, .pmx) files added from this device. Kept in IndexedDB, never uploaded.
+// Rigged .glb / .vrm / .fbx / MMD (.pmx) files, or zips of them, added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
   for (const record of await LocalModelStore.all()) {
@@ -113,16 +116,16 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a model file first (.glb, .vrm, or an MMD .zip / .pmx).');
-  if (!sniffModel(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
-    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, or an MMD .pmx (best as the .zip it came in, so its textures come too).`);
+  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, or a .zip with one).');
+  if (!sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()))) {
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x) or MMD .pmx, ideally as the .zip it came in so its textures come too.`);
   }
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|zip|pmx|pmd)$/i, '');
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
-  // An MMD zip can hold several characters or outfits: let the user pick.
+  // A zip can hold several characters or outfits: let the user pick.
   let models = [];
-  try { models = listMmdModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
-  if (models.length > 1) return chooseMmdModel(file, models);
+  try { models = listZipModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
+  if (models.length > 1) return chooseZipModel(file, models);
   ui.addModel.disabled = true;
   try {
     if (await installMyModel(record)) ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
@@ -131,7 +134,7 @@ async function addMyModel() {
   }
 }
 
-function chooseMmdModel(file, models) {
+function chooseZipModel(file, models) {
   ui.mmdChoose.hidden = false;
   const mb = size => `${(size / 1048576).toFixed(1)} MB`;
   ui.mmdModel.replaceChildren(...models.map((model, i) => new Option(`${model.name} (${model.path}, ${mb(model.size)})`, i)));
@@ -174,11 +177,12 @@ async function installMyModel(record, { replacing = false, place = true } = {}) 
       : `Added "${record.name}" to your models on this device. In MR, X adds it and Y swaps to it.`);
     return true;
   } catch (error) {
-    console.error(error);
+    if (error.code === 'bones') console.info(`[my models] ${error.message}`); // expected: the form handles it
+    else console.error(error);
     library.removePackage(id);
     if (error.code === 'bones') {
       report(`"${record.name}": some bones weren't recognised. Pick them below, then press Use these bones.`);
-      showBoneForm(record, error.boneNames, { ...error.guess, ...record.bones }, error.missing);
+      showBoneForm(record, error.boneNames, { ...error.guess, ...record.bones }, error.missing, { model: error.model });
     } else report(`Couldn't add "${record.name}": ${error.message}`);
     return false;
   } finally {
@@ -195,10 +199,23 @@ const JOINT_LABELS = {
   rThigh: 'Right thigh (hip joint)', rShin: 'Right shin (knee)', rFoot: 'Right foot (ankle)'
 };
 
-/** A dropdown per joint listing the model's bones, pre-filled with the guesses. */
-function showBoneForm(record, boneNames, chosen, missing = []) {
+let bonePicker = null;
+
+function closeBoneForm() {
+  ui.boneForm.hidden = true;
+  bonePicker?.dispose();
+  bonePicker = null;
+}
+
+/**
+ * A dropdown per joint listing the model's bones, pre-filled with the guesses,
+ * next to a 3D view of the skeleton: pick a joint, then click its bone.
+ * model: the loaded model to preview (the package template for a saved model).
+ */
+function showBoneForm(record, boneNames, chosen, missing = [], { model = null } = {}) {
   ui.boneForm.hidden = false;
   ui.boneTitle.textContent = `Bones for "${record.name}"`;
+  const rows = {};
   ui.boneRows.replaceChildren(...Object.entries(JOINT_LABELS).map(([joint, text]) => {
     const label = document.createElement('label');
     label.textContent = text;
@@ -207,14 +224,53 @@ function showBoneForm(record, boneNames, chosen, missing = []) {
     select.dataset.joint = joint;
     select.append(new Option('— choose a bone —', ''), ...boneNames.map(name => new Option(name, name, false, chosen[joint] === name)));
     label.append(select);
+    rows[joint] = { label, select };
     return label;
   }));
+  const current = () => Object.fromEntries(Object.entries(rows).map(([joint, row]) => [joint, row.select.value]));
+  const setActive = joint => {
+    for (const [name, row] of Object.entries(rows)) row.label.classList.toggle('active', name === joint);
+    bonePicker?.setActive(joint, JOINT_LABELS[joint].split(' (')[0]);
+  };
+  const nextUnset = after => {
+    const order = Object.keys(JOINT_LABELS);
+    const start = order.indexOf(after) + 1;
+    return [...order.slice(start), ...order.slice(0, start)].find(joint => !rows[joint].select.value);
+  };
+
+  bonePicker?.dispose();
+  bonePicker = null;
+  ui.bonePreview.hidden = ui.boneCaption.hidden = !model;
+  if (model) {
+    bonePicker = new BonePicker(ui.bonePreview, ui.boneCaption);
+    bonePicker.labels = Object.fromEntries(Object.entries(JOINT_LABELS).map(([joint, text]) => [joint, text.split(' (')[0]]));
+    // Look at the character's front: its left hand is on the viewer's right.
+    model.updateMatrixWorld(true);
+    const find = name => { let found = null; model.traverse(n => { if (!found && n.isBone && n.name === name) found = n; }); return found; };
+    const lHand = chosen.lHand && find(chosen.lHand), rHand = chosen.rHand && find(chosen.rHand);
+    const faceZ = lHand && rHand && lHand.getWorldPosition(new THREE.Vector3()).x < rHand.getWorldPosition(new THREE.Vector3()).x ? -1 : 1;
+    bonePicker.show(model, { faceZ });
+    bonePicker.setAssignments(current());
+    bonePicker.onPick = (joint, bone) => {
+      rows[joint].select.value = bone;
+      rows[joint].label.classList.remove('missing');
+      bonePicker.setAssignments(current());
+      setActive(nextUnset(joint) ?? joint);
+    };
+  }
+  for (const [joint, row] of Object.entries(rows)) {
+    row.select.addEventListener('focus', () => setActive(joint));
+    row.label.addEventListener('click', () => setActive(joint));
+    row.select.addEventListener('change', () => { bonePicker?.setAssignments(current()); row.label.classList.toggle('missing', !row.select.value); });
+  }
+  setActive(missing.find(joint => !rows[joint].select.value) ?? nextUnset('rFoot') ?? 'hips');
+
   ui.boneApply.onclick = async () => {
     const bones = {};
     for (const select of ui.boneRows.querySelectorAll('select')) if (select.value) bones[select.dataset.joint] = select.value;
     const unset = Object.keys(JOINT_LABELS).filter(joint => !bones[joint]);
     if (unset.length) return report(`Still to pick: ${unset.map(joint => JOINT_LABELS[joint].split(' (')[0]).join(', ')}.`);
-    ui.boneForm.hidden = true;
+    closeBoneForm();
     const replacing = !!library.get(`local-${record.id}`);
     if (replacing) {
       // Rebuild the package; companions using it are re-added afterwards.
@@ -232,7 +288,7 @@ function showBoneForm(record, boneNames, chosen, missing = []) {
       await installMyModel({ ...record, bones });
     }
   };
-  ui.boneCancel.onclick = () => { ui.boneForm.hidden = true; report('Bone mapping cancelled.'); };
+  ui.boneCancel.onclick = () => { closeBoneForm(); report('Bone mapping cancelled.'); };
   ui.boneForm.scrollIntoView({ block: 'nearest' });
 }
 
@@ -240,7 +296,7 @@ function showBoneForm(record, boneNames, chosen, missing = []) {
 function remapMyModel(record) {
   const pkg = library.get(`local-${record.id}`);
   if (!pkg) return installMyModel(record); // failed to load: shows the form with guesses
-  showBoneForm(record, pkg.allBoneNames, { ...pkg.boneNames, ...record.bones });
+  showBoneForm(record, pkg.allBoneNames, { ...pkg.boneNames, ...record.bones }, [], { model: pkg.template });
   report(`Check each joint for "${record.name}", then press Use these bones.`);
 }
 

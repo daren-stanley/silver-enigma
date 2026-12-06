@@ -1,7 +1,7 @@
 # MR House companions
 
 WebXR mixed-reality companion app for Meta Quest 3S, served from GitHub Pages
-(`https://daren-stanley.github.io/silver-enigma/`). Wireframe or rigged .glb / .vrm / MMD
+(`https://daren-stanley.github.io/silver-enigma/`). Wireframe or rigged .glb / .vrm / .fbx / MMD
 humanoid companions that sit on the sofa / stand by the window, turn their head
 to follow the user, and are posed, moved and dressed with Touch controllers.
 Issue #1 is the brief. PRs #2–#5 are merged (see "State" below).
@@ -54,16 +54,22 @@ For a work session (feedback → change → test → PR → deploy) use the
 - Bone mapping form (My models): preload throws `code: 'bones'` with bone names + guesses;
   main.js `showBoneForm` saves `record.bones` (→ manifest.bones); "Bones…" remaps a saved model.
   boneMap also reads MMD Japanese names and finds hips/spine from the legs/neck fork.
+  3D picker in the form: `src/ui/BonePicker.js` (own canvas; ghost model via overrideMaterial + bone
+  dots on top; borrows `error.model` or `pkg.template` and restores it). `mrHouse.bonePicker` for tests.
 - Limb grab: grip within 14 cm of a hand/foot (or ray hit within 10 cm) drags it with two-bone
   IK (`_solveLimb` in WireframeHumanoid, GLB scales reach via `_driverTarget`). Result kept in
   `_held` (saved in layout as `held`), cleared by setPose. Tested in test:xr (wireframe).
-- MMD (.pmx/.pmd, or the .zip with textures) via My models: `types/mmd.js` (fflate unzip, file names
+- FBX (7.x) via My models / manifest: FBXLoader in `types/modelFiles.js` (all formats + zips live
+  there: `sniffModel`, `listZipModels`, `loadModelFile`). GlbHumanoid stands Z-up models up
+  (hips→head) and `plausibleHeight` reads cm/mm sizes. Tested with three's Mixamo "Samba Dancing"
+  sample (local only).
+- MMD (.pmx/.pmd, or the .zip with textures) via My models: `types/modelFiles.js` (fflate unzip, file names
   decoded as UTF-8/Shift-JIS/GBK/Big5, MMDLoader from three 0.170 (deprecated upstream; fine while
   pinned), ×0.08 to metres). GlbHumanoid.preload sniffs bytes (`sniffModel`). boneMap prefers
   "D" leg bones. Garment zones also match 服/裙/腿 etc. Material lists (one mesh, many materials)
   supported in outfit code. Tested with the user's Keqing zip locally (NOT committed: miHoYo,
   no redistribution). No MMD physics, no morphs yet.
-  Multi-model zips: `listMmdModels` + chooser (#mmd-choose); `record.entry` → manifest.entry.
+  Multi-model zips (any mix of formats): `listZipModels` + chooser (#mmd-choose); `record.entry` → manifest.entry.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

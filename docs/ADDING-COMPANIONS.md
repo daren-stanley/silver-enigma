@@ -93,7 +93,7 @@ controls as the wireframe figure. The app finds its bones automatically.
 
 | You have | Do this |
 | --- | --- |
-| `.fbx` (e.g. Mixamo) | Blender: File → Import → FBX, then File → Export → glTF 2.0, format **glTF Binary (.glb)** |
+| `.fbx` (e.g. Mixamo) | Add it through **My models** as is (or the `.zip` with its textures). For a repo companion, `"model": "model.fbx"` or `"model": "model.zip"` works too; converting to `.glb` in Blender (File → Import → FBX, then Export → glTF Binary) gives smaller files |
 | MMD `.pmx` / `.pmd` | Add it through **My models** (the `.zip` with its textures), no conversion. `node tools/inspect-model.mjs model.zip` checks it |
 | `.obj` / static model | It has no skeleton: rig it first (e.g. upload to Mixamo's auto-rigger), then convert |
 | `.gltf` + separate files | Re-export as a single `.glb` from Blender |
@@ -123,8 +123,12 @@ published to anyone.
 
 ## 2b. Private models: "My models" on the headset
 
-My models accepts `.glb`, `.vrm`, and **MMD models**: the `.zip` they're shared
-in (model + textures), or a bare `.pmx` / `.pmd` (which then shows untextured).
+My models accepts `.glb`, `.vrm`, **`.fbx`** (FBX 7.x, binary or ASCII: Mixamo,
+Unity and Sketchfab exports) and **MMD models** (`.pmx` / `.pmd`). Add the `.zip`
+a model came in when its textures are separate files; a bare `.fbx`/`.pmx` loads
+with only the textures embedded in it (Mixamo FBX usually embeds them). FBX
+models in centimetres or millimetres are sized automatically, and models
+exported lying down (Z-up) are stood up.
 If a zip holds **several models** (characters or outfit variants), a list
 appears: pick one, press **Add this model**, repeat for any others, then
 **Done**. Each is saved as its own entry (each keeps a copy of the zip, so big
@@ -165,6 +169,13 @@ Notes:
   guesses are filled in and the joints it couldn't find are marked yellow. Pick
   the bone for each, press **Use these bones**, and the mapping is saved with
   the model. Left/right are the character's own sides.
+- **Map by clicking:** the form shows the model as a see-through 3D figure with
+  every bone as a dot. The highlighted joint in the list is the one being
+  picked: click its dot and the next missing joint is highlighted. Hover a dot
+  to see the bone's name (and what it's mapped to); drag to turn the figure,
+  scroll or pinch to zoom. Mapped bones are blue (left side), red (right side)
+  or green (middle), so a swapped left/right shows at a glance. Click a row to
+  re-pick that joint.
 - **Arms or legs bending oddly?** Press **Bones…** next to the model to check
   and change its mapping at any time.
 - Japanese MMD/PMX bone names (`センター`, `上半身`, `左腕`, `左ひじ`, `左手首`,

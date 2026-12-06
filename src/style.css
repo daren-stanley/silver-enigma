@@ -32,3 +32,8 @@ input[type=file], input[type=text] { width: 100%; padding: 9px; border: 1px soli
 #bone-rows label { display: block; margin: 8px 0 0; font-size: 13px; }
 #bone-rows label.missing { color: #facc15; }
 #bone-rows select { margin-top: 3px; padding: 6px; }
+#bone-preview { margin-top: 8px; border-radius: 8px; background: #0b1220; overflow: hidden; touch-action: none; }
+#bone-preview canvas { display: block; cursor: grab; }
+#bone-caption { min-height: 2.6em; margin: 6px 0 0; }
+#bone-rows label.active { color: #38e8ff; }
+#bone-rows label.active select { border-color: #38e8ff; }
