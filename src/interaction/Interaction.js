@@ -4,16 +4,20 @@ const MAX_COMPANIONS = 6;
 const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
 const SEAT_MAX = 0.85;
 const FLOOR_SNAP = 0.12;
-const LIMB_REACH = 0.14;     // metres from the controller to a hand/foot to grab it directly
-const LIMB_RAY_REACH = 0.1;  // metres from the ray hit to a hand/foot to grab it from afar
+const LIMB_REACH = 0.14;     // metres from the controller to a joint to grab it directly
+const LIMB_RAY_REACH = 0.1;  // metres from the ray hit to a joint to grab it from afar
+const SHOW_JOINTS = 0.5;     // metres: joint dots show when a controller is this close to a body
 
 /**
  * Turns controller input into companion actions.
  *
  *   Trigger / pinch   aim at a surface: move the selected companion there
  *                     aim at a companion: select it (again: next pose)
- *   Grip (hold)       near a hand or foot (or aiming at one): move that limb;
- *                     it stays where you let go until the pose changes.
+ *   Grip (hold)       near a joint (or aiming at one): move it like you'd move a
+ *                     person — hand/foot (the arm/leg follows; turn the
+ *                     controller to turn the hand), elbow, knee, head, chest.
+ *                     It stays where you let go until the pose changes;
+ *                     "Save pose" in the Poses menu keeps it for every companion.
  *                     Anywhere else on a companion: carry it;
  *                     thumbstick up/down pushes/pulls, left/right turns it
  *   Thumbstick L/R    turn the selected companion
@@ -24,8 +28,9 @@ const LIMB_RAY_REACH = 0.1;  // metres from the ray hit to a hand/foot to grab i
  *   Right stick click turn the selected companion to face you
  */
 export class Interaction {
-  constructor({ runtime, input, companions, library, hud, report }) {
+  constructor({ runtime, input, companions, library, hud, report, poses }) {
     this.runtime = runtime;
+    this.customPoses = poses;
     this.input = input;
     this.companions = companions;
     this.library = library;
@@ -36,6 +41,7 @@ export class Interaction {
     this._sinceSave = 0;
 
     input.raycastTargets = () => companions.hitTargets();
+    this._buildJointMarkers();
     input.on('press', (hand, button) => this.press(hand, button));
     input.on('release', (hand, button) => this.release(hand, button));
   }
@@ -134,6 +140,27 @@ export class Interaction {
     this.report(`${companion.name}: ${companion.poseLabel}`);
   }
 
+  /** Keep the selected companion's current pose (moved joints included) for every companion. */
+  savePose() {
+    const companion = this.companions.selected;
+    if (!companion) return this.report('Select a companion first.');
+    if (!this.customPoses) return;
+    const key = this.customPoses.add(companion.capturePose());
+    companion.setPose(key, true);
+    this.companions.changed('pose');
+    this.report(`Saved "${companion.poseLabel}". Every companion can use it (Poses menu, A/B).`);
+    return key;
+  }
+
+  deletePose(key = this.companions.selected?.poseKey) {
+    if (!this.customPoses?.has(key)) return;
+    const label = this.customPoses.poses[key].label;
+    this.customPoses.remove(key);
+    for (const companion of this.companions.items) if (companion.poseKey === key) companion.setPose(companion.poseOrder[0]);
+    this.companions.changed('pose');
+    this.report(`Deleted "${label}".`);
+  }
+
   setAccessory(slot, id) {
     const companion = this.companions.selected;
     if (!companion) return;
@@ -200,19 +227,25 @@ export class Interaction {
   }
 
   /**
-   * Grab a hand or foot: the one closest to the controller, or else the one
-   * the ray hits next to. Returns false when neither is close enough.
+   * The joint a grip would take: the one closest to the controller, or else
+   * the one the ray hits next to. Null when neither is close enough.
    */
-  startLimbGrab(hand) {
+  findGrabJoint(hand) {
     let found = null;
     for (const companion of this.companions.items) {
       const near = companion.nearestGrabJoint(hand.origin, LIMB_REACH);
       if (near && (!found || near.distance < found.distance)) found = { companion, joint: near.joint, distance: near.distance, ray: false };
     }
     if (!found && hand.companion && hand.companionPoint) {
-      const near = hand.companion.nearestGrabJoint(hand.companionPoint, LIMB_RAY_REACH);
-      if (near) found = { companion: hand.companion, joint: near.joint, ray: true };
+      const near = hand.companion.nearestGrabJoint(hand.companionPoint, LIMB_RAY_REACH, { ray: true });
+      if (near) found = { companion: hand.companion, joint: near.joint, distance: near.distance, ray: true };
     }
+    return found;
+  }
+
+  /** Grab a joint and move it (see findGrabJoint). Returns false when none is close enough. */
+  startLimbGrab(hand) {
+    const found = this.findGrabJoint(hand);
     if (!found) return false;
     const { companion, joint } = found;
     for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
@@ -221,9 +254,9 @@ export class Interaction {
     // Directly: the limb follows the controller. From afar: it rides the ray.
     const distance = found.ray ? hand.companionDistance : 0;
     const offset = jointPoint.clone().sub(hand.origin).addScaledVector(hand.direction, -distance);
-    companion.startLimbDrag(joint);
+    companion.startLimbDrag(joint, controllerQuaternion(hand));
     this.grabs.set(hand, { companion, joint, distance, offset });
-    this.report(`Moving ${companion.name}'s ${companion.constructor.limbLabel(joint)}. Release grip to leave it there; change pose to reset.`);
+    this.report(`Moving ${companion.name}'s ${companion.constructor.limbLabel(joint)}. Release grip to leave it there; Poses menu → Save pose to keep it.`);
     return true;
   }
 
@@ -234,7 +267,7 @@ export class Interaction {
     if (grab.joint) {
       grab.companion.endLimbDrag();
       this.companions.changed('pose');
-      return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there. Change pose (A/B) to reset.`);
+      return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there. Poses menu → Save pose keeps it; A/B resets.`);
     }
     const where = this._settle(grab.companion);
     this.companions.changed('move');
@@ -269,7 +302,7 @@ export class Interaction {
       if (grab.joint) {
         if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
         point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
-        grab.companion.dragLimb(point);
+        grab.companion.dragLimb(point, controllerQuaternion(hand));
         continue;
       }
       grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 2.0 * delta, 0.25, 8);
@@ -278,6 +311,7 @@ export class Interaction {
       grab.companion.root.position.copy(point);
       grab.companion.root.rotation.y -= hand.axes.x * 2.4 * delta;
     }
+    this._updateJointMarkers();
     const selected = this.companions.selected;
     if (selected) {
       for (const hand of this.input.hands) {
@@ -293,6 +327,69 @@ export class Interaction {
       this.companions.changed('rotate');
     }
   }
+
+  // -------------------------------------------------------- joint markers --
+  /**
+   * Dots on every grabbable joint of a companion you reach towards or aim at,
+   * and a bigger dot on the one a grip would take. Drawn on top, so they show
+   * through clothes and hair.
+   */
+  _buildJointMarkers() {
+    this.markers = new THREE.Group();
+    this.markers.name = 'joint-markers';
+    this.runtime.scene?.add(this.markers);
+    const material = color => new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.85, depthTest: false });
+    this._dotGeometry = new THREE.SphereGeometry(0.016, 10, 8);
+    this._dotMaterial = material('#ffffff');
+    this._hotMaterial = material('#fde047');
+    this._dots = [];
+    this.markers.renderOrder = 999;
+  }
+
+  _dot(i) {
+    if (!this._dots[i]) {
+      const dot = new THREE.Mesh(this._dotGeometry, this._dotMaterial);
+      dot.renderOrder = 999;
+      this.markers.add(dot);
+      this._dots[i] = dot;
+    }
+    return this._dots[i];
+  }
+
+  _updateJointMarkers() {
+    if (!this.markers) return;
+    const shown = new Map(); // companion -> joint to highlight (or null)
+    const p = new THREE.Vector3();
+    for (const hand of this.input.hands) {
+      if (!hand.source || hand.ui) continue;
+      const grab = this.grabs.get(hand);
+      if (grab) { if (grab.joint) shown.set(grab.companion, grab.joint); continue; }
+      const found = this.findGrabJoint(hand);
+      if (found) shown.set(found.companion, found.joint);
+      if (hand.companion && !shown.has(hand.companion)) shown.set(hand.companion, null);
+      for (const companion of this.companions.items) {
+        if (shown.has(companion)) continue;
+        if (companion.nearestGrabJoint(hand.origin, SHOW_JOINTS)) shown.set(companion, null);
+      }
+    }
+    let i = 0;
+    for (const [companion, hot] of shown) {
+      for (const joint of companion.constructor.grabJoints) {
+        const dot = this._dot(i++);
+        dot.visible = true;
+        companion.grabJointWorld(joint, p);
+        dot.position.copy(p);
+        const isHot = joint === hot;
+        dot.material = isHot ? this._hotMaterial : this._dotMaterial;
+        dot.scale.setScalar(isHot ? 1.8 : 1);
+      }
+    }
+    for (; i < this._dots.length; i++) this._dots[i].visible = false;
+  }
+}
+
+function controllerQuaternion(hand) {
+  return hand.controller?.getWorldQuaternion(new THREE.Quaternion());
 }
 
 function firstPose(companion, test) {

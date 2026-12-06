@@ -88,6 +88,7 @@ export class CompanionLibrary {
     const poseOrder = (manifest.poseOrder ?? order).filter(key => poses[key]);
     if (!poseOrder.length) throw new Error('package defines no poses');
     const pkg = { id: manifest.id ?? id, folder: folder.href, manifest, poses, poseOrder };
+    this.extraPoses?.applyTo(pkg); // the user's saved poses (CustomPoses)
     await companionTypes[manifest.runtime].preload?.(pkg);
     return pkg;
   }

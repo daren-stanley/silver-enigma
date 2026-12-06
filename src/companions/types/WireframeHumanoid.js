@@ -50,7 +50,31 @@ const LIMBS = {
   lFoot: { root: 'lThigh', mid: 'lShin', pole: [0.1, 0, 1], label: 'left foot' },
   rFoot: { root: 'rThigh', mid: 'rShin', pole: [-0.1, 0, 1], label: 'right foot' }
 };
-export const GRAB_JOINTS = Object.keys(LIMBS);
+
+/**
+ * Everything that can be grabbed, like you'd move a real person:
+ *   ik     hand / foot: the whole arm or leg follows (two-bone IK)
+ *   swing  that joint turns so the grabbed point follows the controller
+ *          (elbow and knee turn the upper arm / thigh, head bends the neck,
+ *          chest bends the spine)
+ *   twist  turning the controller turns this joint the same way
+ *   ray    false: only by reaching in, not by aiming (chest would otherwise
+ *          get in the way of carrying the whole companion)
+ */
+const GRAB = {
+  lHand: { ik: true, twist: 'lHand', label: 'left hand' },
+  rHand: { ik: true, twist: 'rHand', label: 'right hand' },
+  lFoot: { ik: true, twist: 'lFoot', label: 'left foot' },
+  rFoot: { ik: true, twist: 'rFoot', label: 'right foot' },
+  lForearm: { swing: 'lUpperArm', label: 'left elbow' },
+  rForearm: { swing: 'rUpperArm', label: 'right elbow' },
+  lShin: { swing: 'lThigh', label: 'left knee' },
+  rShin: { swing: 'rThigh', label: 'right knee' },
+  head: { swing: 'neck', twist: 'head', label: 'head' },
+  chest: { swing: 'spine', ray: false, label: 'chest' }
+};
+export const GRAB_JOINTS = Object.keys(GRAB);
+const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
 
 export class WireframeHumanoid {
   constructor(pkg, options = {}) {
@@ -87,7 +111,7 @@ export class WireframeHumanoid {
     this._current = {};
     this._target = {};
     this._held = {};    // joint -> quaternion left by a limb drag; cleared by a pose change
-    this._drag = null;  // { end, target } while a hand or foot is being moved
+    this._drag = null;  // { end, target, turn } while a joint is being moved
     this._clock = Math.random() * 10;
     this._look = { yaw: 0, pitch: 0 };
     this._hipsY = STAND_HIPS;
@@ -199,6 +223,7 @@ export class WireframeHumanoid {
     this.root.add(this.hitProxy);
     this._box = new THREE.Box3();
     this._tmp = new THREE.Vector3();
+    this._tmpB = new THREE.Vector3();
   }
 
   // ---------------------------------------------------------------- poses --
@@ -241,25 +266,61 @@ export class WireframeHumanoid {
   }
 
   _applyPoseTargets(time) {
+    this._poseTargets(this._target, time);
+    for (const name in this._held) this._target[name].copy(this._held[name]);
+  }
+
+  /** The pose's joint rotations into `out`; time null = still (no wobble, no breathing). */
+  _poseTargets(out, time) {
     const pose = this.pose ?? {};
     const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
     for (const name in this._target) {
       const angles = pose.joints?.[name] ?? [0, 0, 0];
       euler.set(angles[0] * DEG, angles[1] * DEG, angles[2] * DEG, EULER_ORDER);
       const anim = pose.animate?.[name];
-      if (anim) {
+      if (anim && time !== null) {
         const wobble = Math.sin(time * (anim.speed ?? 4)) * (anim.amplitude ?? 15) * DEG;
         euler[anim.axis ?? 'z'] += wobble;
       }
-      if (name === 'spine' && this.breathing) euler.x += Math.sin(time * 1.6) * 1.2 * DEG;
-      this._target[name].setFromEuler(euler);
+      if (name === 'spine' && this.breathing && time !== null) euler.x += Math.sin(time * 1.6) * 1.2 * DEG;
+      out[name].setFromEuler(euler);
     }
-    if (pose.seated) this._solveSeatedLegs(pose);
-    for (const name in this._held) this._target[name].copy(this._held[name]);
+    // fixedLegs: a saved pose whose legs were placed by hand keeps them as saved.
+    if (pose.seated && !pose.fixedLegs) this._solveSeatedLegs(pose, out);
+  }
+
+  /**
+   * The pose as it looks now (including joints moved by hand), as a pose
+   * library entry. Driver-skeleton angles, so it fits every companion.
+   */
+  capturePose(label) {
+    const base = this.pose ?? {};
+    const quats = Object.fromEntries(Object.keys(this._target).map(name => [name, new THREE.Quaternion()]));
+    this._poseTargets(quats, null);
+    for (const name in this._held) quats[name].copy(this._held[name]);
+    const movedLegs = LEG_JOINTS.some(name => this._held[name]);
+    const euler = new THREE.Euler();
+    const joints = {};
+    for (const [name, q] of Object.entries(quats)) {
+      if (base.seated && !movedLegs && LEG_JOINTS.includes(name)) continue; // re-fitted to each seat
+      euler.setFromQuaternion(q, EULER_ORDER);
+      const angles = [euler.x, euler.y, euler.z].map(v => Math.round(v / DEG * 10) / 10 || 0);
+      if (angles.some(v => Math.abs(v) >= 0.1)) joints[name] = angles;
+    }
+    const pose = { label, custom: true, joints };
+    if (base.seated) {
+      pose.seated = true;
+      if (base.seatDepth !== undefined) pose.seatDepth = base.seatDepth;
+      if (movedLegs || base.fixedLegs) pose.fixedLegs = true;
+    }
+    if (base.hipsHeight !== undefined) pose.hipsHeight = base.hipsHeight;
+    if (this._held.neck || this._held.head) pose.lookWeight = 0; // head placed by hand: keep it there
+    else if (base.lookWeight !== undefined) pose.lookWeight = base.lookWeight;
+    return pose;
   }
 
   /** Two-bone IK in the sagittal plane: hips on the seat, feet on the floor. */
-  _solveSeatedLegs(pose) {
+  _solveSeatedLegs(pose, out = this._target) {
     const seat = this.seatHeight;
     const hipJointY = SEAT_OFFSET - 0.05;
     const targetY = -seat + ANKLE - hipJointY; // relative to hip joint
@@ -277,11 +338,11 @@ export class WireframeHumanoid {
     const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
     for (const [s, splay] of [['l', 1], ['r', -1]]) {
       euler.set(thigh, 0, splay * 5 * DEG, EULER_ORDER);
-      this._target[`${s}Thigh`].setFromEuler(euler);
+      out[`${s}Thigh`].setFromEuler(euler);
       euler.set(knee, 0, 0, EULER_ORDER);
-      this._target[`${s}Shin`].setFromEuler(euler);
+      out[`${s}Shin`].setFromEuler(euler);
       euler.set(-(thigh + knee), 0, 0, EULER_ORDER);
-      this._target[`${s}Foot`].setFromEuler(euler);
+      out[`${s}Foot`].setFromEuler(euler);
     }
   }
 
@@ -292,31 +353,67 @@ export class WireframeHumanoid {
 
   // ------------------------------------------------------- limb dragging --
   get heldJoints() { return Object.keys(this._held); }
-  static limbLabel(end) { return LIMBS[end]?.label ?? end; }
+  static limbLabel(end) { return GRAB[end]?.label ?? end; }
+  static get grabJoints() { return GRAB_JOINTS; }
 
-  /** World position of a hand or foot as the user sees it. */
-  grabJointWorld(joint, target = new THREE.Vector3()) {
-    return this.joints[joint].getWorldPosition(target);
+  /** World position of a skeleton joint as the user sees it (GlbHumanoid: the model's bone). */
+  _jointWorld(name, target = new THREE.Vector3()) {
+    return this.joints[name].getWorldPosition(target);
   }
 
-  /** The grabbable hand / foot closest to a world point, within maxDistance metres. */
-  nearestGrabJoint(point, maxDistance) {
+  /** World position of a grab point as the user sees it. */
+  grabJointWorld(joint, target = new THREE.Vector3()) {
+    if (joint === 'chest') {
+      // Between the shoulders and the waist, where you'd push someone's chest.
+      return this._jointWorld('spine', target).lerp(this._jointWorld('neck', this._tmpB), 0.6);
+    }
+    if (joint === 'head') {
+      // The middle of the head: as far past the head joint as the neck is long.
+      const neck = this._jointWorld('neck', this._tmpB);
+      return this._jointWorld('head', target).multiplyScalar(2).sub(neck);
+    }
+    return this._jointWorld(joint, target);
+  }
+
+  /** The grab point closest to a world point, within maxDistance metres. */
+  nearestGrabJoint(point, maxDistance, { ray = false } = {}) {
     let best = null;
     const p = new THREE.Vector3();
     for (const joint of GRAB_JOINTS) {
+      if (ray && GRAB[joint].ray === false) continue;
       const distance = this.grabJointWorld(joint, p).distanceTo(point);
       if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
     }
     return best;
   }
 
-  startLimbDrag(end) {
-    this._drag = { end, target: this.grabJointWorld(end) };
+  /**
+   * Start moving a grab point. controllerQuaternion (world) lets hands, feet
+   * and the head turn with the controller.
+   */
+  startLimbDrag(end, controllerQuaternion) {
+    const spec = GRAB[end];
+    if (!spec) return;
+    if (spec.swing === 'neck') {
+      // Freeze the head where it is looking now; it no longer follows you.
+      this._held.neck = this.joints.neck.quaternion.clone();
+      this._held.head = this.joints.head.quaternion.clone();
+      this._current.neck.copy(this._held.neck);
+    }
+    const turn = spec.twist && controllerQuaternion ? {
+      joint: spec.twist,
+      start: controllerQuaternion.clone(),
+      now: controllerQuaternion.clone(),
+      world: this.joints[spec.twist].getWorldQuaternion(new THREE.Quaternion())
+    } : null;
+    this._drag = { end, target: this.grabJointWorld(end), turn };
   }
 
-  /** Where the dragged hand / foot should be, in world space. */
-  dragLimb(worldTarget) {
-    this._drag?.target.copy(worldTarget);
+  /** Where the dragged point should be, in world space (and how the controller is turned). */
+  dragLimb(worldTarget, controllerQuaternion) {
+    if (!this._drag) return;
+    this._drag.target.copy(worldTarget);
+    if (controllerQuaternion && this._drag.turn) this._drag.turn.now.copy(controllerQuaternion);
   }
 
   endLimbDrag() {
@@ -340,6 +437,45 @@ export class WireframeHumanoid {
    */
   _driverTarget(end, worldTarget) { return worldTarget.clone(); }
 
+  /** Move the dragged point: IK for hands/feet, a swing for the rest, then the controller's twist. */
+  _solveDrag() {
+    const { end, target, turn } = this._drag;
+    const spec = GRAB[end];
+    if (spec.ik) this._solveLimb(end, target);
+    else this._solveSwing(spec.swing, end, target);
+    if (turn) {
+      // world = (controller now · controller at grab⁻¹) · joint at grab
+      const world = turn.now.clone().multiply(turn.start.clone().invert()).multiply(turn.world);
+      const parentQ = this.joints[turn.joint].parent.getWorldQuaternion(new THREE.Quaternion());
+      this._hold(turn.joint, parentQ.invert().multiply(world));
+    }
+    this._writeJoints();
+  }
+
+  _hold(name, q) {
+    this._held[name] = q;
+    this._target[name].copy(q);
+    this._current[name].copy(q);
+  }
+
+  /**
+   * Turn joint `pivot` so the grab point `end` points at the target, as seen
+   * on the visible body. Works from the visible positions, so it fits rigged
+   * models whose bones are longer or shorter than the driver's.
+   */
+  _solveSwing(pivot, end, worldTarget) {
+    const from = this._jointWorld(pivot, new THREE.Vector3());
+    const now = this.grabJointWorld(end, new THREE.Vector3()).sub(from);
+    const want = worldTarget.clone().sub(from);
+    if (now.lengthSq() < 1e-8 || want.lengthSq() < 1e-8) return;
+    const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
+    const joint = this.joints[pivot];
+    const parentQ = joint.parent.getWorldQuaternion(new THREE.Quaternion());
+    // local' = parent⁻¹ · delta · parent · local
+    const q = parentQ.clone().invert().multiply(delta).multiply(parentQ).multiply(this._current[pivot]);
+    this._hold(pivot, q.normalize());
+  }
+
   /** Two-bone IK: shoulder/hip and elbow/knee turn so the hand/foot reaches the target. */
   _solveLimb(end, worldTarget) {
     const { root, mid, pole } = LIMBS[end];
@@ -361,11 +497,8 @@ export class WireframeHumanoid {
     const qRoot = new THREE.Quaternion().setFromUnitVectors(midJ.position.clone().normalize(), upper);
     lower.applyQuaternion(qRoot.clone().invert());
     const qMid = new THREE.Quaternion().setFromUnitVectors(endJ.position.clone().normalize(), lower);
-    for (const [name, q] of [[root, qRoot], [mid, qMid]]) {
-      this._held[name] = q;
-      this._target[name].copy(q);
-      this._current[name].copy(q);
-    }
+    this._hold(root, qRoot);
+    this._hold(mid, qMid);
     this._writeJoints();
   }
 
@@ -377,8 +510,9 @@ export class WireframeHumanoid {
     for (const name in this._current) this._current[name].slerp(this._target[name], blend);
     this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
     this._writeJoints();
-    if (this._drag) this._solveLimb(this._drag.end, this._drag.target);
-    if (viewerPosition && this.lookAtUser) this._lookAt(viewerPosition, delta);
+    if (this._drag) this._solveDrag();
+    // A head placed by hand stays put instead of following you.
+    if (viewerPosition && this.lookAtUser && !this._held.neck) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
     this._updateAccessories(this._clock);
     if (this.selected) {

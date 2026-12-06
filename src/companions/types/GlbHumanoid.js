@@ -141,9 +141,9 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._headLength = (this.package.nativeHeight - this._modelPosition(this.bones.head).y) * this.model.scale.x;
   }
 
-  /** Grab points are the model's own hand and foot bones. */
-  grabJointWorld(joint, target = new THREE.Vector3()) {
-    return this.bones[joint].getWorldPosition(target);
+  /** Grab points sit on the model's own bones (not the hidden driver). */
+  _jointWorld(name, target = new THREE.Vector3()) {
+    return this.bones[name].getWorldPosition(target);
   }
 
   /** The model's limbs are longer or shorter than the driver's: scale the reach. */

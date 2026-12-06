@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 
 const TABS = [['poses', 'Poses'], ['accessories', 'Accessories'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
+const POSES_PER_PAGE = 20;
 const W = 1024;
 const H = 768;
 
@@ -22,6 +23,7 @@ export class FloatingMenu extends CanvasPanel {
     this.actions = actions;
     this.tab = 'poses';
     this.zone = null;
+    this.posePage = 0;
     this.mesh.visible = false;
     scene.add(this.mesh);
     this.onClick = id => this._handle(id);
@@ -47,6 +49,12 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'tab') { this.tab = a; return this.redraw(); }
     if (!companion) return;
     if (kind === 'pose') this.actions.setPose(a);
+    if (kind === 'posepage') this.posePage += +a;
+    if (kind === 'savepose') {
+      this.actions.savePose();
+      this.posePage = Math.floor((companion.poseOrder.length - 1) / POSES_PER_PAGE); // show the new one
+    }
+    if (kind === 'deletepose') this.actions.deletePose(companion.poseKey);
     if (kind === 'acc') this.actions.setAccessory(a, b === 'none' ? null : b);
     if (kind === 'acccolor') {
       const item = this.accessories.get(companion.style.accessories[a]?.id);
@@ -85,15 +93,35 @@ export class FloatingMenu extends CanvasPanel {
     this.ctx.fillText(text, 40, y);
   }
 
+  /** Pose buttons (saved poses last, marked ★), then Save pose / Delete. */
   _poses(companion) {
-    const cols = 3;
-    const w = 300;
-    const h = 84;
-    companion.poseOrder.forEach((key, i) => {
+    const cols = 4;
+    const w = (W - 80 - 12 * (cols - 1)) / cols;
+    const h = 72;
+    const order = companion.poseOrder;
+    const pages = Math.max(1, Math.ceil(order.length / POSES_PER_PAGE));
+    this.posePage = Math.min(Math.max(this.posePage, 0), pages - 1);
+    const first = this.posePage * POSES_PER_PAGE;
+    order.slice(first, first + POSES_PER_PAGE).forEach((key, i) => {
       const x = 40 + (i % cols) * (w + 12);
-      const y = 210 + Math.floor(i / cols) * (h + 12);
-      this.button(`pose:${key}`, companion.poses[key].label ?? key, x, y, w, h, { selected: key === companion.poseKey });
+      const y = 204 + Math.floor(i / cols) * (h + 10);
+      const pose = companion.poses[key];
+      const label = `${pose.custom ? '★ ' : ''}${pose.label ?? key}`;
+      this.button(`pose:${key}`, label, x, y, w, h, { selected: key === companion.poseKey, small: true });
     });
+    const y = H - 104;
+    this.button('savepose', 'Save pose', 40, y, 250, 72, { small: true });
+    if (companion.pose?.custom) this.button('deletepose', 'Delete ★', 302, y, 220, 72, { small: true });
+    if (pages > 1) {
+      this.button('posepage:-1', '◀', W - 300, y, 90, 72, { small: true });
+      this.ctx.fillStyle = '#cbd5e1';
+      this.ctx.font = '28px system-ui, sans-serif';
+      this.ctx.fillText(`${this.posePage + 1}/${pages}`, W - 196, y + 46);
+      this.button('posepage:1', '▶', W - 130, y, 90, 72, { small: true });
+    }
+    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.font = '22px system-ui, sans-serif';
+    this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, y - 14, W - 80);
   }
 
   _accessories(companion) {

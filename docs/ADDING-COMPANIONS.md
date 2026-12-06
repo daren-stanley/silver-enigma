@@ -410,6 +410,33 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
 
 ## 6. Making poses
 
+### Pose by hand in the headset (easiest)
+
+1. Reach towards a companion, or point the ray at one. White dots show every point
+   you can grab: **hands, feet, elbows, knees, head and chest**. The yellow dot is
+   the one a grip will take.
+2. Hold **grip** and move it, like you'd move a person:
+   - **hand / foot**: the whole arm or leg follows. Turn the controller to turn the hand or foot.
+   - **elbow / knee**: the upper arm or thigh swings round to follow.
+   - **head**: tilts and turns the neck; turn the controller to turn the head.
+     A head you placed stops following you.
+   - **chest**: bends the body forward, back or to the side (reach in; the ray
+     doesn't grab it, so aiming at the body still carries the companion).
+3. Let go: the joint stays there. Repeat for as many joints as you like.
+4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
+   to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
+   models you add later. **Delete ★** removes the selected saved pose.
+
+Saved poses stay on this device (browser storage, `mr-house:poses`). On the desktop
+page, the **Save pose** button under the pose list does the same. Saving while
+seated keeps the pose seated: legs you didn't touch still bend down to whatever seat
+the companion is on; legs you moved are kept as you placed them (`"fixedLegs": true`).
+
+To ship a saved pose with the site, copy it from the browser console
+(`JSON.stringify(mrHouse.customPoses.poses)`) into `public/companions/poses/humanoid.json`.
+
+### Pose files
+
 A pose lists joint angles in degrees as `[x, y, z]`:
 
 ```json
@@ -422,7 +449,7 @@ A pose lists joint angles in degrees as `[x, y, z]`:
 }
 ```
 
-- **Joints:** `hips`, `spine`, `neck`, `lUpperArm`, `lForearm`, `rUpperArm`, `rForearm`,
+- **Joints:** `hips`, `spine`, `neck`, `head`, `lUpperArm`, `lForearm`, `rUpperArm`, `rForearm`,
   `lThigh`, `lShin`, `lFoot`, `rThigh`, `rShin`, `rFoot`. `l` is the companion's left.
 - **Directions:** the companion faces forward. A negative `x` swings a limb forward.
   For arms, `z` lifts them out to the side: positive for the left arm, negative for the right.
@@ -432,6 +459,7 @@ A pose lists joint angles in degrees as `[x, y, z]`:
   - `"hipsHeight"` sets the hip height for non-seated poses (0.95 standing, 0.11 lying down)
   - `"lookWeight"` sets how much the head follows you, from 0 to 1
   - `"animate"` loops a joint movement (`axis`, `amplitude` in degrees, `speed`)
+  - `"fixedLegs": true` (seated poses) keeps the leg angles as written instead of fitting them to the seat
 
 Put a pose in a companion's manifest to give it to that companion only. To give it
 to every companion, add it to `public/companions/poses/humanoid.json` and add its
@@ -452,7 +480,7 @@ Sit & wave, Sit back, Lie down.
 | Trigger / pinch at a surface | Move the selected companion there (sits on seats 25–85 cm high, stands on the floor) |
 | Trigger at a companion | Select it; again for the next pose |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
-| Grip (hold) on a hand or foot | Move that arm or leg (controller next to it, or the ray on it; stick pushes/pulls when using the ray). It stays when you let go and is saved with the room; a pose change resets it |
+| Grip (hold) on a joint | Hand, foot, elbow, knee, head or chest (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
 | Thumbstick left/right | Turn the selected companion |
 | A / B | Next / previous pose |
 | X | Add a companion (up to 6) |

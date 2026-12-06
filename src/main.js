@@ -3,6 +3,7 @@ import { createRuntime } from './core/Runtime.js';
 import { DesktopPreview } from './core/DesktopPreview.js';
 import { CompanionLibrary } from './companions/CompanionLibrary.js';
 import { CompanionManager } from './companions/CompanionManager.js';
+import { CustomPoses } from './companions/CustomPoses.js';
 import { XRInput } from './input/XRInput.js';
 import { Interaction } from './interaction/Interaction.js';
 import { WristHud } from './ui/WristHud.js';
@@ -21,13 +22,15 @@ const ui = {
   modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'),
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
-  boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+  boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset'),
+  savePose: $('#save-pose'), deletePose: $('#delete-pose')
 };
 
 const runtime = createRuntime($('#app'));
 const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
 const library = new CompanionLibrary(`${import.meta.env.BASE_URL}companions/`);
+const customPoses = new CustomPoses(storage, library); // saved poses, shared by every companion
 const accessories = new AccessoryLibrary(`${import.meta.env.BASE_URL}accessories/`);
 const companions = new CompanionManager(runtime.scene, library, storage, accessories);
 const input = new XRInput(runtime);
@@ -37,7 +40,7 @@ function report(message) {
   ui.status.textContent = message;
   hud.set({ message });
 }
-const interaction = new Interaction({ runtime, input, companions, library, hud, report });
+const interaction = new Interaction({ runtime, input, companions, library, hud, report, poses: customPoses });
 const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction });
 function openMenu(tab) {
   menu.open(tab, runtime.getViewerPosition().clone(), runtime.getViewerForward());
@@ -47,7 +50,7 @@ hud.onClick = id => { if (id.startsWith('menu:')) openMenu(id.slice(5)); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { runtime, library, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
+window.mrHouse = { runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -59,7 +62,8 @@ function refreshUi() {
     const link = Object.assign(document.createElement('a'), { href: credits.source ?? '#', target: '_blank', rel: 'noopener', textContent: `“${credits.title ?? selected.name}”` });
     ui.credits.append('Model: ', link, ` by ${credits.author ?? 'unknown'}${credits.license ? ` · ${credits.license}` : ''}`);
   }
-  ui.poses.disabled = ui.remove.disabled = ui.swap.disabled = !selected;
+  ui.poses.disabled = ui.remove.disabled = ui.swap.disabled = ui.savePose.disabled = !selected;
+  ui.deletePose.hidden = !selected?.pose?.custom;
   hud.set({
     title: selected ? selected.name : 'MR House',
     subtitle: selected ? `Pose: ${selected.poseLabel}  ·  ${companions.items.length} in room` : 'No companion selected'
@@ -70,6 +74,8 @@ companions.onChange(refreshUi);
 ui.companions.addEventListener('change', () => companions.select(companions.items[+ui.companions.value]));
 ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
 ui.add.addEventListener('click', () => interaction.addCompanion());
+ui.savePose.addEventListener('click', () => interaction.savePose());
+ui.deletePose.addEventListener('click', () => interaction.deletePose());
 ui.remove.addEventListener('click', () => interaction.removeCompanion());
 ui.swap.addEventListener('click', () => interaction.swapCompanion());
 ui.customise.addEventListener('click', () => openMenu('accessories'));
