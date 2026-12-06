@@ -74,6 +74,11 @@ For a work session (feedback → change → test → PR → deploy) use the
   restriction; wasm via `?url`, separate ~670 kB gz chunk). Fake `-p` so encrypted archives fail
   instead of prompting. Zip stays on fflate (name-encoding guessing). Tested with a .7z built from
   the Keqing files (local); no real .rar tested (can't create one here).
+- XPS (XNALara .xps v2.x/3.x, header-less .mesh layout): `types/xps.js` parses bytes (parseXps, plain JS)
+  and builds skinned meshes (bone rest positions are world-space → local). Mesh names "5_+Name_…": render
+  group (alpha groups → transparent) and +/- = shown/hidden by default (alternate parts). Textures
+  flipY false, first texture = diffuse. .blend in the same package is ignored. Tested with the user's
+  Yoruichi package (local only, NOT committed: game rip).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

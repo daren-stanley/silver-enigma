@@ -124,11 +124,16 @@ published to anyone.
 ## 2b. Private models: "My models" on the headset
 
 My models accepts `.glb`, `.vrm`, **`.fbx`** (FBX 7.x, binary or ASCII: Mixamo,
-Unity and Sketchfab exports) and **MMD models** (`.pmx` / `.pmd`). Add the `.zip`, **`.7z`** or **`.rar`**
+Unity and Sketchfab exports) and **MMD models** (`.pmx` / `.pmd`) and **XNALara / XPS models** (`.xps`). Add the `.zip`, **`.7z`** or **`.rar`**
 a model came in when its textures are separate files; a bare `.fbx`/`.pmx` loads
 with only the textures embedded in it (Mixamo FBX usually embeds them). FBX
 models in centimetres or millimetres are sized automatically, and models
 exported lying down (Z-up) are stood up.
+
+XPS packages often also hold a `.blend` file: that's the Blender source of the
+same character and is ignored; the `.xps` is the model. Its textures must be
+`.png` or `.jpg` (`.dds` isn't read). Parts whose name starts with `-` in the
+XPS file (alternate tops, hair styles and the like) start hidden, as in XNALara.
 Password-protected archives can't be opened: extract them on a computer and
 zip the files without a password. `.7z` and `.rar` are opened with 7-Zip
 compiled to WebAssembly (the `7z-wasm` package; 7-Zip by Igor Pavlov, GNU LGPL

@@ -116,11 +116,11 @@ async function renderMyModels() {
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, or a .zip / .7z / .rar with one).');
+  if (!file) return report('Choose a model file first (.glb, .vrm, .fbx, .pmx, .xps, or a .zip / .7z / .rar with one).');
   if (!sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()))) {
-    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x) or MMD .pmx, ideally as the .zip / .7z / .rar it came in so its textures come too.`);
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x), MMD .pmx or XNALara .xps, ideally as the .zip / .7z / .rar it came in so its textures come too.`);
   }
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|7z|rar|pmx|pmd)$/i, '');
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|7z|rar|pmx|pmd|xps)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
   // An archive can hold several characters or outfits: let the user pick.
   let models = [];
