@@ -36,7 +36,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     let gltf = null;
     let model;
     if (kind === 'zip' || kind === 'pmx' || kind === 'pmd') {
-      model = await loadMmd(bytes);
+      model = await loadMmd(bytes, { entry: manifest.entry });
       pkg.isMmd = true;
     } else {
       gltf = await loader.parseAsync(bytes.buffer, THREE.LoaderUtils.extractUrlBase(url));

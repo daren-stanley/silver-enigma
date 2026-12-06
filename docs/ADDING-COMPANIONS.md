@@ -125,7 +125,10 @@ published to anyone.
 
 My models accepts `.glb`, `.vrm`, and **MMD models**: the `.zip` they're shared
 in (model + textures), or a bare `.pmx` / `.pmd` (which then shows untextured).
-MMD models are converted from MMD units (8 cm) to metres, their legs use the
+If a zip holds **several models** (characters or outfit variants), a list
+appears: pick one, press **Add this model**, repeat for any others, then
+**Done**. Each is saved as its own entry (each keeps a copy of the zip, so big
+packs use more headset storage). MMD models are converted from MMD units (8 cm) to metres, their legs use the
 "D" deform bones automatically, and garment materials named 服 / 裙 / 腿 (or
 スカート, 靴…) become Top / Bottom / Legs & shoes outfit zones. MMD physics
 (swinging hair, skirts, sleeve ribbons) isn't simulated: those parts follow

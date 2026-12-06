@@ -40,12 +40,63 @@ function nameVariants(name) {
   return [...out];
 }
 
+/** The model's own name from a .pmx / .pmd header (no full parse). */
+export function mmdModelName(bytes) {
+  try {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    if (sniffModel(bytes) === 'pmd') {
+      // "Pmd", version float, 20-byte Shift-JIS name
+      return new TextDecoder('shift_jis').decode(bytes.subarray(7, 27)).replace(/\0.*$/s, '').trim();
+    }
+    // "PMX ", version float, globals count, globals (first is text encoding: 0 UTF-16LE, 1 UTF-8), name
+    const globals = view.getUint8(8);
+    const utf8 = view.getUint8(9) === 1;
+    const at = 9 + globals;
+    const length = view.getInt32(at, true);
+    return new TextDecoder(utf8 ? 'utf-8' : 'utf-16le').decode(bytes.subarray(at + 4, at + 4 + length)).trim();
+  } catch {
+    return '';
+  }
+}
+
+/** Of several decodings of a name, the one that reads most like real text. */
+function readableName(variants) {
+  const score = text => [...text].reduce((sum, c) => {
+    const code = c.codePointAt(0);
+    if ((code >= 0x4e00 && code <= 0x9fff) || (code >= 0x3040 && code <= 0x30ff)) return sum + 2; // kanji/hanzi, kana
+    if (code >= 0xff61 && code <= 0xff9f) return sum - 3; // half-width katakana: usually a wrong guess
+    if (code >= 0x80 && code < 0x300) return sum - 1;      // Latin-1 accents: undecoded bytes
+    return sum;
+  }, 0);
+  return [...variants].sort((a, b) => score(b) - score(a))[0];
+}
+
+function zipModels(entries) {
+  return entries.filter(([name]) => nameVariants(name).some(n => /\.(pmx|pmd)$/i.test(n)))
+    .sort((a, b) => b[1].length - a[1].length);
+}
+
+/**
+ * The models inside an MMD zip (some zips hold several characters or outfits):
+ * [{ entry, path, name, size }], biggest first. entry is what loadMmd takes.
+ */
+export function listMmdModels(bytes) {
+  if (sniffModel(bytes) !== 'zip') return [];
+  const entries = Object.entries(unzipSync(bytes, { filter: file => /\.(pmx|pmd)$/i.test(file.name) }));
+  return zipModels(entries).map(([entry, data]) => {
+    const variants = nameVariants(entry);
+    const path = readableName(variants);
+    return { entry, path, name: mmdModelName(data) || path.split('/').pop().replace(/\.(pmx|pmd)$/i, ''), size: data.length };
+  });
+}
+
 /**
  * Load an MMD model from a .zip (model + textures) or a bare .pmx/.pmd.
- * Resolves to a Group in metres holding the SkinnedMesh, once its textures
- * have loaded.
+ * In a zip with several models, entry (from listMmdModels) picks one;
+ * otherwise the biggest is used. Resolves to a Group in metres holding the
+ * SkinnedMesh, once its textures have loaded.
  */
-export async function loadMmd(bytes) {
+export async function loadMmd(bytes, { entry } = {}) {
   const kind = sniffModel(bytes);
   let modelBytes = bytes;
   const files = new Map(); // normalised path relative to the model -> blob URL
@@ -54,10 +105,11 @@ export async function loadMmd(bytes) {
 
   if (kind === 'zip') {
     const entries = Object.entries(unzipSync(bytes)).filter(([, data]) => data.length);
-    const models = entries.filter(([name]) => nameVariants(name).some(n => /\.(pmx|pmd)$/i.test(n)))
-      .sort((a, b) => b[1].length - a[1].length);
+    const models = zipModels(entries);
     if (!models.length) throw new Error('no .pmx or .pmd model inside the zip');
-    const [modelName, data] = models[0];
+    const chosen = entry ? models.find(([name]) => name === entry) : models[0];
+    if (!chosen) throw new Error(`"${entry}" is not in the zip any more`);
+    const [modelName, data] = chosen;
     modelBytes = data;
     const dirs = nameVariants(modelName).map(n => normalise(n).replace(/[^/]*$/, ''));
     for (const [name, data] of entries) {

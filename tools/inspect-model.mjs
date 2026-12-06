@@ -59,6 +59,10 @@ async function inspectMmd(data, magic) {
     const { unzipSync } = await import('three/examples/jsm/libs/fflate.module.js');
     const models = Object.entries(unzipSync(bytes)).filter(([n]) => /\.(pmx|pmd)$/i.test(n)).sort((a, b) => b[1].length - a[1].length);
     if (!models.length) { console.error('No .pmx or .pmd inside the zip.'); process.exit(1); }
+    if (models.length > 1) {
+      console.log(`The zip holds ${models.length} models (My models lets you pick; this checks the biggest):`);
+      models.forEach(([name, d]) => console.log(`  ${name} (${(d.length / 1048576).toFixed(1)} MB)`));
+    }
     bytes = models[0][1];
   }
   const buffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length);

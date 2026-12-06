@@ -41,6 +41,15 @@
         <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid or MMD models)</label>
         <input type="file" id="mask-file" accept="image/png,image/*">
         <button id="add-model" class="wide">Add to my models</button>
+        <div id="mmd-choose" hidden>
+          <p class="bone-title">This zip holds several models</p>
+          <p class="hint">Pick one and add it. You can add the others from the same zip afterwards; each becomes its own entry in My models.</p>
+          <select id="mmd-model"></select>
+          <div class="row">
+            <button id="mmd-add">Add this model</button>
+            <button id="mmd-done">Done</button>
+          </div>
+        </div>
         <div id="bone-form" hidden>
           <p id="bone-title" class="bone-title"></p>
           <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically.</p>

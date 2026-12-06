@@ -63,6 +63,7 @@ For a work session (feedback → change → test → PR → deploy) use the
   "D" leg bones. Garment zones also match 服/裙/腿 etc. Material lists (one mesh, many materials)
   supported in outfit code. Tested with the user's Keqing zip locally (NOT committed: miHoYo,
   no redistribution). No MMD physics, no morphs yet.
+  Multi-model zips: `listMmdModels` + chooser (#mmd-choose); `record.entry` → manifest.entry.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

@@ -9,7 +9,7 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
-import { sniffModel } from './companions/types/mmd.js';
+import { sniffModel, listMmdModels } from './companions/types/mmd.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -17,6 +17,7 @@ const ui = {
   status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
   add: $('#add'), credits: $('#credits'), customise: $('#customise'),
   modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'),
+  mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
@@ -118,12 +119,39 @@ async function addMyModel() {
   }
   const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|zip|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
+  // An MMD zip can hold several characters or outfits: let the user pick.
+  let models = [];
+  try { models = listMmdModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
+  if (models.length > 1) return chooseMmdModel(file, models);
   ui.addModel.disabled = true;
   try {
     if (await installMyModel(record)) ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
   } finally {
     ui.addModel.disabled = false;
   }
+}
+
+function chooseMmdModel(file, models) {
+  ui.mmdChoose.hidden = false;
+  const mb = size => `${(size / 1048576).toFixed(1)} MB`;
+  ui.mmdModel.replaceChildren(...models.map((model, i) => new Option(`${model.name} (${model.path}, ${mb(model.size)})`, i)));
+  report(`"${file.name}" holds ${models.length} models. Pick one and press Add this model.`);
+  ui.mmdAdd.onclick = async () => {
+    const model = models[ui.mmdModel.value];
+    // Same model name twice (outfit variants): add the folder to tell them apart.
+    const folder = model.path.split('/').slice(-2, -1)[0];
+    const twin = models.filter(m => m.name === model.name).length > 1 && folder;
+    const name = ui.modelName.value.trim() || (twin ? `${model.name} (${folder})` : model.name);
+    const record = { id: Date.now().toString(36), name, model: file, entry: model.entry, mask: null, added: new Date().toISOString() };
+    ui.mmdAdd.disabled = true;
+    try { await installMyModel(record); } finally { ui.mmdAdd.disabled = false; }
+    ui.modelName.value = '';
+  };
+  ui.mmdDone.onclick = () => {
+    ui.mmdChoose.hidden = true;
+    ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
+  };
+  ui.mmdChoose.scrollIntoView({ block: 'nearest' });
 }
 
 /**
