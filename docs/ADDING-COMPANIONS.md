@@ -124,12 +124,18 @@ published to anyone.
 ## 2b. Private models: "My models" on the headset
 
 My models accepts `.glb`, `.vrm`, **`.fbx`** (FBX 7.x, binary or ASCII: Mixamo,
-Unity and Sketchfab exports) and **MMD models** (`.pmx` / `.pmd`). Add the `.zip`
+Unity and Sketchfab exports) and **MMD models** (`.pmx` / `.pmd`). Add the `.zip`, **`.7z`** or **`.rar`**
 a model came in when its textures are separate files; a bare `.fbx`/`.pmx` loads
 with only the textures embedded in it (Mixamo FBX usually embeds them). FBX
 models in centimetres or millimetres are sized automatically, and models
 exported lying down (Z-up) are stood up.
-If a zip holds **several models** (characters or outfit variants), a list
+Password-protected archives can't be opened: extract them on a computer and
+zip the files without a password. `.7z` and `.rar` are opened with 7-Zip
+compiled to WebAssembly (the `7z-wasm` package; 7-Zip by Igor Pavlov, GNU LGPL
+with the unRAR restriction), which the page downloads (about 0.7 MB) the first
+time you add one.
+
+If an archive holds **several models** (characters or outfit variants), a list
 appears: pick one, press **Add this model**, repeat for any others, then
 **Done**. Each is saved as its own entry (each keeps a copy of the zip, so big
 packs use more headset storage). MMD models are converted from MMD units (8 cm) to metres, their legs use the

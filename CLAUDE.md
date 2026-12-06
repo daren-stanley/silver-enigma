@@ -69,7 +69,11 @@ For a work session (feedback → change → test → PR → deploy) use the
   "D" leg bones. Garment zones also match 服/裙/腿 etc. Material lists (one mesh, many materials)
   supported in outfit code. Tested with the user's Keqing zip locally (NOT committed: miHoYo,
   no redistribution). No MMD physics, no morphs yet.
-  Multi-model zips (any mix of formats): `listZipModels` + chooser (#mmd-choose); `record.entry` → manifest.entry.
+  Multi-model archives (any mix of formats): `listArchiveModels` + chooser (#mmd-choose); `record.entry` → manifest.entry.
+- .7z / .rar (RAR4/5): `extractWith7zip` in modelFiles.js lazily imports `7z-wasm` (LGPL + unRAR
+  restriction; wasm via `?url`, separate ~670 kB gz chunk). Fake `-p` so encrypted archives fail
+  instead of prompting. Zip stays on fflate (name-encoding guessing). Tested with a .7z built from
+  the Keqing files (local); no real .rar tested (can't create one here).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,
