@@ -94,6 +94,7 @@ controls as the wireframe figure. The app finds its bones automatically.
 | You have | Do this |
 | --- | --- |
 | `.fbx` (e.g. Mixamo) | Blender: File → Import → FBX, then File → Export → glTF 2.0, format **glTF Binary (.glb)** |
+| MMD `.pmx` / `.pmd` | Add it through **My models** (the `.zip` with its textures), no conversion. `node tools/inspect-model.mjs model.zip` checks it |
 | `.obj` / static model | It has no skeleton: rig it first (e.g. upload to Mixamo's auto-rigger), then convert |
 | `.gltf` + separate files | Re-export as a single `.glb` from Blender |
 
@@ -122,6 +123,18 @@ published to anyone.
 
 ## 2b. Private models: "My models" on the headset
 
+My models accepts `.glb`, `.vrm`, and **MMD models**: the `.zip` they're shared
+in (model + textures), or a bare `.pmx` / `.pmd` (which then shows untextured).
+If a zip holds **several models** (characters or outfit variants), a list
+appears: pick one, press **Add this model**, repeat for any others, then
+**Done**. Each is saved as its own entry (each keeps a copy of the zip, so big
+packs use more headset storage). MMD models are converted from MMD units (8 cm) to metres, their legs use the
+"D" deform bones automatically, and garment materials named 服 / 裙 / 腿 (or
+スカート, 靴…) become Top / Bottom / Legs & shoes outfit zones. MMD physics
+(swinging hair, skirts, sleeve ribbons) isn't simulated: those parts follow
+the body stiffly. Check the model's readme: most MMD models allow personal use
+only and forbid redistribution, so keep them in My models and never commit them.
+
 To use a model **without publishing it** (personal-use licences, fan models), add
 it on the headset instead of to the repo. It's stored in that browser on that
 device only and never uploaded.
@@ -146,6 +159,16 @@ Notes:
   (red / green / blue channels) and the clothing material is detected
   automatically.
 - **Remove** in the same list deletes it from the headset.
+- **Skeleton not recognised?** Instead of an error, a **Bones for "…"** form
+  opens with a dropdown for each of the 16 joints (hips, spine, neck, head,
+  upper arm / forearm / hand and thigh / shin / foot on each side). The app's
+  guesses are filled in and the joints it couldn't find are marked yellow. Pick
+  the bone for each, press **Use these bones**, and the mapping is saved with
+  the model. Left/right are the character's own sides.
+- **Arms or legs bending oddly?** Press **Bones…** next to the model to check
+  and change its mapping at any time.
+- Japanese MMD/PMX bone names (`センター`, `上半身`, `左腕`, `左ひじ`, `左手首`,
+  `左足`, `左ひざ`, `左足首`…) are recognised automatically.
 - Clearing the browser's site data for the page removes it; add it again from the file.
 - It exists only on that headset's browser. Other devices won't see it.
 - If clothes, eyes or mouth looked "broken into triangles" (skin showing
@@ -375,6 +398,7 @@ Sit & wave, Sit back, Lie down.
 | Trigger / pinch at a surface | Move the selected companion there (sits on seats 25–85 cm high, stands on the floor) |
 | Trigger at a companion | Select it; again for the next pose |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
+| Grip (hold) on a hand or foot | Move that arm or leg (controller next to it, or the ray on it; stick pushes/pulls when using the ray). It stays when you let go and is saved with the room; a pose change resets it |
 | Thumbstick left/right | Turn the selected companion |
 | A / B | Next / previous pose |
 | X | Add a companion (up to 6) |

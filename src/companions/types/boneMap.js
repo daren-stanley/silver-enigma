@@ -25,8 +25,19 @@ export function sanitizeName(name) {
   return String(name ?? '').replace(/\s/g, '_').replace(/[[\].:/]/g, '');
 }
 
+// MikuMikuDance (MMD / PMX) bone names, common in anime models. Longest first.
+const MMD_WORDS = [
+  ['センター', ' hips '], ['上半身', ' upper body '], ['下半身', ' lower body '],
+  ['手首', ' hand '], ['足首', ' foot '], ['つま先', ' toe '], ['首', ' neck '], ['頭', ' head '],
+  ['ひじ', ' elbow '], ['肘', ' elbow '], ['ひざ', ' knee '], ['膝', ' knee '], ['腕', ' arm '], ['足', ' leg '],
+  ['親指', ' finger '], ['人指', ' finger '], ['人差指', ' finger '], ['中指', ' finger '], ['薬指', ' finger '], ['小指', ' finger '],
+  ['捩', ' twist '], ['先', ' end '], ['ＩＫ', ' ik '], ['左', ' left '], ['右', ' right ']
+];
+
 function tokens(name) {
-  return String(name ?? '')
+  let text = String(name ?? '');
+  for (const [word, english] of MMD_WORDS) text = text.split(word).join(english);
+  return text
     .replace(/([a-z])([A-Z])/g, '$1 $2')
     .toLowerCase()
     .split(/[^a-z0-9]+/)
@@ -77,9 +88,26 @@ export function mapBones(bones, overrides = {}) {
     map[`${s}Shin`] = upPastTwist(map[`${s}Foot`]?.parent);
     map[`${s}Thigh`] = upPastTwist(map[`${s}Shin`]?.parent);
   }
-  // Spine: the hips' child on the way up to the neck.
+  // MMD rigs often skin the legs to "D" (deform) copies of the leg bones
+  // (左足D, 左ひざD, 左足首D) that follow the IK-driven ones; drive those.
+  for (const joint of ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot']) {
+    const d = map[joint] && bones.find(b => b.name === `${map[joint].name}D`);
+    if (d) map[joint] = d;
+  }
+  // The bone where the legs and the neck branch apart. Usually the hips; in
+  // MMD rigs it sits between "センター" (hips) and "上半身"/"下半身".
+  let fork = null;
+  if (map.neck && map.lThigh) {
+    const above = new Set();
+    for (let node = map.neck; node; node = node.parent) above.add(node);
+    for (let node = map.lThigh.parent; node; node = node.parent) if (above.has(node)) { fork = node; break; }
+  }
+  map.hips ??= fork;
+  // Spine: the fork's child on the way up to the neck (so bending the spine
+  // never moves the legs).
+  const spineRoot = fork ?? map.hips;
   for (let node = map.neck; node && node.parent; node = node.parent) {
-    if (node.parent === map.hips) { map.spine = node; break; }
+    if (node.parent === spineRoot) { map.spine = node; break; }
   }
 
   for (const [joint, name] of Object.entries(overrides ?? {})) {

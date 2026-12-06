@@ -9,13 +9,16 @@ import { FloatingMenu } from './ui/FloatingMenu.js';
 import { AccessoryLibrary } from './accessories/AccessoryLibrary.js';
 import { StorageManager } from './persistence/StorageManager.js';
 import { LocalModelStore } from './persistence/LocalModelStore.js';
+import { sniffModel, listMmdModels } from './companions/types/mmd.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
 const ui = {
   status: $('#status'), enter: $('#enter-ar'), companions: $('#companion-list'), poses: $('#pose-list'),
   add: $('#add'), credits: $('#credits'), customise: $('#customise'),
-  modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
+  modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'), myModels: $('#my-models'),
+  mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
+  boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), swap: $('#swap'), reset: $('#reset')
 };
 
 const runtime = createRuntime($('#app'));
@@ -82,7 +85,7 @@ function spawnDefault() {
 }
 
 // ------------------------------------------------------------- My models --
-// Rigged .glb / .vrm files added from this device. Kept in IndexedDB, never uploaded.
+// Rigged .glb / .vrm / MMD (.zip, .pmx) files added from this device. Kept in IndexedDB, never uploaded.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
   for (const record of await LocalModelStore.all()) {
@@ -98,40 +101,147 @@ async function renderMyModels() {
     const li = document.createElement('li');
     const loaded = !!library.get(`local-${record.id}`);
     const label = document.createElement('span');
-    label.textContent = `${record.name}${record.mask ? ' · outfit mask' : ''}${loaded ? '' : ' (failed to load)'}`;
+    label.textContent = `${record.name}${record.mask ? ' · outfit mask' : ''}${record.bones ? ' · bones mapped' : ''}${loaded ? '' : ' (failed to load)'}`;
+    const bones = Object.assign(document.createElement('button'), { textContent: 'Bones…', className: 'bones' });
+    bones.addEventListener('click', () => remapMyModel(record));
     const remove = Object.assign(document.createElement('button'), { textContent: 'Remove' });
     remove.addEventListener('click', () => removeMyModel(record));
-    li.append(label, remove);
+    li.append(label, bones, remove);
     return li;
   }));
 }
 
 async function addMyModel() {
   const file = ui.modelFile.files[0];
-  if (!file) return report('Choose a .glb or .vrm model file first.');
-  const header = new TextDecoder().decode(await file.slice(0, 4).arrayBuffer());
-  if (header !== 'glTF') return report(`"${file.name}" isn't a .glb or .vrm file. Convert it to glTF Binary (.glb) first.`);
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm)$/i, '');
+  if (!file) return report('Choose a model file first (.glb, .vrm, or an MMD .zip / .pmx).');
+  if (!sniffModel(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) {
+    return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, or an MMD .pmx (best as the .zip it came in, so its textures come too).`);
+  }
+  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|zip|pmx|pmd)$/i, '');
   const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
+  // An MMD zip can hold several characters or outfits: let the user pick.
+  let models = [];
+  try { models = listMmdModels(new Uint8Array(await file.arrayBuffer())); } catch (error) { console.warn(error); }
+  if (models.length > 1) return chooseMmdModel(file, models);
   ui.addModel.disabled = true;
-  report(`Loading "${name}"…`);
   try {
-    const pkg = await library.addLocal(record); // check it works before saving
-    await LocalModelStore.put(record);
-    LocalModelStore.persist();
-    const companion = companions.add(pkg.id, { position: [0.6, 0, -1.4] });
-    companion.faceTowards(runtime.getViewerPosition());
-    companions.changed('add');
-    ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
-    report(`Added "${name}" to your models on this device. In MR, X adds it and Y swaps to it.`);
-  } catch (error) {
-    console.error(error);
-    library.removePackage(`local-${record.id}`);
-    report(`Couldn't add "${name}": ${error.message}`);
+    if (await installMyModel(record)) ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
   } finally {
     ui.addModel.disabled = false;
+  }
+}
+
+function chooseMmdModel(file, models) {
+  ui.mmdChoose.hidden = false;
+  const mb = size => `${(size / 1048576).toFixed(1)} MB`;
+  ui.mmdModel.replaceChildren(...models.map((model, i) => new Option(`${model.name} (${model.path}, ${mb(model.size)})`, i)));
+  report(`"${file.name}" holds ${models.length} models. Pick one and press Add this model.`);
+  ui.mmdAdd.onclick = async () => {
+    const model = models[ui.mmdModel.value];
+    // Same model name twice (outfit variants): add the folder to tell them apart.
+    const folder = model.path.split('/').slice(-2, -1)[0];
+    const twin = models.filter(m => m.name === model.name).length > 1 && folder;
+    const name = ui.modelName.value.trim() || (twin ? `${model.name} (${folder})` : model.name);
+    const record = { id: Date.now().toString(36), name, model: file, entry: model.entry, mask: null, added: new Date().toISOString() };
+    ui.mmdAdd.disabled = true;
+    try { await installMyModel(record); } finally { ui.mmdAdd.disabled = false; }
+    ui.modelName.value = '';
+  };
+  ui.mmdDone.onclick = () => {
+    ui.mmdChoose.hidden = true;
+    ui.modelFile.value = ui.maskFile.value = ui.modelName.value = '';
+  };
+  ui.mmdChoose.scrollIntoView({ block: 'nearest' });
+}
+
+/**
+ * Load a model record, and only if it works save it and put it in the room.
+ * If its skeleton isn't recognised, open the bone form instead.
+ */
+async function installMyModel(record, { replacing = false, place = true } = {}) {
+  const id = `local-${record.id}`;
+  report(`Loading "${record.name}"…`);
+  try {
+    const pkg = await library.addLocal(record);
+    await LocalModelStore.put(record);
+    LocalModelStore.persist();
+    if (place && !companions.items.some(item => item.packageId === id)) {
+      const companion = companions.add(pkg.id, { position: [0.6, 0, -1.4] });
+      companion.faceTowards(runtime.getViewerPosition());
+      companions.changed('add');
+    }
+    report(replacing ? `Updated the bones of "${record.name}".`
+      : `Added "${record.name}" to your models on this device. In MR, X adds it and Y swaps to it.`);
+    return true;
+  } catch (error) {
+    console.error(error);
+    library.removePackage(id);
+    if (error.code === 'bones') {
+      report(`"${record.name}": some bones weren't recognised. Pick them below, then press Use these bones.`);
+      showBoneForm(record, error.boneNames, { ...error.guess, ...record.bones }, error.missing);
+    } else report(`Couldn't add "${record.name}": ${error.message}`);
+    return false;
+  } finally {
     renderMyModels();
   }
+}
+
+// Joint labels for the bone form; "left" is the character's own left.
+const JOINT_LABELS = {
+  hips: 'Hips (pelvis, root of legs and spine)', spine: 'Spine (first bone above the hips)', neck: 'Neck', head: 'Head',
+  lUpperArm: 'Left upper arm (shoulder joint)', lForearm: 'Left forearm (elbow)', lHand: 'Left hand (wrist)',
+  rUpperArm: 'Right upper arm (shoulder joint)', rForearm: 'Right forearm (elbow)', rHand: 'Right hand (wrist)',
+  lThigh: 'Left thigh (hip joint)', lShin: 'Left shin (knee)', lFoot: 'Left foot (ankle)',
+  rThigh: 'Right thigh (hip joint)', rShin: 'Right shin (knee)', rFoot: 'Right foot (ankle)'
+};
+
+/** A dropdown per joint listing the model's bones, pre-filled with the guesses. */
+function showBoneForm(record, boneNames, chosen, missing = []) {
+  ui.boneForm.hidden = false;
+  ui.boneTitle.textContent = `Bones for "${record.name}"`;
+  ui.boneRows.replaceChildren(...Object.entries(JOINT_LABELS).map(([joint, text]) => {
+    const label = document.createElement('label');
+    label.textContent = text;
+    if (missing.includes(joint)) label.classList.add('missing');
+    const select = document.createElement('select');
+    select.dataset.joint = joint;
+    select.append(new Option('— choose a bone —', ''), ...boneNames.map(name => new Option(name, name, false, chosen[joint] === name)));
+    label.append(select);
+    return label;
+  }));
+  ui.boneApply.onclick = async () => {
+    const bones = {};
+    for (const select of ui.boneRows.querySelectorAll('select')) if (select.value) bones[select.dataset.joint] = select.value;
+    const unset = Object.keys(JOINT_LABELS).filter(joint => !bones[joint]);
+    if (unset.length) return report(`Still to pick: ${unset.map(joint => JOINT_LABELS[joint].split(' (')[0]).join(', ')}.`);
+    ui.boneForm.hidden = true;
+    const replacing = !!library.get(`local-${record.id}`);
+    if (replacing) {
+      // Rebuild the package; companions using it are re-added afterwards.
+      const id = `local-${record.id}`;
+      const placed = companions.items.filter(item => item.packageId === id).map(item => item.serialize());
+      placed.forEach(() => companions.remove(companions.items.find(item => item.packageId === id)));
+      library.removePackage(id);
+      const ok = await installMyModel({ ...record, bones }, { replacing: true, place: !placed.length });
+      if (ok && placed.length) {
+        for (const { position, yaw, pose, style, held } of placed) companions.add(id, { position, yaw, pose, style, held });
+        companions.changed('add');
+      }
+      if (!companions.items.length) spawnDefault();
+    } else {
+      await installMyModel({ ...record, bones });
+    }
+  };
+  ui.boneCancel.onclick = () => { ui.boneForm.hidden = true; report('Bone mapping cancelled.'); };
+  ui.boneForm.scrollIntoView({ block: 'nearest' });
+}
+
+/** "Bones…" on a saved model: re-open the form with its current mapping. */
+function remapMyModel(record) {
+  const pkg = library.get(`local-${record.id}`);
+  if (!pkg) return installMyModel(record); // failed to load: shows the form with guesses
+  showBoneForm(record, pkg.allBoneNames, { ...pkg.boneNames, ...record.bones });
+  report(`Check each joint for "${record.name}", then press Use these bones.`);
 }
 
 async function removeMyModel(record) {

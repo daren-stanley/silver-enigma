@@ -33,14 +33,32 @@
 
       <details id="my-models-section">
         <summary>My models (stay on this device)</summary>
-        <p class="hint">Add your own rigged <b>.glb</b> or <b>.vrm</b> character. It's stored in this browser on this headset only, never uploaded.</p>
-        <label for="model-file">Model file (.glb or .vrm)</label>
+        <p class="hint">Add your own rigged character: <b>.glb</b>, <b>.vrm</b>, or an MMD model (the <b>.zip</b> it came in, or a <b>.pmx</b>). It's stored in this browser on this headset only, never uploaded.</p>
+        <label for="model-file">Model file (.glb, .vrm, .zip, .pmx)</label>
         <input type="file" id="model-file">
         <label for="model-name">Name</label>
         <input type="text" id="model-name" placeholder="e.g. Chizuru" maxlength="40">
-        <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid models)</label>
+        <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid or MMD models)</label>
         <input type="file" id="mask-file" accept="image/png,image/*">
         <button id="add-model" class="wide">Add to my models</button>
+        <div id="mmd-choose" hidden>
+          <p class="bone-title">This zip holds several models</p>
+          <p class="hint">Pick one and add it. You can add the others from the same zip afterwards; each becomes its own entry in My models.</p>
+          <select id="mmd-model"></select>
+          <div class="row">
+            <button id="mmd-add">Add this model</button>
+            <button id="mmd-done">Done</button>
+          </div>
+        </div>
+        <div id="bone-form" hidden>
+          <p id="bone-title" class="bone-title"></p>
+          <p class="hint">Pick the model's bone for each joint. Left and right are the character's own (their left hand is on your right when they face you). Joints marked in yellow weren't found automatically.</p>
+          <div id="bone-rows"></div>
+          <div class="row">
+            <button id="bone-apply">Use these bones</button>
+            <button id="bone-cancel">Cancel</button>
+          </div>
+        </div>
         <ul id="my-models"></ul>
       </details>
 
@@ -49,6 +67,7 @@
         <ul>
           <li><b>Trigger</b>: aim at the floor/sofa to place; aim at a companion to select it, again to change pose</li>
           <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
+          <li><b>Grip on a hand or foot</b> (controller next to it, or the ray on it): move that arm or leg; it stays when you let go, until the pose changes</li>
           <li><b>Thumbstick</b>: turn the selected companion</li>
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X</b>: add a companion · <b>Y</b>: swap its character</li>
