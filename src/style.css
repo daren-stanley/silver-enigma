@@ -37,3 +37,42 @@ input[type=file], input[type=text] { width: 100%; padding: 9px; border: 1px soli
 #bone-caption { min-height: 2.6em; margin: 6px 0 0; }
 #bone-rows label.active { color: #38e8ff; }
 #bone-rows label.active select { border-color: #38e8ff; }
+
+/* Character bar: the pool along the top, the room under it. */
+#roster { position: fixed; z-index: 4; top: 16px; left: 392px; right: 16px; padding: 10px 14px; border: 1px solid #38e8ff40; border-radius: 16px; background: #0b1020d8; backdrop-filter: blur(12px); }
+.roster-head { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+.roster-head b { color: #38e8ff; font-size: 16px; }
+button.link { background: none; padding: 0; color: #7dd3fc; font-weight: 400; text-decoration: underline; }
+#pool { display: flex; gap: 10px; overflow-x: auto; padding: 8px 0 4px; }
+.card { position: relative; flex: 0 0 104px; border: 2px solid #334155; border-radius: 12px; background: #111827; overflow: hidden; cursor: pointer; opacity: .6; transition: opacity .15s, border-color .15s; }
+.card:hover { opacity: .9; }
+.card.in-room { opacity: 1; border-color: #0891b2; background: #0c2a3a; }
+.card.selected { border-color: #fde047; box-shadow: 0 0 0 2px #fde04760; }
+.card img { display: block; width: 100%; height: 118px; object-fit: contain; background: #0b1220; }
+.card .name { display: block; padding: 4px 6px 6px; font-size: 12px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.card .count { position: absolute; top: 6px; left: 6px; padding: 1px 6px; border-radius: 8px; background: #0891b2; font-size: 11px; font-weight: 700; }
+.card .toggle, .card .more { position: absolute; top: 4px; padding: 2px 7px; font-size: 13px; background: #0b1020cc; border-radius: 8px; }
+.card .toggle { right: 34px; color: #64748b; } .card.in-room .toggle { color: #4ade80; }
+.card .more { right: 4px; }
+.card.add { display: flex; align-items: center; justify-content: center; opacity: .8; font-size: 34px; color: #38e8ff; min-height: 150px; border-style: dashed; }
+#room-row { display: flex; gap: 10px; align-items: center; padding-top: 6px; border-top: 1px solid #1e293b; }
+.room-label { color: #94a3b8; font-size: 13px; white-space: nowrap; }
+#room-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border-radius: 999px; background: #1e293b; font-size: 13px; font-weight: 600; }
+.chip.selected { background: #a16207; color: #fff; box-shadow: 0 0 0 2px #fde047; }
+.chip .x { padding: 0 4px; background: none; color: #fca5a5; font-size: 14px; }
+#selected-bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 8px; }
+#selected-bar select { width: auto; min-width: 160px; flex: 0 1 220px; }
+#selected-bar button { padding: 8px 10px; font-size: 13px; }
+.selected-name { color: #fde047; font-weight: 700; }
+button.danger { background: #7f1d1d; } button.quiet { background: #334155; } button.primary-small { background: #0891b2; }
+#roster #credits { margin: 6px 0 0; }
+/* Bone mapping: the 3D view takes the room's space; the form stays in the side panel. */
+#panel.wide { width: min(460px, calc(100vw - 32px)); }
+#bone-stage { position: fixed; z-index: 6; top: 16px; bottom: 16px; left: 492px; right: 16px; border: 1px solid #38e8ff60; border-radius: 16px; overflow: hidden; background: radial-gradient(#16213a, #0b1020); }
+#bone-stage #bone-preview { position: absolute; inset: 0; margin: 0; border-radius: 0; background: none; }
+#bone-stage #bone-caption { position: absolute; left: 16px; right: 16px; bottom: 8px; margin: 0; padding: 8px 12px; border-radius: 10px; background: #0b1020d0; font-size: 15px; color: #e2e8f0; pointer-events: none; }
+#bone-rows label { font-size: 14px; } #bone-rows select { padding: 8px; }
+dialog#edit-dialog { width: min(420px, 92vw); padding: 18px; border: 1px solid #38e8ff60; border-radius: 16px; background: #0b1020; color: #f8fafc; }
+dialog::backdrop { background: #0008; }
+@media (max-width: 760px) { #roster { left: 16px; top: auto; bottom: 16px; } #bone-stage { left: 16px; top: 40vh; } }

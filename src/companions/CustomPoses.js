@@ -28,11 +28,12 @@ export class CustomPoses {
 
   /** Save a pose; returns its key. */
   add(pose) {
-    let n = this.order.length + 1;
+    const name = pose.frames ? 'My animation' : 'My pose';
     const labels = new Set(this.order.map(key => this.poses[key].label));
-    while (labels.has(`My pose ${n}`)) n++;
+    let n = 1;
+    while (labels.has(`${name} ${n}`)) n++;
     const key = `my-${Date.now().toString(36)}`;
-    this.poses[key] = { ...pose, label: pose.label ?? `My pose ${n}` };
+    this.poses[key] = { ...pose, label: pose.label ?? `${name} ${n}` };
     this.order.push(key);
     this._save();
     for (const pkg of this.library.packages) this.applyTo(pkg);

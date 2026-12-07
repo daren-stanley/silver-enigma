@@ -56,6 +56,15 @@ export async function clothedModel() {
     box(0.38, 0.3, 0.28, 0.85, 0x111111, 'N00_003_01_Bottoms_01_CLOTH', at('Hips')),
     box(0.34, 0.1, 0.3, 0.05, 0x553322, 'N00_007_03_Shoes_01_CLOTH', at('Hips'))
   ];
+  // A face with a VRoid-style blink morph (eye-close shape: the box squashes).
+  const face = box(0.18, 0.22, 0.2, 1.62, 0xf2c9a8, 'N00_000_00_Face_00_SKIN', at('Head'));
+  const closed = face.geometry.attributes.position.clone();
+  for (let i = 0; i < closed.count; i++) closed.setY(i, 0); // morph = offsets
+  closed.name = 'Fcl_EYE_Close';
+  face.geometry.morphAttributes.position = [closed];
+  face.geometry.morphTargetsRelative = true;
+  face.updateMorphTargets();
+  meshes.push(face);
   const holder = Object.assign(new THREE.Group(), { name: 'Body' });
   for (const mesh of meshes) { holder.add(mesh); mesh.bind(skeleton); }
   scene.add(holder);

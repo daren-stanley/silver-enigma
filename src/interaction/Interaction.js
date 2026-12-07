@@ -37,6 +37,8 @@ export class Interaction {
     this.hud = hud;
     this.report = report;
     this.grabs = new Map(); // hand -> grab state
+    this.showJoints = true;
+    this.anim = { frames: [], index: -1, playing: false }; // animation being made (Animate tab)
     this._dirty = false;
     this._sinceSave = 0;
 
@@ -95,18 +97,122 @@ export class Interaction {
     return companion;
   }
 
-  addCompanion() {
+  addCompanion(packageId) {
     if (this.companions.items.length >= MAX_COMPANIONS) return this.report(`That's the maximum of ${MAX_COMPANIONS} companions.`);
+    if (packageId && !this.library.get(packageId)) return;
     const viewer = this.runtime.getViewerPosition().clone();
     const forward = this.runtime.getViewerForward();
     const side = new THREE.Vector3(-forward.z, 0, forward.x).multiplyScalar((this.companions.items.length % 3 - 1) * 0.7);
     const position = viewer.addScaledVector(forward, 1.6).add(side).setY(0);
-    const companion = this.companions.add(this._nextPackageId(), { position: position.toArray() });
+    const companion = this.companions.add(packageId ?? this._nextPackageId(), { position: position.toArray() });
     companion.faceTowards(this.runtime.getViewerPosition());
     this._settle(companion);
     this.companions.changed('add');
     this.report(`Added ${companion.name}. Aim and pull the trigger to place them.`);
     return companion;
+  }
+
+  /** Step the selection through the companions in the room. */
+  selectStep(step) {
+    const items = this.companions.items;
+    if (!items.length) return;
+    const index = items.indexOf(this.companions.selected);
+    const next = items[(index + step + items.length) % items.length];
+    this.companions.select(next);
+    this.report(`Selected ${items.indexOf(next) + 1}. ${next.name} (▼ above them).`);
+  }
+
+  toggleJoints() {
+    this.showJoints = !this.showJoints;
+    this.report(this.showJoints ? 'Joint dots on.' : 'Joint dots off (grip still moves joints).');
+    return this.showJoints;
+  }
+
+  exit() {
+    this.report('Leaving mixed reality.');
+    this.runtime.exitAR?.();
+  }
+
+  // ------------------------------------------------------------ animation --
+  /**
+   * Make an animation from keyframes (Animate tab): pose the companion, add a
+   * keyframe, pose again, add another... Each keyframe has "move in" (seconds
+   * to get there from the one before) and "hold" (seconds to stay). It loops.
+   */
+  animation(command, arg) {
+    const companion = this.companions.selected;
+    if (!companion) return this.report('Select a companion first.');
+    const anim = this.anim;
+    const frame = anim.frames[anim.index];
+    switch (command) {
+      case 'add': {
+        if (anim.playing) this.animation('stop');
+        const { label, custom, ...pose } = companion.capturePose();
+        anim.frames.push({ ...pose, blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
+        anim.index = anim.frames.length - 1;
+        return this.report(`Keyframe ${anim.frames.length} added. Move joints, then add the next one.`);
+      }
+      case 'sel':
+        anim.index = +arg;
+        if (anim.playing) return;
+        companion.previewPose(this._framePose(anim.frames[anim.index]));
+        return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
+      case 'update':
+        if (!frame) return;
+        { const { label, custom, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, blend: frame.blend, hold: frame.hold }; }
+        return this.report(`Keyframe ${anim.index + 1} updated.`);
+      case 'blend':
+      case 'hold': {
+        if (!frame) return;
+        const min = command === 'blend' ? 0.1 : 0;
+        frame[command] = Math.round(THREE.MathUtils.clamp((frame[command] ?? 0) + +arg, min, 10) * 100) / 100;
+        if (anim.playing) companion.previewPose(this._animationPose());
+        return;
+      }
+      case 'del':
+        if (!frame) return;
+        anim.frames.splice(anim.index, 1);
+        anim.index = Math.min(anim.index, anim.frames.length - 1);
+        if (anim.playing && anim.frames.length < 2) this.animation('stop');
+        return this.report(`Keyframe deleted. ${anim.frames.length} left.`);
+      case 'play':
+        if (anim.frames.length < 2) return this.report('Add at least two keyframes first.');
+        anim.playing = true;
+        companion.previewPose(this._animationPose());
+        return this.report('Playing. Adjust the times while it plays; Save keeps it.');
+      case 'stop':
+        anim.playing = false;
+        companion.previewPose(frame ? this._framePose(frame) : null);
+        return this.report('Stopped.');
+      case 'save': {
+        if (anim.frames.length < 2) return this.report('Add at least two keyframes first.');
+        const key = this.customPoses?.add(this._animationPose());
+        if (!key) return;
+        this.anim = { frames: [], index: -1, playing: false };
+        companion.setPose(key, true);
+        this.companions.changed('pose');
+        return this.report(`Saved "${companion.poseLabel}". Every companion can play it (Poses menu, A/B).`);
+      }
+      case 'clear':
+        this.anim = { frames: [], index: -1, playing: false };
+        companion.previewPose(null);
+        return this.report('Animation cleared.');
+    }
+  }
+
+  /** A keyframe as a still pose, to keep editing from it. */
+  _framePose(frame) {
+    const { blend, hold, ...pose } = frame;
+    return { ...pose, label: 'Keyframe' };
+  }
+
+  _animationPose() {
+    const [first] = this.anim.frames;
+    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), blend, hold })) };
+    for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
+    if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
+    if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
+    return pose;
   }
 
   swapCompanion() {
@@ -358,6 +464,7 @@ export class Interaction {
 
   _updateJointMarkers() {
     if (!this.markers) return;
+    if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; return; }
     const shown = new Map(); // companion -> joint to highlight (or null)
     const p = new THREE.Vector3();
     for (const hand of this.input.hands) {

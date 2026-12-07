@@ -56,6 +56,8 @@ export function createRuntime(container) {
       startCallbacks.forEach(fn => fn(session));
       return session;
     },
+    /** Leave mixed reality (back to the 2D page). */
+    exitAR() { return renderer.xr.getSession()?.end(); },
     onFrame(fn) { frameCallbacks.push(fn); },
     onSessionStart(fn) { startCallbacks.push(fn); },
     onSessionEnd(fn) { endCallbacks.push(fn); },

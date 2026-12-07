@@ -161,34 +161,56 @@ device only and never uploaded.
    - connect the Quest to a computer with a USB-C cable, allow file access in
      the headset, and copy them into the Quest's **Download** folder.
 2. Open the site in Meta Quest Browser **before** entering MR.
-3. Open **My models (stay on this device)** in the side panel.
+3. Open **Add a new character** in the side panel (or press the **+** card in
+   the character bar at the top).
 4. **Model file:** choose the `.glb`. **Name:** type a name. **Outfit mask:**
    optionally choose the mask PNG.
-5. Press **Add to my models**. The status line confirms it, and the companion
-   appears in the room.
-6. Enter mixed reality. Press **X** to add another one, or **Y** to swap a
-   selected companion to it. The ribbons and outfit menu work on it as normal.
+5. Press **Add to my models**. The status line confirms it, its card appears in
+   the character bar, and the companion appears in the room.
+6. Enter mixed reality. Wrist panel → **Room** → **+ its name** adds another
+   one (or **X** / **Y** as before). The ribbons and outfit menu work on it as normal.
+
+### The character bar (top of the page)
+
+- **Cards** are your pool of characters: built-in ones and your own. A **lit**
+  card (green ●) is in the room; the **yellow** one is selected.
+- **Click a card**: puts that character in the room, or selects it if it is
+  already there (again: the next one of the same character).
+- **●** on a card takes every copy of it out of the room, or puts one in.
+- **⋯** on a card: **rename**, **Bones…** (remap the skeleton), **Replace file…**
+  (load a fixed export or another version of the file, keeping the name and
+  where it stands), and **Delete from this device** for your own models, or
+  **Remove from pool** for built-in ones (hidden only; **Show removed characters**
+  at the top brings them back).
+- **In the room** lists the companions placed now (1, 2, 3… as on the tags
+  above their heads in MR). Click one to select it; **✕** removes it from the
+  room. Under it are the selected companion's pose and buttons.
 
 Notes:
 - It uses the shared poses. With a mask, the outfit zones are Top / Skirt / Socks
   (red / green / blue channels) and the clothing material is detected
   automatically.
-- **Remove** in the same list deletes it from the headset.
+- **⋯ → Delete from this device** on its card deletes it from the headset.
 - **Skeleton not recognised?** Instead of an error, a **Bones for "…"** form
   opens with a dropdown for each of the 16 joints (hips, spine, neck, head,
   upper arm / forearm / hand and thigh / shin / foot on each side). The app's
   guesses are filled in and the joints it couldn't find are marked yellow. Pick
   the bone for each, press **Use these bones**, and the mapping is saved with
   the model. Left/right are the character's own sides.
-- **Map by clicking:** the form shows the model as a see-through 3D figure with
+- **Map by clicking:** the form shows the model large, standing in the room
+  area of the page, as a see-through 3D figure with
   every bone as a dot. The highlighted joint in the list is the one being
   picked: click its dot and the next missing joint is highlighted. Hover a dot
   to see the bone's name (and what it's mapped to); drag to turn the figure,
   scroll or pinch to zoom. Mapped bones are blue (left side), red (right side)
   or green (middle), so a swapped left/right shows at a glance. Click a row to
   re-pick that joint.
-- **Arms or legs bending oddly?** Press **Bones…** next to the model to check
+- **Arms or legs bending oddly?** Press **⋯ → Bones…** on its card to check
   and change its mapping at any time.
+- **Blinking and breathing:** models blink with their own eye-close shape when
+  they have one (the VRM blink expression, VRoid `Fcl_EYE_Close`, MMD `まばたき`,
+  ARKit `eyeBlinkLeft/Right`, or any shape named like `blink`), and the chest
+  gently rises and falls. Models without such a shape still breathe.
 - Japanese MMD/PMX bone names (`センター`, `上半身`, `左腕`, `左ひじ`, `左手首`,
   `左足`, `左ひざ`, `左足首`…) are recognised automatically.
 - Clearing the browser's site data for the page removes it; add it again from the file.
@@ -400,6 +422,7 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
 | `behaviours.lookAtUser` | `false` stops the head following you |
 | `behaviours.headYawLimit` / `headPitchLimit` | How far, in degrees, the head turns side to side and up and down |
 | `behaviours.breathing` | `false` stops the slight breathing movement |
+| `behaviours.blinking` | `false` stops blinking |
 | `autoPose` | `false` stops automatic sitting on seats and standing on the floor |
 | `credits` | `title`, `author`, `source`, `license`, shown in the page panel |
 | `outfit` | Recolourable zones and swatches (see *Outfit colours*) |
@@ -422,6 +445,9 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
      A head you placed stops following you.
    - **chest**: bends the body forward, back or to the side (reach in; the ray
      doesn't grab it, so aiming at the body still carries the companion).
+   - **hips** ("whole body"): shifts the whole body away from where the
+     companion stands or sits (lean on a wall, slide along the sofa, kneel
+     lower); turn the controller to turn or tilt the body. Reach in only.
 3. Let go: the joint stays there. Repeat for as many joints as you like.
 4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
    to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
@@ -434,6 +460,25 @@ the companion is on; legs you moved are kept as you placed them (`"fixedLegs": t
 
 To ship a saved pose with the site, copy it from the browser console
 (`JSON.stringify(mrHouse.customPoses.poses)`) into `public/companions/poses/humanoid.json`.
+
+### Animations (Animate tab)
+
+Make your own looping movement, like the built-in wave:
+
+1. Wrist panel → **Poses** → **Animate** tab.
+2. Pose the companion (grip joints, or pick a pose), then **Add keyframe**.
+3. Change the pose, **Add keyframe** again. Repeat for as many as you like.
+4. Pick a keyframe number to set its times: **Move in** is how long the move
+   into it takes (keyframe 1's is the move back from the last one, so it
+   loops), **Hold** how long it stays still. ± changes them by 0.25 s.
+   Picking a keyframe also shows it, so you can re-pose it and press
+   **Update from pose**, or **Delete keyframe**.
+5. **▶ Play** to watch it (change times while it plays), **■ Stop**,
+   **Save animation**. It is added as **▶ My animation 1** for every companion,
+   in the Poses list and on A/B. **Delete ★** removes it like a saved pose.
+
+In a pose file an animation is a pose with `"frames"`: a list of
+`{ "joints": {...}, "offset": [x, y, z], "blend": seconds, "hold": seconds }`.
 
 ### Pose files
 
@@ -460,6 +505,7 @@ A pose lists joint angles in degrees as `[x, y, z]`:
   - `"lookWeight"` sets how much the head follows you, from 0 to 1
   - `"animate"` loops a joint movement (`axis`, `amplitude` in degrees, `speed`)
   - `"fixedLegs": true` (seated poses) keeps the leg angles as written instead of fitting them to the seat
+  - `"offset": [x, y, z]` shifts the whole body from its anchor (in body heights / 1.75 m; x = its left, z = forward)
 
 Put a pose in a companion's manifest to give it to that companion only. To give it
 to every companion, add it to `public/companions/poses/humanoid.json` and add its
@@ -480,12 +526,13 @@ Sit & wave, Sit back, Lie down.
 | Trigger / pinch at a surface | Move the selected companion there (sits on seats 25–85 cm high, stands on the floor) |
 | Trigger at a companion | Select it; again for the next pose |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
-| Grip (hold) on a joint | Hand, foot, elbow, knee, head or chest (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
+| Grip (hold) on a joint | Hand, foot, elbow, knee, head, chest or hips (whole body) (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
 | Thumbstick left/right | Turn the selected companion |
 | A / B | Next / previous pose |
 | X | Add a companion (up to 6) |
 | Y | Swap the selected companion to the next package |
 | Right stick click | Turn the companion to face you |
 | Left stick click | Hide / show the wrist panel |
-| Right ray + trigger on the wrist panel | **Poses / Accessories / Outfit** opens the floating menu |
+| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Accessories / Outfit / Room** open the floating menu. **Joints** shows / hides the joint dots. **Exit MR** goes back to the page |
+| Floating menu tabs | **Room** (pick a companion, add a chosen character, remove from the room), **Poses**, **Animate**, **Extras** (accessories), **Outfit**, **Clothes** |
 | Right ray + trigger on the floating menu | Choose; **✕** closes it |

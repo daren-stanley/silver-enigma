@@ -58,8 +58,10 @@ const LIMBS = {
  *          (elbow and knee turn the upper arm / thigh, head bends the neck,
  *          chest bends the spine)
  *   twist  turning the controller turns this joint the same way
- *   ray    false: only by reaching in, not by aiming (chest would otherwise
- *          get in the way of carrying the whole companion)
+ *   move   hips: shifts the whole body away from where the companion is
+ *          anchored (lean on a wall, slide along the sofa, kneel lower)
+ *   ray    false: only by reaching in, not by aiming (chest and hips would
+ *          otherwise get in the way of carrying the whole companion)
  */
 const GRAB = {
   lHand: { ik: true, twist: 'lHand', label: 'left hand' },
@@ -71,7 +73,8 @@ const GRAB = {
   lShin: { swing: 'lThigh', label: 'left knee' },
   rShin: { swing: 'rThigh', label: 'right knee' },
   head: { swing: 'neck', twist: 'head', label: 'head' },
-  chest: { swing: 'spine', ray: false, label: 'chest' }
+  chest: { swing: 'spine', ray: false, label: 'chest' },
+  hips: { move: true, twist: 'hips', ray: false, label: 'whole body' }
 };
 export const GRAB_JOINTS = Object.keys(GRAB);
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
@@ -112,6 +115,10 @@ export class WireframeHumanoid {
     this._target = {};
     this._held = {};    // joint -> quaternion left by a limb drag; cleared by a pose change
     this._drag = null;  // { end, target, turn } while a joint is being moved
+    this._offset = new THREE.Vector3();  // body shift from the anchor, figure units (root space)
+    this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
+    this._preview = null;                // unsaved pose shown while making an animation
+    this._poseStart = 0;
     this._clock = Math.random() * 10;
     this._look = { yaw: 0, pitch: 0 };
     this._hipsY = STAND_HIPS;
@@ -168,7 +175,7 @@ export class WireframeHumanoid {
     const pelvis = this._wire(new THREE.BoxGeometry(0.3 * b, 0.14, 0.18 * b, 2, 1, 1));
     pelvis.position.y = 0.0;
     j.hips.add(pelvis);
-    this._segment(j.spine, 0.46, 0.14, { sx: 1.35 * b, sz: 0.75 * b, up: true });
+    this._torso = this._segment(j.spine, 0.46, 0.14, { sx: 1.35 * b, sz: 0.75 * b, up: true });
     this._segment(j.neck, 0.12, 0.035, { up: true });
     // Head with eyes + nose so facing direction reads clearly in passthrough
     const head = this._wire(new THREE.IcosahedronGeometry(0.11, 1));
@@ -177,10 +184,12 @@ export class WireframeHumanoid {
     j.head.add(head);
     const eyeMaterial = new THREE.MeshBasicMaterial({ color: this.eyeColor });
     this.eyeMaterial = eyeMaterial;
+    this._eyes = [];
     for (const side of [-1, 1]) {
       const eye = new THREE.Mesh(new THREE.SphereGeometry(0.014, 8, 6), eyeMaterial);
       eye.position.set(side * 0.038, 0.11, 0.095);
       j.head.add(eye);
+      this._eyes.push(eye);
     }
     const nose = new THREE.Line(
       new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0.09, 0.1), new THREE.Vector3(0, 0.06, 0.125)]),
@@ -224,24 +233,50 @@ export class WireframeHumanoid {
     this._box = new THREE.Box3();
     this._tmp = new THREE.Vector3();
     this._tmpB = new THREE.Vector3();
+    this._tmpOffset = new THREE.Vector3();
+    this._breath = new THREE.Quaternion();
+    this._breathEuler = new THREE.Euler();
   }
 
   // ---------------------------------------------------------------- poses --
-  get pose() { return this.poses[this.poseKey]; }
+  get pose() { return this._preview ?? this.poses[this.poseKey]; }
   get poseLabel() { return this.pose?.label ?? this.poseKey; }
 
   setPose(key, immediate = false) {
     if (!this.poses[key]) key = this.poseOrder[0];
     this._held = {};
+    this._heldOffset = null;
     this._drag = null;
+    this._preview = null;
     this.poseKey = key;
-    this._applyPoseTargets(0);
-    if (immediate) {
-      for (const name in this._target) this._current[name].copy(this._target[name]);
-      this._hipsY = this._targetHipsY();
-      this._writeJoints();
-    }
+    this._poseStart = this._clock;
+    this._applyPoseTargets(this._clock);
+    if (immediate) this._snapToTargets();
     return key;
+  }
+
+  _snapToTargets() {
+    for (const name in this._target) this._current[name].copy(this._target[name]);
+    this._hipsY = this._targetHipsY();
+    this._offset.copy(this._targetOffset());
+    this._writeJoints();
+  }
+
+  /** Show a pose that isn't in the library (an animation being made); null goes back. */
+  previewPose(pose) {
+    this._preview = pose;
+    this._held = {};
+    this._heldOffset = null;
+    this._drag = null;
+    this._poseStart = this._clock;
+  }
+
+  /** Where the body sits relative to the anchor (figure units): moved by hand, else the pose's. */
+  _targetOffset() {
+    if (this._heldOffset) return this._heldOffset;
+    const pose = this.pose ?? {};
+    if (pose.frames) return this._frameBlend(pose, this._clock).offset;
+    return this._tmpOffset.fromArray(pose.offset ?? [0, 0, 0]);
   }
 
   cyclePose(step = 1) {
@@ -255,7 +290,7 @@ export class WireframeHumanoid {
     // Height of the surface the companion is on, in figure units. The XR
     // reference space is local-floor, so world y == height above the floor.
     this.root.updateWorldMatrix(true, false);
-    const y = this._tmp.setFromMatrixPosition(this.root.matrixWorld).y;
+    const y = this._tmp.setFromMatrixPosition(this.root.matrixWorld).y + this._offset.y * this.scale;
     return Math.max(0, y) / this.scale;
   }
 
@@ -273,6 +308,14 @@ export class WireframeHumanoid {
   /** The pose's joint rotations into `out`; time null = still (no wobble, no breathing). */
   _poseTargets(out, time) {
     const pose = this.pose ?? {};
+    if (pose.frames?.length) {
+      const { a, b, t } = this._frameBlend(pose, time ?? this._clock);
+      const qa = this._frameQuats(a), qb = this._frameQuats(b);
+      for (const name in this._target) out[name].slerpQuaternions(qa[name], qb[name], t);
+      if (pose.seated && !pose.fixedLegs) this._solveSeatedLegs(pose, out);
+      if (time !== null && this.breathing) out.spine.multiply(this._breathQ(time));
+      return;
+    }
     const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
     for (const name in this._target) {
       const angles = pose.joints?.[name] ?? [0, 0, 0];
@@ -282,12 +325,90 @@ export class WireframeHumanoid {
         const wobble = Math.sin(time * (anim.speed ?? 4)) * (anim.amplitude ?? 15) * DEG;
         euler[anim.axis ?? 'z'] += wobble;
       }
-      if (name === 'spine' && this.breathing && time !== null) euler.x += Math.sin(time * 1.6) * 1.2 * DEG;
       out[name].setFromEuler(euler);
     }
+    if (time !== null && this.breathing) out.spine.multiply(this._breathQ(time));
     // fixedLegs: a saved pose whose legs were placed by hand keeps them as saved.
     if (pose.seated && !pose.fixedLegs) this._solveSeatedLegs(pose, out);
   }
+
+  /**
+   * Keyframe animation ("frames"): each frame holds for `hold` seconds, and
+   * `blend` is how long the move into it takes (the first frame's blend is
+   * the move from the last frame back to the start, so it loops).
+   * Returns the two frames to mix and how far between them (eased).
+   */
+  _frameBlend(pose, time) {
+    const frames = pose.frames;
+    const n = frames.length;
+    const blend = f => Math.max(0, f.blend ?? 0.8);
+    const hold = f => Math.max(0, f.hold ?? 0.3);
+    const total = frames.reduce((sum, f) => sum + blend(f) + hold(f), 0);
+    const result = this._blendResult ??= { a: null, b: null, t: 0, offset: new THREE.Vector3() };
+    let t = total > 0 ? (time - this._poseStart) % total : 0;
+    if (t < 0) t += total;
+    let i = 0;
+    for (; i < n; i++) {
+      const f = frames[i];
+      if (t < blend(f)) {
+        const prev = frames[(i - 1 + n) % n];
+        const k = t / blend(f);
+        result.a = prev; result.b = f; result.t = k * k * (3 - 2 * k); // ease in and out
+        break;
+      }
+      t -= blend(f);
+      if (t < hold(f) || i === n - 1) { result.a = result.b = f; result.t = 1; break; }
+      t -= hold(f);
+    }
+    const oa = result.a.offset ?? [0, 0, 0], ob = result.b.offset ?? [0, 0, 0];
+    result.offset.fromArray(oa.map((v, j) => v + (ob[j] - v) * result.t));
+    return result;
+  }
+
+  /** A frame's joint angles as quaternions (cached on the frame). */
+  _frameQuats(frame) {
+    if (frame._q) return frame._q;
+    const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
+    const q = {};
+    for (const name in this._target) {
+      const angles = frame.joints?.[name] ?? [0, 0, 0];
+      q[name] = new THREE.Quaternion().setFromEuler(euler.set(angles[0] * DEG, angles[1] * DEG, angles[2] * DEG, EULER_ORDER));
+    }
+    Object.defineProperty(frame, '_q', { value: q, enumerable: false }); // not saved
+    return q;
+  }
+
+  /** Breathing: the chest rises and falls about every 4 s. */
+  _breathQ(time) {
+    const breath = Math.sin(time * 1.6);
+    return this._breath.setFromEuler(this._breathEuler.set(-breath * 1.8 * DEG, 0, 0, EULER_ORDER));
+  }
+
+  /**
+   * Blink every 2–6 s (sometimes twice): 0 open … 1 shut, about 0.15 s.
+   * manifest behaviours.blinking: false turns it off.
+   */
+  _blinkAmount(delta) {
+    if (this.manifest.behaviours?.blinking === false) return 0;
+    const b = this._blinkState ??= { wait: 1 + Math.random() * 3, t: -1 };
+    if (b.t < 0) {
+      b.wait -= delta;
+      if (b.wait <= 0) { b.t = 0; b.wait = Math.random() < 0.15 ? 0.25 : 2 + Math.random() * 4; }
+      return 0;
+    }
+    b.t += delta;
+    const DURATION = 0.16;
+    if (b.t >= DURATION) { b.t = -1; return 0; }
+    return Math.sin((b.t / DURATION) * Math.PI);
+  }
+
+  /** Wireframe eyes squash shut. GlbHumanoid also drives the model's blink morph. */
+  _applyBlink(amount) {
+    for (const eye of this._eyes ?? []) eye.scale.y = 1 - 0.9 * amount;
+  }
+
+  /** 0..1 how full the lungs are (rigged models also widen the chest). */
+  get breathAmount() { return this.breathing ? (Math.sin(this._clock * 1.6) + 1) / 2 : 0; }
 
   /**
    * The pose as it looks now (including joints moved by hand), as a pose
@@ -316,6 +437,8 @@ export class WireframeHumanoid {
     if (base.hipsHeight !== undefined) pose.hipsHeight = base.hipsHeight;
     if (this._held.neck || this._held.head) pose.lookWeight = 0; // head placed by hand: keep it there
     else if (base.lookWeight !== undefined) pose.lookWeight = base.lookWeight;
+    const offset = this._targetOffset();
+    if (offset.lengthSq() > 1e-6) pose.offset = offset.toArray().map(v => Math.round(v * 1000) / 1000);
     return pose;
   }
 
@@ -349,7 +472,11 @@ export class WireframeHumanoid {
   _writeJoints() {
     for (const name in this._current) this.joints[name].quaternion.copy(this._current[name]);
     this.joints.hips.position.y = this._hipsY;
+    this._applyOffset(this._tmpB.copy(this._offset).multiplyScalar(this.scale));
   }
+
+  /** Shift the visible body (metres, root space). GlbHumanoid moves its model too. */
+  _applyOffset(v) { this.figure.position.copy(v); }
 
   // ------------------------------------------------------- limb dragging --
   get heldJoints() { return Object.keys(this._held); }
@@ -406,7 +533,9 @@ export class WireframeHumanoid {
       now: controllerQuaternion.clone(),
       world: this.joints[spec.twist].getWorldQuaternion(new THREE.Quaternion())
     } : null;
-    this._drag = { end, target: this.grabJointWorld(end), turn };
+    const target = this.grabJointWorld(end);
+    const move = spec.move ? { offset: this._offset.clone(), from: this.root.worldToLocal(target.clone()) } : null;
+    this._drag = { end, target, turn, move };
   }
 
   /** Where the dragged point should be, in world space (and how the controller is turned). */
@@ -421,7 +550,9 @@ export class WireframeHumanoid {
   }
 
   /** Restore limbs left in place (from a saved layout). */
-  setHeld(held) {
+  setHeld(held, offset) {
+    this._heldOffset = offset ? new THREE.Vector3().fromArray(offset) : null;
+    if (this._heldOffset) this._offset.copy(this._heldOffset);
     this._held = {};
     for (const [name, q] of Object.entries(held ?? {})) {
       if (!this._current[name]) continue;
@@ -442,7 +573,12 @@ export class WireframeHumanoid {
     const { end, target, turn } = this._drag;
     const spec = GRAB[end];
     if (spec.ik) this._solveLimb(end, target);
-    else this._solveSwing(spec.swing, end, target);
+    else if (spec.move) {
+      // offset = offset at grab + how far the controller moved, in the companion's own space
+      const moved = this.root.worldToLocal(target.clone()).sub(this._drag.move.from).divideScalar(this.scale);
+      this._heldOffset = this._drag.move.offset.clone().add(moved);
+      this._offset.copy(this._heldOffset);
+    } else this._solveSwing(spec.swing, end, target);
     if (turn) {
       // world = (controller now · controller at grab⁻¹) · joint at grab
       const world = turn.now.clone().multiply(turn.start.clone().invert()).multiply(turn.world);
@@ -509,8 +645,11 @@ export class WireframeHumanoid {
     const blend = 1 - Math.exp(-9 * delta);
     for (const name in this._current) this._current[name].slerp(this._target[name], blend);
     this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
+    this._offset.lerp(this._targetOffset(), blend);
     this._writeJoints();
     if (this._drag) this._solveDrag();
+    this._applyBlink(this._blinkAmount(delta));
+    if (this._torso) this._torso.scale.z = 0.75 * this.build * (1 + 0.06 * this.breathAmount);
     // A head placed by hand stays put instead of following you.
     if (viewerPosition && this.lookAtUser && !this._held.neck) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
@@ -689,6 +828,7 @@ export class WireframeHumanoid {
       position: this.root.position.toArray().map(v => +v.toFixed(4)),
       yaw: +this.root.rotation.y.toFixed(4),
       pose: this.poseKey,
+      ...(this._heldOffset ? { offset: this._heldOffset.toArray().map(v => +v.toFixed(4)) } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };
