@@ -118,6 +118,15 @@ For a work session (feedback → change → test → PR → deploy) use the
   (IndexedDB store `sounds` in DB v2 via `SoundStore`, pose.sound = file name; PositionalAudio at the head;
   plays on pose set and each `poseCycle`); 2D "My poses & animations" (#my-poses: rename, ♪ Sound…, ✕♪,
   Delete). All in test:xr. Not headset-tested.
+- Fine bones (also PR #16): `src/companions/types/fineBones.js`. `findFineBones(map)` at preload → `pkg.fine`
+  (finger chains under each hand by name, else by position; jaw; eyes); `pkg.mouth` = mouth-open morphs
+  (`findExpression`, generalised from blinks). `FineRig` (GlbHumanoid only) calibrates per-finger curl/spread
+  axes in the hand frame (palm normal from finger row; palms down/inward at rest), applies after `_retarget`.
+  Values `{ lIndex: [curl, spread], mouth: [open], eyes: [yaw, pitch] }`: pose/frame `fine`, `_heldFine`
+  (layout `fine`, cleared by setPose), `fineValues()` blends keyframes. Grab: fingertip / chin / eye dot,
+  `interaction.fine` (wrist Joints cycles on→fine→off; Hands tab toggle), reach 4.5 cm, selected companion only.
+  Hands tab: side + `HAND_SHAPES`, mouth, eyes ahead. Fixture has VRoid fingers, eyes, Fcl_MTH_A. Not tested
+  on a real model's fingers yet.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

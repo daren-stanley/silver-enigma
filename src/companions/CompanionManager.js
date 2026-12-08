@@ -16,10 +16,10 @@ export class CompanionManager {
     for (const fn of this._listeners) fn(reason);
   }
 
-  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden } = {}) {
+  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden, fine } = {}) {
     const companion = this.library.create(packageId, { pose });
     if (style) companion.applyStyle(style, this.accessories);
-    if (held || offset) companion.setHeld(held, offset);
+    if (held || offset || fine) companion.setHeld(held, offset, fine);
     if (hidden) companion.setHidden(true);
     if (position) companion.root.position.fromArray(position);
     companion.root.rotation.set(0, yaw, 0);
@@ -127,7 +127,7 @@ export class CompanionManager {
       if (!this.library.get(entry.packageId)) continue;
       const companion = this.library.create(entry.packageId, { pose: entry.pose });
       if (entry.style) companion.applyStyle(entry.style, this.accessories);
-      if (entry.held || entry.offset) companion.setHeld(entry.held, entry.offset);
+      if (entry.held || entry.offset || entry.fine) companion.setHeld(entry.held, entry.offset, entry.fine);
       if (entry.hidden) companion.setHidden(true);
       companion.root.position.fromArray(entry.position ?? [0, 0, -1.5]);
       companion.root.rotation.set(0, entry.yaw ?? 0, 0);

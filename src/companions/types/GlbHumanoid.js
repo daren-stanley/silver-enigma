@@ -3,6 +3,7 @@ import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js
 import { WireframeHumanoid } from './WireframeHumanoid.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
+import { FineRig, findFineBones, MOUTH_NAMES } from './fineBones.js';
 
 const DOWN = new THREE.Vector3(0, -1, 0);
 const LIMB_CHILD = {
@@ -87,6 +88,8 @@ export class GlbHumanoid extends WireframeHumanoid {
     pkg.template = template;
     pkg.garments = findGarments(template, manifest.garments);
     pkg.blinks = await findBlinks(template, gltf);
+    pkg.mouth = await findExpression(template, gltf, ['aa', 'a'], MOUTH_NAMES, null);
+    pkg.fine = findFineBones(map);
     pkg.boneNames = Object.fromEntries(JOINTS.map(joint => [joint, map[joint].name]));
     pkg.nativeHeight = box.max.y - box.min.y;
     pkg.height = manifest.appearance?.height ?? plausibleHeight(pkg.nativeHeight);
@@ -126,6 +129,9 @@ export class GlbHumanoid extends WireframeHumanoid {
     this.model.traverse(node => { if (node.isMesh) meshes.push(node); });
     this._blinkTargets = (pkg.blinks ?? []).map(b => ({ mesh: meshes[b.mesh], index: b.index, weight: b.weight }))
       .filter(b => b.mesh?.morphTargetInfluences);
+    const meshList = meshes;
+    const mouth = (pkg.mouth ?? []).map(b => ({ mesh: meshList[b.mesh], index: b.index, weight: b.weight })).filter(b => b.mesh?.morphTargetInfluences);
+    this.fineRig = new FineRig(this, pkg.fine, mouth);
     const neck = this.bones.neck;
     this._chest = neck?.parent?.isBone && neck.parent !== this.bones.hips ? neck.parent : this.bones.spine;
   }
@@ -198,6 +204,7 @@ export class GlbHumanoid extends WireframeHumanoid {
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);
     this._retarget();
+    this.fineRig?.apply(this.fineValues());
     this._breatheChest();
     this._updateAnchors();
   }
@@ -657,13 +664,22 @@ const BLINK_SIDE = /(blink|eye_?close|fcl_eye_close).*?(_l|_r|left|right)$|^(eye
  * such a morph, else left + right.
  */
 async function findBlinks(template, gltf) {
+  return findExpression(template, gltf, ['blink', 'blink'], BLINK_BOTH, BLINK_SIDE);
+}
+
+/**
+ * Morph targets for a facial expression: the VRM expression's binds
+ * (presets [VRM 1.0 name, VRM 0.x name]), else morphs whose names match
+ * `both` (or, failing that, `sides`, one per eye).
+ */
+async function findExpression(template, gltf, [preset1, preset0], both, sides) {
   const meshes = [];
   template.traverse(node => { if (node.isMesh) meshes.push(node); });
   const out = [];
   const json = gltf?.parser?.json;
   try {
-    const v1 = json?.extensions?.VRMC_vrm?.expressions?.preset?.blink?.morphTargetBinds;
-    const v0 = json?.extensions?.VRM?.blendShapeMaster?.blendShapeGroups?.find(g => (g.presetName ?? '').toLowerCase() === 'blink')?.binds;
+    const v1 = json?.extensions?.VRMC_vrm?.expressions?.preset?.[preset1]?.morphTargetBinds;
+    const v0 = json?.extensions?.VRM?.blendShapeMaster?.blendShapeGroups?.find(g => (g.presetName ?? '').toLowerCase() === preset0)?.binds;
     const binds = v1 ? v1.map(b => ({ nodes: [b.node], index: b.index, weight: b.weight ?? 1 }))
       : v0 ? v0.map(b => ({ nodes: json.nodes.flatMap((n, i) => (n.mesh === b.mesh ? [i] : [])), index: b.index, weight: (b.weight ?? 100) / 100 }))
       : [];
@@ -677,16 +693,16 @@ async function findBlinks(template, gltf) {
       }
     }
   } catch (error) {
-    console.warn('[companions] VRM blink expression unreadable', error);
+    console.warn(`[companions] VRM ${preset1} expression unreadable`, error);
   }
   if (out.length) return out;
-  const both = [], sides = [];
+  const found = [], halves = [];
   meshes.forEach((mesh, i) => {
     for (const [name, index] of Object.entries(mesh.morphTargetDictionary ?? {})) {
       const clean = name.replace(/^.*[.|]/, '').trim();
-      if (BLINK_BOTH.test(clean)) both.push({ mesh: i, index, weight: 1 });
-      else if (BLINK_SIDE.test(clean)) sides.push({ mesh: i, index, weight: 1 });
+      if (both.test(clean)) found.push({ mesh: i, index, weight: 1 });
+      else if (sides?.test(clean)) halves.push({ mesh: i, index, weight: 1 });
     }
   });
-  return both.length ? both : sides;
+  return found.length ? found : halves;
 }

@@ -19,7 +19,7 @@ globalThis.FileReader ??= class {
   }
 };
 
-const BONES = [ // name, parent, position (relative to parent)
+const BONES = [ // name, parent, position (relative to parent); fingers and eyes are added below
   ['Hips', null, [0, 0.95, 0]], ['Spine', 'Hips', [0, 0.15, 0]], ['Chest', 'Spine', [0, 0.2, 0]],
   ['Neck', 'Chest', [0, 0.2, 0]], ['Head', 'Neck', [0, 0.1, 0]],
   ['LeftUpperArm', 'Chest', [0.18, 0.15, 0]], ['LeftLowerArm', 'LeftUpperArm', [0.28, 0, 0]], ['LeftHand', 'LeftLowerArm', [0.25, 0, 0]],
@@ -27,6 +27,16 @@ const BONES = [ // name, parent, position (relative to parent)
   ['LeftUpperLeg', 'Hips', [0.1, -0.05, 0]], ['LeftLowerLeg', 'LeftUpperLeg', [0, -0.42, 0]], ['LeftFoot', 'LeftLowerLeg', [0, -0.42, 0]],
   ['RightUpperLeg', 'Hips', [-0.1, -0.05, 0]], ['RightLowerLeg', 'RightUpperLeg', [0, -0.42, 0]], ['RightFoot', 'RightLowerLeg', [0, -0.42, 0]]
 ];
+// VRoid-style fingers: three segments each, palm down (T-pose), thumb to the front (+Z).
+for (const [side, x] of [['L', 1], ['R', -1]]) {
+  const hand = side === 'L' ? 'LeftHand' : 'RightHand';
+  for (const [finger, z, thumb] of [['Thumb', 0.035, true], ['Index', 0.02], ['Middle', 0], ['Ring', -0.02], ['Little', -0.038]]) {
+    const first = thumb ? [0.02 * x, -0.01, z] : [0.08 * x, 0, z];
+    const step = thumb ? [0.022 * x, 0, 0.012] : [0.03 * x, 0, 0];
+    BONES.push([`J_Bip_${side}_${finger}1`, hand, first], [`J_Bip_${side}_${finger}2`, `J_Bip_${side}_${finger}1`, step], [`J_Bip_${side}_${finger}3`, `J_Bip_${side}_${finger}2`, step]);
+  }
+  BONES.push([`J_Adj_${side}_FaceEye`, 'Head', [0.032 * x, 0.07, 0.075]]);
+}
 
 function box(w, h, d, y, color, name, boneIndex) {
   const geometry = new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
@@ -61,7 +71,10 @@ export async function clothedModel() {
   const closed = face.geometry.attributes.position.clone();
   for (let i = 0; i < closed.count; i++) closed.setY(i, 0); // morph = offsets
   closed.name = 'Fcl_EYE_Close';
-  face.geometry.morphAttributes.position = [closed];
+  const open = face.geometry.attributes.position.clone();
+  for (let i = 0; i < open.count; i++) open.setXYZ(i, 0, open.getY(i) < 1.6 ? -0.02 : 0, 0); // jaw drops
+  open.name = 'Fcl_MTH_A';
+  face.geometry.morphAttributes.position = [closed, open];
   face.geometry.morphTargetsRelative = true;
   face.updateMorphTargets();
   meshes.push(face);

@@ -370,8 +370,11 @@ try {
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
   await wait(250);
   assert.ok(await markers() > 0);
-  await step('wrist "Joints" hides the dots', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); },
-    async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
+  await step('wrist "Joints": on → fine → off', async () => {
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'fine');
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+  }, async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'off'); assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
   await wait(250);
   assert.equal(await markers(), 0, 'no dots');
@@ -509,6 +512,96 @@ try {
   assert.equal(worn.topsVisible, true);
   assert.deepEqual(worn.style, {});
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+  // Fine bones on the rigged model: fingers, mouth (Fcl_MTH_A morph), eyes.
+  {
+    const fine = () => page.evaluate(() => window.mrHouse.companions.selected.fineValues());
+    const points = await page.evaluate(() => window.mrHouse.companions.selected.fineGrabJoints);
+    assert.deepEqual(points.sort(), ['eyes', 'lIndex', 'lLittle', 'lMiddle', 'lRing', 'lThumb', 'mouth', 'rIndex', 'rLittle', 'rMiddle', 'rRing', 'rThumb'], 'fingers, mouth and eyes found');
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    await wait(800);
+    const handTo = j => page.evaluate(j => { const c = window.mrHouse.companions.selected; return c.grabJointWorld(j).distanceTo(c.bones.lHand.getWorldPosition(c.grabJointWorld(j).clone())); }, j);
+    const straight = await handTo('lIndex');
+    // In "stand" the arms hang down with the palms facing the body: a curled finger moves in towards it (−x for the left hand).
+    const tipX = () => page.evaluate(() => { const c = window.mrHouse.companions.selected; return c.root.worldToLocal(c.grabJointWorld('lIndex')).x - c.root.worldToLocal(c.bones.lHand.getWorldPosition(c.grabJointWorld('lIndex').clone())).x; });
+    const straightX = await tipX();
+    await step('menu: Hands tab → Left → Fist', async () => {
+      await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'tab:hands'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'handside:l'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'shape:fist'); await tap('right', 'trigger');
+    }, async () => {
+      const v = await fine();
+      assert.deepEqual([v.lIndex, v.rIndex], [[1, 0], undefined], 'left fist only');
+      const curled = await handTo('lIndex');
+      assert.ok(curled < straight - 0.03, `fingertip curled in towards the hand (${straight.toFixed(3)} → ${curled.toFixed(3)} m)`);
+      const curledX = await tipX();
+      assert.ok(curledX < straightX - 0.02, `curled towards the palm, not backwards (${straightX.toFixed(3)} → ${curledX.toFixed(3)})`);
+    });
+    const fistTip = await jointPos('lIndex');
+    await step('menu: Straight, Fine joints on', async () => {
+      await aimAtButton('menu', 'shape:straight'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'finemode'); await tap('right', 'trigger');
+    }, async s => { assert.match(s.status, /Fine joints: small dots/); assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'fine'); });
+    await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+    assert.equal(await markers(), 12, 'a small dot per fingertip, chin and eyes');
+    {
+      const g = await gripAt(await jointPos('lIndex'));
+      const tip = await jointPos('lIndex');
+      await step('fine: grip the left index fingertip, curl it in', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + fistTip[i] - tip[i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /left index finger/);
+        const v = await fine();
+        assert.ok(v.lIndex[0] > 0.6, `finger curled (${v.lIndex})`);
+        assert.equal(v.lMiddle[0], 0, 'only that finger');
+      });
+    }
+    {
+      const chin = await jointPos('mouth');
+      const g = await gripAt(chin);
+      await step('fine: pull the chin down → mouth opens', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0, -0.04, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /chin/);
+        const v = await fine();
+        assert.ok(v.mouth[0] > 0.5, `mouth open (${v.mouth})`);
+        const morph = await page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('N00_000_00_Face_00_SKIN').morphTargetInfluences[1]);
+        assert.ok(morph > 0.5, `Fcl_MTH_A morph on (${morph})`);
+      });
+    }
+    {
+      const eyes = await jointPos('eyes');
+      const g = await gripAt(eyes);
+      const eyeQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Adj_L_FaceEye').quaternion.toArray());
+      const q0 = await eyeQ();
+      await step('fine: move the eye dot sideways → eyes turn', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0.04, 0.02, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /eye direction/);
+        const v = await fine();
+        assert.ok(Math.abs(v.eyes[0]) > 10 && v.eyes[1] > 5, `eyes turned (${v.eyes})`);
+        const q1 = await eyeQ();
+        assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q1[i], 0)) < 0.995, 'eye bone turned');
+      });
+    }
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+    assert.ok(saved.companions[saved.selected].fine?.mouth, 'fine values saved with the room');
+    const captured = await page.evaluate(() => window.mrHouse.companions.selected.capturePose().fine);
+    assert.ok(captured.lIndex[0] > 0.6 && captured.mouth[0] > 0.5 && captured.eyes, 'a saved pose keeps fingers, mouth and eyes');
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    assert.deepEqual(await fine(), {}, 'a pose change resets them');
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // fine → off
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // → on
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'on');
+    console.log('  ✓ fine bones: hand shapes, fingertip curl, chin → mouth, eye dot, saved');
+  }
+
   // Blinking (the fixture face has a VRoid Fcl_EYE_Close morph) and breathing.
   const life = await page.evaluate(() => {
     const c = window.mrHouse.companions.selected;

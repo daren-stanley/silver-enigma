@@ -30,11 +30,12 @@ const MMD_WORDS = [
   ['センター', ' hips '], ['上半身', ' upper body '], ['下半身', ' lower body '],
   ['手首', ' hand '], ['足首', ' foot '], ['つま先', ' toe '], ['首', ' neck '], ['頭', ' head '],
   ['ひじ', ' elbow '], ['肘', ' elbow '], ['ひざ', ' knee '], ['膝', ' knee '], ['腕', ' arm '], ['足', ' leg '],
-  ['親指', ' finger '], ['人指', ' finger '], ['人差指', ' finger '], ['中指', ' finger '], ['薬指', ' finger '], ['小指', ' finger '],
+  ['人差指', ' index finger '], ['親指', ' thumb finger '], ['人指', ' index finger '], ['中指', ' middle finger '], ['薬指', ' ring finger '], ['小指', ' little finger '],
+  ['両目', ' both eyes '], ['あご', ' jaw '], ['顎', ' jaw '], ['目', ' eye '],
   ['捩', ' twist '], ['先', ' end '], ['ＩＫ', ' ik '], ['左', ' left '], ['右', ' right ']
 ];
 
-function tokens(name) {
+export function tokens(name) {
   let text = String(name ?? '');
   for (const [word, english] of MMD_WORDS) text = text.split(word).join(english);
   return text

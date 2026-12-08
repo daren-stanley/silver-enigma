@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
+import { HAND_SHAPES } from '../companions/types/fineBones.js';
 
-const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
+const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const POSES_PER_PAGE = 16;
 const WRIST_SCALE = 0.6; // on the wrist: about 34 cm wide
 const KEY_ROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL\'', 'ZXCVBNM-.!'];
@@ -29,6 +30,7 @@ export class FloatingMenu extends CanvasPanel {
     this.zone = null;
     this.posePage = 0;
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
+    this.handSide = 'both'; // Hands tab: which hand the shapes go on
     this.onWrist = false;
     this.scene = scene;
     this.mesh.visible = false;
@@ -140,6 +142,11 @@ export class FloatingMenu extends CanvasPanel {
       return this.type(`Name for "${companion.poseLabel}"`, companion.poseLabel, name => this.actions.renamePose(key, name));
     }
     if (kind === 'updatepose') this.actions.updatePose();
+    if (kind === 'handside') this.handSide = a;
+    if (kind === 'shape') this.actions.handShape(this.handSide, a);
+    if (kind === 'mouth') this.actions.setFine('mouth', [+a], +a ? `mouth ${+a < 1 ? 'a little ' : ''}open` : 'mouth closed');
+    if (kind === 'eyesahead') this.actions.setFine('eyes', [0, 0], 'eyes ahead');
+    if (kind === 'finemode') this.actions.setFineMode(!this.actions.fine);
     if (kind === 'editanim') { this.actions.animation('edit', companion.poseKey); this.tab = 'animate'; }
     if (kind === 'pose') this.actions.setPose(a);
     if (kind === 'posepage') this.posePage += +a;
@@ -167,7 +174,7 @@ export class FloatingMenu extends CanvasPanel {
     ctx.font = '700 46px system-ui, sans-serif';
     ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, 560);
     this.button('close', '✕', W - 116, 26, 80, 70);
-    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 160, 110, 150, 72, { selected: this.tab === key, small: true }));
+    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 136, 110, 128, 72, { selected: this.tab === key, small: true }));
     if (this.tab === 'room') return this._room(companion);
     if (!companion) return this._note('Select a companion first: aim at one and pull the trigger.');
     if (this.tab === 'animate') this._animate(companion);
@@ -175,6 +182,7 @@ export class FloatingMenu extends CanvasPanel {
     if (this.tab === 'accessories') this._accessories(companion);
     if (this.tab === 'outfit') this._outfit(companion);
     if (this.tab === 'clothes') this._clothes(companion);
+    if (this.tab === 'hands') this._hands(companion);
   }
 
   _note(text, y = 250) {
@@ -281,6 +289,27 @@ export class FloatingMenu extends CanvasPanel {
     this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 302, by, 200, 72, { small: true, disabled: few, selected: anim.playing });
     this.button('anim:save', 'Save animation', 514, by, 270, 72, { small: true, disabled: few });
     this.button('anim:clear', 'Clear', 796, by, 188, 72, { small: true, disabled: !anim.frames.length });
+  }
+
+  /** Hand shapes, mouth, eyes, and the fine-joints switch (fingertips, chin, eyes by grip). */
+  _hands(companion) {
+    const fingers = companion.hasFingers;
+    const points = companion.fineGrabJoints;
+    this._label(fingers ? 'Hand shape for' : 'No finger bones in this model: hand shapes need a rigged model with fingers.', 224);
+    [['l', 'Left'], ['r', 'Right'], ['both', 'Both']].forEach(([id, label], i) => this.button(`handside:${id}`, label, 40 + i * 192, 242, 180, 66, { small: true, selected: this.handSide === id, disabled: !fingers }));
+    Object.entries(HAND_SHAPES).forEach(([id, shape], i) => {
+      this.button(`shape:${id}`, shape.label, 40 + (i % 4) * 237, 324 + Math.floor(i / 4) * 80, 225, 70, { small: true, disabled: !fingers });
+    });
+    this._label('Mouth and eyes', 518);
+    const mouth = points.includes('mouth');
+    [['0', 'Closed'], ['0.4', 'A little'], ['1', 'Open']].forEach(([v, label], i) => this.button(`mouth:${v}`, label, 40 + i * 192, 536, 180, 66, { small: true, disabled: !mouth }));
+    this.button('eyesahead', 'Eyes ahead', 616, 536, 368, 66, { small: true, disabled: !points.includes('eyes') });
+    const y = H - 104;
+    this.button('finemode', this.actions.fine ? 'Fine joints: on' : 'Fine joints: off', 40, y, 330, 72, { small: true, selected: this.actions.fine, disabled: !points.length && !this.actions.fine });
+    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.font = '22px system-ui, sans-serif';
+    this.ctx.fillText('Fine joints: grip a fingertip to curl / spread it,', 390, y + 30, W - 430);
+    this.ctx.fillText('the chin to open the mouth, the eye dot to aim the eyes.', 390, y + 60, W - 430);
   }
 
   /** Companions in the room (pick one, remove it) and characters to add. */

@@ -465,6 +465,33 @@ the companion is on; legs you moved are kept as you placed them (`"fixedLegs": t
 To ship a saved pose with the site, copy it from the browser console
 (`JSON.stringify(mrHouse.customPoses.poses)`) into `public/companions/poses/humanoid.json`.
 
+### Fingers, mouth and eyes (Hands tab, fine joints)
+
+Rigged models with finger bones (VRoid / VRM, Mixamo, MMD, most XPS) can be
+posed down to the fingers. Bones are found automatically: fingers by name
+(thumb / index / middle / ring / little, 親指 / 人指 / 中指 / 薬指 / 小指), or by
+position when they are only numbered; eyes by name (`…Eye…`, 目); the mouth by
+a mouth-open shape key (VRM "aa", VRoid `Fcl_MTH_A`, MMD あ, ARKit `jawOpen`),
+else a jaw bone. Wireframe companions have none of these.
+
+- **Hands tab**: pick **Left / Right / Both**, then a shape: Straight, Open,
+  Relaxed, Fist, Point, Peace, Thumbs up, OK. **Closed / A little / Open** sets
+  the mouth, **Eyes ahead** recentres the eyes.
+- **Fine joints** (Hands tab, or the wrist panel's **Joints** button, which
+  goes on → fine → off): the normal joint dots give way to small dots on the
+  selected companion's fingertips, chin and eyes. Reach in (about 4 cm) and
+  hold grip:
+  - **fingertip**: the finger swings round its knuckle; towards the palm
+    curls it, sideways spreads it;
+  - **chin**: pull down to open the mouth;
+  - **eye dot** (just in front of the eyes): move it to aim the eyes.
+
+Like moved joints, these stay until the pose changes, are saved with the room,
+and **Save pose** / **Add keyframe** keep them (`"fine"` in the pose:
+`{ "lIndex": [curl, spread], "mouth": [open], "eyes": [yaw, pitch] }`; curl 0
+straight … 1 bent, spread −1 … 1 towards the thumb, eyes in degrees).
+Keyframes blend between them.
+
 ### Animations (Animate tab)
 
 Make your own looping movement, like the built-in wave:
@@ -554,8 +581,9 @@ Sit & wave, Sit back, Lie down.
 | Y | Swap the selected companion to the next package |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
+| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → off |
 | Left stick click | Hide / show the wrist panel (and the menu) |
-| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** shows / hides the joint dots. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
-| Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Extras** (accessories), **Outfit**, **Clothes** |
+| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
+| Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |
 | Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. With hand tracking (no controller) the menu floats in front of you instead |
 | Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |

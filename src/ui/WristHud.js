@@ -65,7 +65,8 @@ export class WristHud extends CanvasPanel {
     this.button('menu:clothes', 'Clothes', col(2), row(1), w, 84);
     this.button('hide', state.hidden ? 'Show' : 'Hide', col(0), row(2), w, 84, { disabled: !state.count, selected: state.hidden });
     this.button('showall', 'Show all', col(1), row(2), w, 84, { disabled: !state.anyHidden });
-    this.button('joints', state.joints ? 'Joints: on' : 'Joints: off', col(2), row(2), w, 84, { selected: state.joints });
+    const joints = state.joints === true ? 'on' : state.joints === false ? 'off' : state.joints;
+    this.button('joints', `Joints: ${joints}`, col(2), row(2), w, 84, { selected: joints !== 'off' });
     this.button('hands', state.hands ? 'Hands: on' : 'Hands: off', col(0), row(3), w, 84, { selected: state.hands });
     this.button('sound', state.sound ? 'Sound: on' : 'Sound: off', col(1), row(3), w, 84, { selected: state.sound });
     this.button('exit', 'Exit MR', col(2), row(3), w, 84);

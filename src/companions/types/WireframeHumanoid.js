@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { FINE_LABELS, HAND_SHAPES, FINGERS } from './fineBones.js';
 
 /**
  * Procedural wireframe humanoid companion.
@@ -118,6 +119,8 @@ export class WireframeHumanoid {
     this.hidden = false;     // hidden in the room ("Hide" on the wrist menu)
     this._offset = new THREE.Vector3();  // body shift from the anchor, figure units (root space)
     this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
+    this._heldFine = {};                 // fingers / mouth / eyes set by hand (rigged models); cleared by a pose change
+    this.fineRig = null;                 // GlbHumanoid: poses fingers, mouth, eyes
     this._preview = null;                // unsaved pose shown while making an animation
     this._poseStart = 0;
     this._clock = Math.random() * 10;
@@ -247,6 +250,7 @@ export class WireframeHumanoid {
     if (!this.poses[key]) key = this.poseOrder[0];
     this._held = {};
     this._heldOffset = null;
+    this._heldFine = {};
     this._drags.clear();
     this._preview = null;
     this.poseKey = key;
@@ -268,6 +272,7 @@ export class WireframeHumanoid {
     this._preview = pose;
     this._held = {};
     this._heldOffset = null;
+    this._heldFine = {};
     this._drags.clear();
     this._poseStart = this._clock;
   }
@@ -454,7 +459,56 @@ export class WireframeHumanoid {
     else if (base.lookWeight !== undefined) pose.lookWeight = base.lookWeight;
     const offset = this._targetOffset();
     if (offset.lengthSq() > 1e-6) pose.offset = offset.toArray().map(v => Math.round(v * 1000) / 1000);
+    const fine = Object.fromEntries(Object.entries(this.fineValues()).filter(([, v]) => v.some(x => Math.abs(x) > 0.005)));
+    if (Object.keys(fine).length) pose.fine = fine;
     return pose;
+  }
+
+  // ---------------------------------------------- fingers, mouth, eyes --
+  /**
+   * Current fine values ({ lIndex: [curl, spread], mouth: [open], eyes: [yaw, pitch] }):
+   * the pose's (blended between keyframes), with anything set by hand on top.
+   */
+  fineValues() {
+    const pose = this.pose ?? {};
+    let values;
+    if (pose.frames?.length) {
+      const { a, b, t } = this._frameBlend(pose, this._clock);
+      values = {};
+      for (const key of new Set([...Object.keys(a.fine ?? {}), ...Object.keys(b.fine ?? {})])) {
+        const va = a.fine?.[key], vb = b.fine?.[key];
+        const n = Math.max(va?.length ?? 0, vb?.length ?? 0);
+        values[key] = Array.from({ length: n }, (_, i) => (va?.[i] ?? 0) + ((vb?.[i] ?? 0) - (va?.[i] ?? 0)) * t);
+      }
+    } else values = { ...pose.fine };
+    return Object.assign(values, this._heldFine);
+  }
+
+  get fineGrabJoints() { return this.fineRig?.points ?? []; }
+  get hasFingers() { return this.fineGrabJoints.some(key => key !== 'mouth' && key !== 'eyes'); }
+
+  /** Set one fine value by hand (kept until the pose changes, saved with the room). */
+  setFine(key, value) {
+    this._heldFine[key] = value;
+  }
+
+  /** A hand shape (fist, point…) on side 'l', 'r' or 'both'. */
+  setHandShape(side, shape) {
+    const preset = HAND_SHAPES[shape];
+    if (!preset) return;
+    for (const s of side === 'both' ? ['l', 'r'] : [side]) {
+      for (const finger of FINGERS) this._heldFine[`${s}${finger}`] = [...preset.fingers[finger]];
+    }
+  }
+
+  nearestFineJoint(point, maxDistance) {
+    let best = null;
+    const p = new THREE.Vector3();
+    for (const joint of this.fineGrabJoints) {
+      const distance = this.grabJointWorld(joint, p).distanceTo(point);
+      if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
+    }
+    return best;
   }
 
   /** Two-bone IK in the sagittal plane: hips on the seat, feet on the floor. */
@@ -495,7 +549,7 @@ export class WireframeHumanoid {
 
   // ------------------------------------------------------- limb dragging --
   get heldJoints() { return Object.keys(this._held); }
-  static limbLabel(end) { return GRAB[end]?.label ?? end; }
+  static limbLabel(end) { return GRAB[end]?.label ?? FINE_LABELS[end] ?? end; }
   static get grabJoints() { return GRAB_JOINTS; }
 
   /** World position of a skeleton joint as the user sees it (GlbHumanoid: the model's bone). */
@@ -505,6 +559,7 @@ export class WireframeHumanoid {
 
   /** World position of a grab point as the user sees it. */
   grabJointWorld(joint, target = new THREE.Vector3()) {
+    if (this.fineRig?.has(joint)) return this.fineRig.pointWorld(joint, this.fineValues(), target);
     if (joint === 'chest') {
       // Between the shoulders and the waist, where you'd push someone's chest.
       return this._jointWorld('spine', target).lerp(this._jointWorld('neck', this._tmpB), 0.6);
@@ -534,6 +589,11 @@ export class WireframeHumanoid {
    * and the head turn with the controller.
    */
   startLimbDrag(end, controllerQuaternion) {
+    if (this.fineRig?.has(end)) {
+      const target = this.grabJointWorld(end);
+      this._drags.set(end, { end, target, fine: this.fineRig.startDrag(end, this.fineValues(), target) });
+      return;
+    }
     const spec = GRAB[end];
     if (!spec) return;
     if (spec.swing === 'neck') {
@@ -577,7 +637,8 @@ export class WireframeHumanoid {
   }
 
   /** Restore limbs left in place (from a saved layout). */
-  setHeld(held, offset) {
+  setHeld(held, offset, fine) {
+    this._heldFine = fine ? structuredClone(fine) : {};
     this._heldOffset = offset ? new THREE.Vector3().fromArray(offset) : null;
     if (this._heldOffset) this._offset.copy(this._heldOffset);
     this._held = {};
@@ -599,13 +660,18 @@ export class WireframeHumanoid {
   _solveDrags() {
     // Body first (hips, chest, head), then arms and legs, so two controllers
     // can hold e.g. the hips and a hand, or both hands, at once.
-    const rank = end => GRAB[end].move ? 0 : end === 'chest' ? 1 : end === 'head' ? 2 : GRAB[end].ik ? 4 : 3;
+    const rank = end => !GRAB[end] ? 5 : GRAB[end].move ? 0 : end === 'chest' ? 1 : end === 'head' ? 2 : GRAB[end].ik ? 4 : 3;
     const order = [...this._drags.values()].sort((a, b) => rank(a.end) - rank(b.end));
     for (const drag of order) this._solveDrag(drag);
   }
 
   _solveDrag(drag) {
     const { end, target, turn } = drag;
+    if (drag.fine) {
+      const value = this.fineRig.solve(end, target, drag.fine, this.fineValues());
+      if (value) this._heldFine[end] = value;
+      return;
+    }
     const spec = GRAB[end];
     if (spec.ik) this._solveLimb(end, target);
     else if (spec.move) {
@@ -865,6 +931,7 @@ export class WireframeHumanoid {
       pose: this.poseKey,
       ...(this._heldOffset ? { offset: this._heldOffset.toArray().map(v => +v.toFixed(4)) } : {}),
       ...(this.hidden ? { hidden: true } : {}),
+      ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };
