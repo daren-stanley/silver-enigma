@@ -16,10 +16,11 @@ export class CompanionManager {
     for (const fn of this._listeners) fn(reason);
   }
 
-  add(packageId, { position, yaw = 0, pose, style, held, offset } = {}) {
+  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden } = {}) {
     const companion = this.library.create(packageId, { pose });
     if (style) companion.applyStyle(style, this.accessories);
     if (held || offset) companion.setHeld(held, offset);
+    if (hidden) companion.setHidden(true);
     if (position) companion.root.position.fromArray(position);
     companion.root.rotation.set(0, yaw, 0);
     this.items.push(companion);
@@ -85,7 +86,22 @@ export class CompanionManager {
     for (const item of this.items) item.update(delta, viewerPosition);
   }
 
-  hitTargets() { return this.items.map(item => item.hitProxy); }
+  hitTargets() { return this.items.filter(item => !item.hidden).map(item => item.hitProxy); }
+
+  get visibleItems() { return this.items.filter(item => !item.hidden); }
+
+  /** Hide / show a companion in the room. Hiding the selected one selects the next visible one. */
+  setHidden(companion, hidden) {
+    if (!companion) return;
+    companion.setHidden(hidden);
+    if (hidden && companion === this.selected) {
+      const items = this.items;
+      const start = items.indexOf(companion);
+      const next = [...items.slice(start + 1), ...items.slice(0, start)].find(item => !item.hidden);
+      if (next) this.select(next, false);
+    }
+    this.changed('hide');
+  }
 
   clear() {
     for (const item of [...this.items]) {
@@ -112,6 +128,7 @@ export class CompanionManager {
       const companion = this.library.create(entry.packageId, { pose: entry.pose });
       if (entry.style) companion.applyStyle(entry.style, this.accessories);
       if (entry.held || entry.offset) companion.setHeld(entry.held, entry.offset);
+      if (entry.hidden) companion.setHidden(true);
       companion.root.position.fromArray(entry.position ?? [0, 0, -1.5]);
       companion.root.rotation.set(0, entry.yaw ?? 0, 0);
       this.items.push(companion);

@@ -55,7 +55,7 @@ export class CompanionTags {
       const key = `${many ? i + 1 : ''}|${selected}`;
       let tag = this.sprites.get(companion);
       if (tag && tag.key !== key) { this._drop(companion, tag); tag = null; }
-      if (!many && !selected) return;
+      if ((!many && !selected) || companion.hidden) { if (tag) this._drop(companion, tag); return; }
       if (!tag) {
         const material = new THREE.SpriteMaterial({ map: this._texture(many ? `${i + 1}` : '', selected), depthTest: false, transparent: true });
         const sprite = new THREE.Sprite(material);

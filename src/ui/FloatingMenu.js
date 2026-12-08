@@ -2,15 +2,18 @@ import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 
 const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
-const POSES_PER_PAGE = 20;
+const POSES_PER_PAGE = 16;
+const WRIST_SCALE = 0.6; // on the wrist: about 34 cm wide
+const KEY_ROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL\'', 'ZXCVBNM-.!'];
 const W = 1024;
 const H = 768;
 
 /**
- * Floating menu for finer changes to the selected companion: pick a pose,
- * choose accessories and their colours, recolour outfit zones. Opened from
- * the wrist menu (or the 2D page in the desktop preview). It stays where it
- * opened, beside you, until closed.
+ * The full menu for the selected companion: room, poses, animations,
+ * accessories, outfit colours, clothes. Opened from the wrist menu, it takes
+ * that panel's place above the left controller (✕ goes back). With hand
+ * tracking, and in the desktop preview, it floats where it opened instead.
+ * Names are typed on its own keyboard (no system keyboard in MR).
  *
  * Everything listed comes from data: poses from the pose library, items from
  * public/accessories, zones and swatches from the companion's manifest.
@@ -25,6 +28,9 @@ export class FloatingMenu extends CanvasPanel {
     this.tab = 'poses';
     this.zone = null;
     this.posePage = 0;
+    this.keyboard = null; // { title, text, shift, done(text) } while typing a name
+    this.onWrist = false;
+    this.scene = scene;
     this.mesh.visible = false;
     scene.add(this.mesh);
     this.onClick = id => this._handle(id);
@@ -33,6 +39,8 @@ export class FloatingMenu extends CanvasPanel {
 
   open(tab, viewer, forward) {
     this.tab = tab ?? this.tab;
+    this.keyboard = null;
+    if (this.onWrist) { this.mesh.visible = true; return this.redraw(); }
     const right = new THREE.Vector3(-forward.z, 0, forward.x);
     this.mesh.position.copy(viewer).addScaledVector(forward, 0.7).addScaledVector(right, 0.12);
     this.mesh.position.y -= 0.12;
@@ -41,18 +49,98 @@ export class FloatingMenu extends CanvasPanel {
     this.redraw();
   }
 
-  close() { this.mesh.visible = false; }
+  close() { this.mesh.visible = false; this.keyboard = null; }
+
+  /**
+   * Per frame: ride on the left controller when there is one (in MR), else
+   * float where it was opened.
+   */
+  update(active, input) {
+    const left = active ? input.byHandedness('left') : null;
+    const host = left?.hasGamepad ? left.grip : this.scene;
+    if (this.mesh.parent === host) return;
+    host.add(this.mesh);
+    this.onWrist = host !== this.scene;
+    if (this.onWrist) {
+      // Above the controller, a little towards the middle, tilted towards the eyes.
+      this.mesh.position.set(0.04, 0.17, 0.02);
+      this.mesh.rotation.set(-0.7, 0, 0);
+      this.mesh.scale.setScalar(WRIST_SCALE);
+    } else {
+      this.mesh.scale.setScalar(1);
+      this.mesh.visible = false; // controller put down: reopen from the floating wrist panel
+    }
+  }
+
+  /** Type a name on the menu's keyboard; done(text) gets it on OK. */
+  type(title, text, done) {
+    this.keyboard = { title, text: text ?? '', shift: true, done };
+    this.redraw();
+  }
+
+  _key(id) {
+    const kb = this.keyboard;
+    if (id === 'cancel') this.keyboard = null;
+    else if (id === 'ok') { this.keyboard = null; if (kb.text.trim()) kb.done(kb.text.trim()); }
+    else if (id === 'back') kb.text = kb.text.slice(0, -1);
+    else if (id === 'clear') kb.text = '';
+    else if (id === 'shift') kb.shift = !kb.shift;
+    else if (id === 'space') kb.text += ' ';
+    else if (kb.text.length < 32) {
+      kb.text += kb.shift ? id : id.toLowerCase();
+      if (kb.shift && /[A-Z]/.test(id)) kb.shift = false; // capital first, then lower case
+    }
+    this.redraw();
+  }
+
+  _keyboard() {
+    const { ctx } = this;
+    const kb = this.keyboard;
+    ctx.fillStyle = '#38e8ff';
+    ctx.font = '700 40px system-ui, sans-serif';
+    ctx.fillText(kb.title, 40, 70, W - 80);
+    ctx.fillStyle = '#0b1020';
+    ctx.fillRect(40, 100, W - 80, 84);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '600 40px system-ui, sans-serif';
+    ctx.fillText(`${kb.text}▏`, 60, 156, W - 120);
+    const size = 84, gap = 8;
+    KEY_ROWS.forEach((row, r) => {
+      const x0 = 40 + (r % 2) * 14;
+      [...row].forEach((ch, i) => {
+        const label = kb.shift ? ch : ch.toLowerCase();
+        this.button(`key:${ch}`, label, x0 + i * (size + gap), 206 + r * (size + gap), size, size);
+      });
+    });
+    const y = 206 + 4 * (size + gap) + 6;
+    this.button('key:shift', kb.shift ? 'ABC' : 'abc', 40, y, 150, 80, { small: true, selected: kb.shift });
+    this.button('key:space', 'Space', 202, y, 300, 80, { small: true });
+    this.button('key:back', '⌫', 514, y, 120, 80);
+    this.button('key:clear', 'Clear', 646, y, 140, 80, { small: true });
+    this.button('key:cancel', 'Cancel', 40, H - 96, 240, 74, { small: true });
+    this.button('key:ok', 'OK', W - 280, H - 96, 240, 74, { selected: true });
+  }
 
   _handle(id) {
     const [kind, a, b] = id.split(':');
     const companion = this.companions.selected;
     if (kind === 'close') return this.close();
+    if (kind === 'key') return this.keyboard && this._key(a);
     if (kind === 'tab') { this.tab = a; return this.redraw(); }
     if (kind === 'select') { this.companions.select(this.companions.items[+a]); return this.redraw(); }
     if (kind === 'addpkg') { this.actions.addCompanion(a); return this.redraw(); }
     if (kind === 'anim') { this.actions.animation(a, b); return this.redraw(); }
     if (kind === 'removecompanion') { this.actions.removeCompanion(); return this.redraw(); }
+    if (kind === 'hide') { this.actions.toggleHidden(); return this.redraw(); }
+    if (kind === 'showall') { this.actions.showAll(); return this.redraw(); }
     if (!companion) return;
+    if (kind === 'renamechar') return this.type(`Name for ${companion.name}`, companion.name, name => this.renameCharacter?.(companion, name));
+    if (kind === 'renamepose') {
+      const key = companion.poseKey;
+      return this.type(`Name for "${companion.poseLabel}"`, companion.poseLabel, name => this.actions.renamePose(key, name));
+    }
+    if (kind === 'updatepose') this.actions.updatePose();
+    if (kind === 'editanim') { this.actions.animation('edit', companion.poseKey); this.tab = 'animate'; }
     if (kind === 'pose') this.actions.setPose(a);
     if (kind === 'posepage') this.posePage += +a;
     if (kind === 'savepose') {
@@ -73,6 +161,7 @@ export class FloatingMenu extends CanvasPanel {
 
   draw(ctx) {
     this.background(40);
+    if (this.keyboard) return this._keyboard();
     const companion = this.companions.selected;
     ctx.fillStyle = '#38e8ff';
     ctx.font = '700 46px system-ui, sans-serif';
@@ -97,7 +186,7 @@ export class FloatingMenu extends CanvasPanel {
   _label(text, y) {
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '600 28px system-ui, sans-serif';
-    this.ctx.fillText(text, 40, y);
+    this.ctx.fillText(text, 40, y, W - 80);
   }
 
   /** Pose buttons (saved poses last, marked ★), then Save pose / Delete. */
@@ -113,29 +202,46 @@ export class FloatingMenu extends CanvasPanel {
       const x = 40 + (i % cols) * (w + 12);
       const y = 204 + Math.floor(i / cols) * (h + 10);
       const pose = companion.poses[key];
-      const label = `${pose.frames ? '▶ ' : pose.custom ? '★ ' : ''}${pose.label ?? key}`;
+      const label = `${pose.frames ? '▶ ' : pose.custom ? '★ ' : ''}${pose.label ?? key}${pose.sound ? ' ♪' : ''}`;
       this.button(`pose:${key}`, label, x, y, w, h, { selected: key === companion.poseKey, small: true });
     });
-    const y = H - 104;
-    this.button('savepose', 'Save pose', 40, y, 250, 72, { small: true });
-    if (companion.pose?.custom) this.button('deletepose', 'Delete ★', 302, y, 220, 72, { small: true });
+    const py = 204 + 4 * (h + 10) + 8;
     if (pages > 1) {
-      this.button('posepage:-1', '◀', W - 300, y, 90, 72, { small: true });
+      this.button('posepage:-1', '◀', W - 300, py, 90, 64, { small: true });
       this.ctx.fillStyle = '#cbd5e1';
       this.ctx.font = '28px system-ui, sans-serif';
-      this.ctx.fillText(`${this.posePage + 1}/${pages}`, W - 196, y + 46);
-      this.button('posepage:1', '▶', W - 130, y, 90, 72, { small: true });
+      this.ctx.fillText(`${this.posePage + 1}/${pages}`, W - 196, py + 42);
+      this.button('posepage:1', '▶', W - 130, py, 90, 64, { small: true });
     }
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, y - 14, W - 80);
+    this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, H - 150, W - 80);
+    this.ctx.fillText('♪ = plays a sound (add one on the 2D page, My poses).', 40, H - 120, W - 80);
+    const y = H - 104;
+    const pose = companion.pose;
+    this.button('savepose', 'Save pose', 40, y, 210, 72, { small: true });
+    if (pose?.custom) {
+      if (pose.frames) this.button('editanim', 'Edit ▶', 262, y, 200, 72, { small: true });
+      else this.button('updatepose', 'Update ★', 262, y, 200, 72, { small: true });
+      this.button('renamepose', 'Rename', 474, y, 200, 72, { small: true });
+      this.button('deletepose', 'Delete', 686, y, 180, 72, { small: true });
+    }
   }
 
   /** Keyframes of the animation being made, their times, play / save. */
-  _animate() {
+  _animate(companion) {
     const anim = this.actions.anim;
     const { ctx } = this;
-    this._label(anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224);
+    if (!anim.frames.length) {
+      // Saved animations to change.
+      const mine = companion.poseOrder.filter(key => companion.poses[key].custom && companion.poses[key].frames);
+      if (mine.length) {
+        this._label('Or change a saved one:', 440);
+        mine.slice(0, 8).forEach((key, i) => this.button(`anim:edit:${key}`, `▶ ${companion.poses[key].label}`, 40 + (i % 4) * 240, 458 + Math.floor(i / 4) * 80, 228, 70, { small: true }));
+      }
+    }
+    const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
+    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
@@ -162,9 +268,18 @@ export class FloatingMenu extends CanvasPanel {
       this.button('anim:del', 'Delete keyframe', 352, y, 280, 62, { small: true });
     }
     const by = H - 104;
+    const few = anim.frames.length < 2;
+    if (editing) {
+      this.button('anim:add', 'Add keyframe', 40, by, 200, 72, { small: true });
+      this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 252, by, 150, 72, { small: true, disabled: few, selected: anim.playing });
+      this.button('anim:save', 'Save changes', 414, by, 230, 72, { small: true, disabled: few });
+      this.button('anim:saveas', 'Save as new', 656, by, 180, 72, { small: true, disabled: few });
+      this.button('anim:clear', 'Cancel', 848, by, 136, 72, { small: true });
+      return;
+    }
     this.button('anim:add', 'Add keyframe', 40, by, 250, 72, { small: true });
-    this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 302, by, 200, 72, { small: true, disabled: anim.frames.length < 2, selected: anim.playing });
-    this.button('anim:save', 'Save animation', 514, by, 270, 72, { small: true, disabled: anim.frames.length < 2 });
+    this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 302, by, 200, 72, { small: true, disabled: few, selected: anim.playing });
+    this.button('anim:save', 'Save animation', 514, by, 270, 72, { small: true, disabled: few });
     this.button('anim:clear', 'Clear', 796, by, 188, 72, { small: true, disabled: !anim.frames.length });
   }
 
@@ -177,10 +292,15 @@ export class FloatingMenu extends CanvasPanel {
     items.forEach((item, i) => {
       const x = 40 + (i % cols) * (w + 12);
       const y = 242 + Math.floor(i / cols) * 80;
-      this.button(`select:${i}`, `${i + 1}. ${item.name}`, x, y, w, 70, { selected: item === selected, small: true });
+      this.button(`select:${i}`, `${i + 1}. ${item.name}${item.hidden ? ' (hidden)' : ''}`, x, y, w, 70, { selected: item === selected, small: true });
     });
     let y = 242 + Math.ceil(items.length / cols) * 80 + 6;
-    if (selected) this.button('removecompanion', `Remove ${selected.name} from the room`, 40, y, W - 80, 66, { small: true });
+    if (selected) {
+      this.button('hide', selected.hidden ? 'Show' : 'Hide', 40, y, 180, 66, { small: true, selected: selected.hidden });
+      this.button('showall', 'Show all', 232, y, 180, 66, { small: true, disabled: !items.some(item => item.hidden) });
+      this.button('renamechar', 'Rename', 424, y, 180, 66, { small: true });
+      this.button('removecompanion', 'Remove from room', 616, y, W - 656, 66, { small: true });
+    }
     y += 100;
     this._label('Add to the room', y);
     const packages = this.library?.packages ?? [];

@@ -114,7 +114,8 @@ export class WireframeHumanoid {
     this._current = {};
     this._target = {};
     this._held = {};    // joint -> quaternion left by a limb drag; cleared by a pose change
-    this._drag = null;  // { end, target, turn } while a joint is being moved
+    this._drags = new Map(); // grab point -> { end, target, turn, move } while it is being moved (one per controller)
+    this.hidden = false;     // hidden in the room ("Hide" on the wrist menu)
     this._offset = new THREE.Vector3();  // body shift from the anchor, figure units (root space)
     this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
     this._preview = null;                // unsaved pose shown while making an animation
@@ -246,7 +247,7 @@ export class WireframeHumanoid {
     if (!this.poses[key]) key = this.poseOrder[0];
     this._held = {};
     this._heldOffset = null;
-    this._drag = null;
+    this._drags.clear();
     this._preview = null;
     this.poseKey = key;
     this._poseStart = this._clock;
@@ -267,7 +268,7 @@ export class WireframeHumanoid {
     this._preview = pose;
     this._held = {};
     this._heldOffset = null;
-    this._drag = null;
+    this._drags.clear();
     this._poseStart = this._clock;
   }
 
@@ -363,6 +364,20 @@ export class WireframeHumanoid {
     const oa = result.a.offset ?? [0, 0, 0], ob = result.b.offset ?? [0, 0, 0];
     result.offset.fromArray(oa.map((v, j) => v + (ob[j] - v) * result.t));
     return result;
+  }
+
+  /**
+   * How many times the current pose has started since it was set: 0 for a
+   * still pose, then 1, 2, ... each time an animation loops back to its
+   * first keyframe. Pose sounds play when this changes.
+   */
+  get poseStartedAt() { return this._poseStart; }
+
+  get poseCycle() {
+    const pose = this.pose;
+    if (this._preview || !pose?.frames?.length) return 0;
+    const total = pose.frames.reduce((sum, f) => sum + Math.max(0, f.blend ?? 0.8) + Math.max(0, f.hold ?? 0.3), 0);
+    return total > 0 ? Math.floor(Math.max(0, this._clock - this._poseStart) / total) : 0;
   }
 
   /** A frame's joint angles as quaternions (cached on the frame). */
@@ -535,18 +550,30 @@ export class WireframeHumanoid {
     } : null;
     const target = this.grabJointWorld(end);
     const move = spec.move ? { offset: this._offset.clone(), from: this.root.worldToLocal(target.clone()) } : null;
-    this._drag = { end, target, turn, move };
+    this._drags.set(end, { end, target, turn, move });
   }
 
   /** Where the dragged point should be, in world space (and how the controller is turned). */
-  dragLimb(worldTarget, controllerQuaternion) {
-    if (!this._drag) return;
-    this._drag.target.copy(worldTarget);
-    if (controllerQuaternion && this._drag.turn) this._drag.turn.now.copy(controllerQuaternion);
+  dragLimb(worldTarget, controllerQuaternion, end = this._drags.keys().next().value) {
+    const drag = this._drags.get(end);
+    if (!drag) return;
+    drag.target.copy(worldTarget);
+    if (controllerQuaternion && drag.turn) drag.turn.now.copy(controllerQuaternion);
   }
 
-  endLimbDrag() {
-    this._drag = null;
+  /** Let go of one grab point (or all of them). */
+  endLimbDrag(end) {
+    if (end) this._drags.delete(end);
+    else this._drags.clear();
+  }
+
+  get dragging() { return [...this._drags.keys()]; }
+
+  /** Hide in the room (and from rays, tags and joint dots) without removing. */
+  setHidden(hidden) {
+    this.hidden = !!hidden;
+    this.root.visible = !this.hidden;
+    if (this.hidden) this._drags.clear();
   }
 
   /** Restore limbs left in place (from a saved layout). */
@@ -569,14 +596,22 @@ export class WireframeHumanoid {
   _driverTarget(end, worldTarget) { return worldTarget.clone(); }
 
   /** Move the dragged point: IK for hands/feet, a swing for the rest, then the controller's twist. */
-  _solveDrag() {
-    const { end, target, turn } = this._drag;
+  _solveDrags() {
+    // Body first (hips, chest, head), then arms and legs, so two controllers
+    // can hold e.g. the hips and a hand, or both hands, at once.
+    const rank = end => GRAB[end].move ? 0 : end === 'chest' ? 1 : end === 'head' ? 2 : GRAB[end].ik ? 4 : 3;
+    const order = [...this._drags.values()].sort((a, b) => rank(a.end) - rank(b.end));
+    for (const drag of order) this._solveDrag(drag);
+  }
+
+  _solveDrag(drag) {
+    const { end, target, turn } = drag;
     const spec = GRAB[end];
     if (spec.ik) this._solveLimb(end, target);
     else if (spec.move) {
       // offset = offset at grab + how far the controller moved, in the companion's own space
-      const moved = this.root.worldToLocal(target.clone()).sub(this._drag.move.from).divideScalar(this.scale);
-      this._heldOffset = this._drag.move.offset.clone().add(moved);
+      const moved = this.root.worldToLocal(target.clone()).sub(drag.move.from).divideScalar(this.scale);
+      this._heldOffset = drag.move.offset.clone().add(moved);
       this._offset.copy(this._heldOffset);
     } else this._solveSwing(spec.swing, end, target);
     if (turn) {
@@ -647,7 +682,7 @@ export class WireframeHumanoid {
     this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
     this._offset.lerp(this._targetOffset(), blend);
     this._writeJoints();
-    if (this._drag) this._solveDrag();
+    if (this._drags.size) this._solveDrags();
     this._applyBlink(this._blinkAmount(delta));
     if (this._torso) this._torso.scale.z = 0.75 * this.build * (1 + 0.06 * this.breathAmount);
     // A head placed by hand stays put instead of following you.
@@ -829,6 +864,7 @@ export class WireframeHumanoid {
       yaw: +this.root.rotation.y.toFixed(4),
       pose: this.poseKey,
       ...(this._heldOffset ? { offset: this._heldOffset.toArray().map(v => +v.toFixed(4)) } : {}),
+      ...(this.hidden ? { hidden: true } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };

@@ -105,6 +105,19 @@ For a work session (feedback → change → test → PR → deploy) use the
   built-ins, record.name for mine), Bones…, Replace file…, remove (built-ins hidden via `hidden`).
   Bone form: panel.wide + `#bone-stage` fills the view (BonePicker sizes to container, floor grid).
   All in test:xr (fixture face has an Fcl_EYE_Close morph). Not headset-tested.
+- PR #16 (feedback round): full menu (FloatingMenu) now rides on the left grip in the wrist panel's place
+  (`menu.update(presenting, input)`, `onWrist`, scale 0.6; HUD `covered`); floats only with hand tracking /
+  desktop. HUD 768×800: Poses/Animate/Room, Extras/Outfit/Clothes, Hide/Show all/Joints, Hands/Sound/Exit.
+  Hide: `companion.setHidden` (root invisible, out of hitTargets/tags/dots/sounds), `companions.setHidden`
+  moves selection, layout `hidden`; 2D room chips have hide/show. Hand gestures: `input.handGestures`
+  + `acceptsWorld(hand)` (off = gamepad-less hands only click panels), settings `hands`. Two-controller
+  grabs: `_drags` Map per grab point, solved hips→chest→head→swings→IK; `dragLimb(p, q, end)`,
+  `endLimbDrag(end)`. Edit saved animation: `animation('edit', key)` → `anim.editing`, save overwrites via
+  `customPoses.update` (keeps label/sound), `saveas`. `updatePose` (★ overwrite), `renamePose`.
+  In-MR keyboard: `menu.type(title, text, done)` (`key:*` ids). Pose sounds: `src/companions/PoseSounds.js`
+  (IndexedDB store `sounds` in DB v2 via `SoundStore`, pose.sound = file name; PositionalAudio at the head;
+  plays on pose set and each `poseCycle`); 2D "My poses & animations" (#my-poses: rename, ♪ Sound…, ✕♪,
+  Delete). All in test:xr. Not headset-tested.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

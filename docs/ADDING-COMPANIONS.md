@@ -234,8 +234,8 @@ public/accessories/
   ribbon-headband/accessory.json
 ```
 
-In MR: point the right ray at **Accessories** on the wrist panel and pull the
-trigger. In the floating menu, choose an accessory for each slot (or **None**),
+In MR: point the right ray at **Extras** on the wrist panel and pull the
+trigger. In the menu, choose an accessory for each slot (or **None**),
 then a colour.
 
 ### Add an accessory
@@ -449,9 +449,13 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
      companion stands or sits (lean on a wall, slide along the sofa, kneel
      lower); turn the controller to turn or tilt the body. Reach in only.
 3. Let go: the joint stays there. Repeat for as many joints as you like.
+   With **two controllers** you can hold a different joint in each at once
+   (both hands, a hand and the hips, a foot and the head…).
 4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
    to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
-   models you add later. **Delete ★** removes the selected saved pose.
+   models you add later. With a saved pose picked: **Update ★** overwrites it
+   with how the companion stands now, **Rename** types a new name on the
+   menu's keyboard, **Delete** removes it.
 
 Saved poses stay on this device (browser storage, `mr-house:poses`). On the desktop
 page, the **Save pose** button under the pose list does the same. Saving while
@@ -465,7 +469,7 @@ To ship a saved pose with the site, copy it from the browser console
 
 Make your own looping movement, like the built-in wave:
 
-1. Wrist panel → **Poses** → **Animate** tab.
+1. Wrist panel → **Animate**.
 2. Pose the companion (grip joints, or pick a pose), then **Add keyframe**.
 3. Change the pose, **Add keyframe** again. Repeat for as many as you like.
 4. Pick a keyframe number to set its times: **Move in** is how long the move
@@ -475,7 +479,24 @@ Make your own looping movement, like the built-in wave:
    **Update from pose**, or **Delete keyframe**.
 5. **▶ Play** to watch it (change times while it plays), **■ Stop**,
    **Save animation**. It is added as **▶ My animation 1** for every companion,
-   in the Poses list and on A/B. **Delete ★** removes it like a saved pose.
+   in the Poses list and on A/B. **Delete** removes it like a saved pose.
+
+To change a saved animation: pick it in the Poses tab and press **Edit ▶**
+(or, with no keyframes in progress, pick it under "Or change a saved one" in
+the Animate tab). Its keyframes load; change them as above, then **Save
+changes** (same name, same place) or **Save as new**. **Cancel** leaves it as
+it was.
+
+### Names and sounds (My poses on the 2D page)
+
+The **My poses & animations** section of the side panel lists everything you
+saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
+audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). A still pose plays it once
+when a companion takes the pose; an animation plays it each time it loops back
+to keyframe 1. The sound comes from the companion's head. **✕♪** removes it.
+Sound files stay in this browser on this device (IndexedDB), like My models.
+Wrist panel → **Sound: off** mutes all pose sounds. Poses with a sound show ♪
+in the Poses tab.
 
 In a pose file an animation is a pose with `"frames"`: a list of
 `{ "joints": {...}, "offset": [x, y, z], "blend": seconds, "hold": seconds }`.
@@ -532,7 +553,9 @@ Sit & wave, Sit back, Lie down.
 | X | Add a companion (up to 6) |
 | Y | Swap the selected companion to the next package |
 | Right stick click | Turn the companion to face you |
-| Left stick click | Hide / show the wrist panel |
-| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Accessories / Outfit / Room** open the floating menu. **Joints** shows / hides the joint dots. **Exit MR** goes back to the page |
-| Floating menu tabs | **Room** (pick a companion, add a chosen character, remove from the room), **Poses**, **Animate**, **Extras** (accessories), **Outfit**, **Clothes** |
-| Right ray + trigger on the floating menu | Choose; **✕** closes it |
+| Grip on two joints | Each controller holds its own joint, so you can pose two at once |
+| Left stick click | Hide / show the wrist panel (and the menu) |
+| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** shows / hides the joint dots. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
+| Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Extras** (accessories), **Outfit**, **Clothes** |
+| Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. With hand tracking (no controller) the menu floats in front of you instead |
+| Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |

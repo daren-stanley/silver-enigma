@@ -4,17 +4,19 @@ import { CanvasPanel, wrapText } from './CanvasPanel.js';
 /**
  * Wrist main menu. Quest Browser has no DOM overlay in immersive-ar, so the
  * 2D page is invisible once MR starts: status messages are drawn here, and
- * its buttons open the floating menu for finer changes. It rides above the
- * left controller, or floats low in front of you with hand tracking.
+ * its buttons open the full menu (FloatingMenu) on that tab, which takes this
+ * panel's place on the wrist. It rides above the left controller, or floats
+ * low in front of you with hand tracking.
  */
 export class WristHud extends CanvasPanel {
   constructor(runtime, input) {
-    super({ width: 768, height: 700, worldWidth: 0.2 });
+    super({ width: 768, height: 800, worldWidth: 0.2 });
     this.runtime = runtime;
     this.input = input;
     this.mesh.visible = false;
     this.enabled = true;
-    this.state = { title: 'MR House', subtitle: '', message: '', picker: '', count: 0, joints: true };
+    this.state = { title: 'MR House', subtitle: '', message: '', picker: '', count: 0, joints: true, hands: true, sound: true, hidden: false, anyHidden: false };
+    this.covered = false; // the full menu is open in this panel's place
     this._host = null;
     this._float = new THREE.Group();
     this.redraw();
@@ -53,22 +55,29 @@ export class WristHud extends CanvasPanel {
 
     const w = 222;
     const col = i => 34 + (w + 12) * i;
-    this.button('menu:poses', 'Poses', col(0), 322, w, 84);
-    this.button('menu:accessories', 'Accessories', col(1), 322, w, 84);
-    this.button('menu:outfit', 'Outfit', col(2), 322, w, 84);
-    this.button('menu:room', 'Room', col(0), 418, w, 84);
-    this.button('joints', this.state.joints ? 'Joints: on' : 'Joints: off', col(1), 418, w, 84, { selected: this.state.joints });
-    this.button('exit', 'Exit MR', col(2), 418, w, 84);
+    const { state } = this;
+    const row = i => 322 + 96 * i;
+    this.button('menu:poses', 'Poses', col(0), row(0), w, 84);
+    this.button('menu:animate', 'Animate', col(1), row(0), w, 84);
+    this.button('menu:room', 'Room', col(2), row(0), w, 84);
+    this.button('menu:accessories', 'Extras', col(0), row(1), w, 84);
+    this.button('menu:outfit', 'Outfit', col(1), row(1), w, 84);
+    this.button('menu:clothes', 'Clothes', col(2), row(1), w, 84);
+    this.button('hide', state.hidden ? 'Show' : 'Hide', col(0), row(2), w, 84, { disabled: !state.count, selected: state.hidden });
+    this.button('showall', 'Show all', col(1), row(2), w, 84, { disabled: !state.anyHidden });
+    this.button('joints', state.joints ? 'Joints: on' : 'Joints: off', col(2), row(2), w, 84, { selected: state.joints });
+    this.button('hands', state.hands ? 'Hands: on' : 'Hands: off', col(0), row(3), w, 84, { selected: state.hands });
+    this.button('sound', state.sound ? 'Sound: on' : 'Sound: off', col(1), row(3), w, 84, { selected: state.sound });
+    this.button('exit', 'Exit MR', col(2), row(3), w, 84);
 
     ctx.fillStyle = '#94a3b8';
-    ctx.font = '24px system-ui, sans-serif';
-    ctx.fillText('Point the right ray at a button and pull the trigger.', 34, 552);
-    ctx.fillText('Trigger: place/select · Grip: carry, or move a joint · A/B: pose', 34, 590);
-    ctx.fillText('X: add · Y: swap · L-stick click: hide panel', 34, 628);
+    ctx.font = '23px system-ui, sans-serif';
+    ctx.fillText('Trigger: place/select · Grip: carry or move a joint · A/B: pose', 34, 744, 700);
+    ctx.fillText('X: add · Y: swap · L-stick click: hide this panel', 34, 778, 700);
   }
 
   update(active) {
-    this.mesh.visible = active && this.enabled;
+    this.mesh.visible = active && this.enabled && !this.covered;
     if (!active) return;
     const left = this.input.byHandedness('left');
     const host = left?.hasGamepad ? left.grip : this._float;
@@ -83,7 +92,7 @@ export class WristHud extends CanvasPanel {
         this.runtime.scene.add(this._float);
       } else {
         // Above the controller, tilted towards the eyes.
-        this.mesh.position.set(0, 0.09, 0.02);
+        this.mesh.position.set(0, 0.11, 0.02);
         this.mesh.rotation.set(-0.7, 0, 0);
         this.mesh.scale.setScalar(1);
         this.runtime.scene.remove(this._float);
