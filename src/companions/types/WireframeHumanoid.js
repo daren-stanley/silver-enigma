@@ -505,6 +505,7 @@ export class WireframeHumanoid {
     let best = null;
     const p = new THREE.Vector3();
     for (const joint of this.fineGrabJoints) {
+      if (this._drags.has(joint)) continue; // already in the other hand
       const distance = this.grabJointWorld(joint, p).distanceTo(point);
       if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
     }
@@ -578,6 +579,7 @@ export class WireframeHumanoid {
     const p = new THREE.Vector3();
     for (const joint of GRAB_JOINTS) {
       if (ray && GRAB[joint].ray === false) continue;
+      if (this._drags.has(joint)) continue; // already in the other hand: a second grip takes another joint
       const distance = this.grabJointWorld(joint, p).distanceTo(point);
       if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
     }

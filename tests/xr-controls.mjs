@@ -330,6 +330,25 @@ try {
       assert.ok(dist(r1, [r0[0] + 0.05, r0[1] + 0.12, r0[2] + 0.1]) < 0.05, `right hand followed (${dist(r1, [r0[0] + 0.05, r0[1] + 0.12, r0[2] + 0.1]).toFixed(3)})`);
     });
     await button('left', 'squeeze', 0); await button('right', 'squeeze', 0); await wait(300);
+    // Headset feedback: the second grip took the joint the first controller already held
+    // (it was the nearest) and dropped it. Held joints are skipped now.
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    await wait(800);
+    const l2 = await jointPos('lHand');
+    const gl2 = await gripAtWith('left', l2);
+    await button('left', 'squeeze', 1); await wait(200);
+    await gripAtWith('right', l2); // right controller right onto the held hand
+    await step('a second grip next to a held joint leaves the first one held', async () => { await button('right', 'squeeze', 1); await wait(300); }, async () => {
+      const state = await page.evaluate(() => {
+        const { interaction, input } = window.mrHouse;
+        const by = side => interaction.grabs.get(input.hands.find(h => h.handedness === side));
+        return { left: by('left')?.joint, right: by('right')?.joint ?? null, carrying: !!by('right') && !by('right').joint };
+      });
+      assert.equal(state.left, 'lHand', 'left controller still holds the hand');
+      assert.notEqual(state.right, 'lHand', 'right took another joint (or none)');
+      assert.equal(state.carrying, false, 'right did not pick up the whole companion');
+    });
+    await button('left', 'squeeze', 0); await button('right', 'squeeze', 0); await wait(300);
     await page.evaluate(p => { xrDevice.controllers.left.position.set(...p); xrDevice.controllers.right.position.set(0.25, 1.2, -0.2); }, leftHome);
     await wait(300);
   }
@@ -350,19 +369,44 @@ try {
     await page.evaluate(i => window.mrHouse.companions.select(window.mrHouse.companions.items[i]), before);
   }
 
-  // Hand gestures off: a tracked hand (no gamepad) can't place or select, only click menus.
+  // Hand gestures off: tracked hands can't place or select, only click menus. Quest Browser
+  // (and IWER) give a tracked hand a gamepad with the pinch on button 0, so a hand must be
+  // told apart by its XRHand, not by "has no gamepad".
   await step('wrist "Hands: off"', async () => { await aimAtButton('hud', 'hands'); await tap('right', 'trigger'); }, async s => {
     assert.match(s.status, /Hand gestures off/);
     assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('mr-house:settings'))).hands, false, 'saved');
-    const result = await page.evaluate(() => {
-      const { interaction, companions } = window.mrHouse;
-      const before = companions.selected.root.position.toArray();
-      const fakeHand = { handedness: 'right', hasGamepad: false, ui: null, companion: null, surface: { point: { x: 1, y: 0, z: 1 }, horizontal: true } };
-      interaction.press(fakeHand, 'trigger');
-      return { same: companions.selected.root.position.toArray().every((v, i) => v === before[i]), accepts: window.mrHouse.input.acceptsWorld(fakeHand), controller: window.mrHouse.input.acceptsWorld({ hasGamepad: true }) };
-    });
-    assert.deepEqual(result, { same: true, accepts: false, controller: true }, 'pinch ignored, controllers unaffected');
   });
+  {
+    const handState = () => page.evaluate(() => {
+      const hand = window.mrHouse.input.hands.find(h => h.handedness === 'right');
+      return { isHand: hand.isHand, hasGamepad: hand.hasGamepad, accepts: window.mrHouse.input.acceptsWorld(hand), surface: !!hand.surface };
+    });
+    const where = () => page.evaluate(() => window.mrHouse.companions.selected.root.position.toArray());
+    const pinch = async () => {
+      await page.evaluate(() => xrDevice.hands.right.updatePinchValue(1)); await wait(250);
+      await page.evaluate(() => xrDevice.hands.right.updatePinchValue(0)); await wait(300);
+    };
+    await page.evaluate(() => { xrDevice.primaryInputMode = 'hand'; });
+    await wait(500);
+    await page.evaluate(() => xrDevice.hands.right.position.set(0.2, 1.3, -0.3));
+    await wait(300);
+    const before = await where();
+    await step('hands off: a real tracked hand (with its Quest gamepad) can\'t place', pinch, async () => {
+      const state = await handState();
+      assert.equal(state.isHand, true, 'seen as a hand');
+      assert.equal(state.accepts, false, 'hand ignored by the room');
+      assert.deepEqual(await where(), before, 'companion not moved by the pinch');
+      assert.equal(await page.evaluate(() => window.mrHouse.interaction.grabs.size), 0);
+    });
+    await page.evaluate(() => { window.mrHouse.interaction.toggleHandGestures(); });
+    await step('hands on: the same hand acts on the room again', async () => wait(300), async () => {
+      const state = await handState();
+      assert.equal(state.accepts, true);
+    });
+    await page.evaluate(() => { window.mrHouse.interaction.toggleHandGestures(); xrDevice.primaryInputMode = 'controller'; });
+    await wait(500);
+    assert.equal(await page.evaluate(() => window.mrHouse.input.hands.filter(h => h.isController).length), 2, 'controllers back');
+  }
   await aimAtButton('hud', 'hands'); await tap('right', 'trigger');
   assert.equal(await page.evaluate(() => window.mrHouse.input.handGestures), true);
 
@@ -659,6 +703,34 @@ try {
     await page.press(`#my-poses .my-pose[data-key="${animKey}"] .pose-name`, 'Enter');
     await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].label === 'Wave loop', animKey);
     console.log('  ✓ My poses: sound added / removed, renamed');
+  }
+
+  // My models with the Name left blank: the name inside the file (VRM meta), else the file name.
+  {
+    const withVrmName = (bytes, name) => {
+      const buf = Buffer.from(bytes);
+      const jsonLength = buf.readUInt32LE(12);
+      const json = JSON.parse(buf.subarray(20, 20 + jsonLength).toString('utf8'));
+      json.extensions = { ...json.extensions, VRMC_vrm: { specVersion: '1.0', meta: { name } } };
+      let text = JSON.stringify(json);
+      while (Buffer.byteLength(text) % 4) text += ' ';
+      const chunk = Buffer.from(text);
+      const rest = buf.subarray(20 + jsonLength);
+      const head = Buffer.alloc(20);
+      head.write('glTF', 0); head.writeUInt32LE(2, 4); head.writeUInt32LE(20 + chunk.length + rest.length, 8);
+      head.writeUInt32LE(chunk.length, 12); head.write('JSON', 16);
+      return Buffer.concat([head, chunk, rest]);
+    };
+    const addBlank = async (name, buffer) => {
+      await page.fill('#model-name', '');
+      await page.setInputFiles('#model-file', { name, mimeType: 'application/octet-stream', buffer });
+      await page.click('#add-model');
+      await page.waitForFunction(() => /^Added "/.test(document.querySelector('#status').textContent), null, { timeout: 20000 });
+      return page.evaluate(() => document.querySelector('#status').textContent.match(/^Added "(.*?)"/)[1]);
+    };
+    assert.equal(await addBlank('char_export_v2.vrm', withVrmName(glb, 'Mika')), 'Mika', 'blank name → the VRM\'s own name');
+    assert.equal(await addBlank('plain_figure.glb', Buffer.from(glb)), 'plain_figure', 'no name inside → the file name');
+    console.log('  ✓ My models: blank name uses the model\'s own name, else the file name');
   }
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');

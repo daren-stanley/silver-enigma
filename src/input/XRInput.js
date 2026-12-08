@@ -71,7 +71,11 @@ export class XRInput {
       companion: null,   // companion under the ray
       companionDistance: Infinity,
       get connected() { return !!this.source; },
-      get hasGamepad() { return !!this.source?.gamepad?.buttons?.length; }
+      get hasGamepad() { return !!this.source?.gamepad?.buttons?.length; },
+      // Quest Browser gives tracked hands a gamepad too (pinch on button 0), so
+      // "is it a hand" has to come from the XRHand, not from the gamepad.
+      get isHand() { return !!this.source?.hand || !!this.source?.profiles?.some(p => p.includes('hand')); },
+      get isController() { return this.hasGamepad && !this.isHand; }
     };
 
     controller.addEventListener('connected', event => {
@@ -123,7 +127,7 @@ export class XRInput {
   }
 
   /** Whether this source may act on companions and surfaces (controllers always; hands when gestures are on). */
-  acceptsWorld(hand) { return this.handGestures || hand.hasGamepad; }
+  acceptsWorld(hand) { return this.handGestures || !hand.isHand; }
 
   byHandedness(handedness) { return this.hands.find(hand => hand.source && hand.handedness === handedness); }
 
@@ -216,6 +220,8 @@ export class XRInput {
     const gamepad = hand.source.gamepad;
     if (!gamepad?.buttons?.length) { hand.axes.set(0, 0); return; }
     for (const [i, name] of Object.entries(BUTTONS)) {
+      // A hand's other buttons are gestures (palm-up menu pinch, swipes), not A/B/X/Y.
+      if (hand.isHand && name !== 'trigger') continue;
       const isDown = !!gamepad.buttons[i]?.pressed;
       const wasDown = !!hand.pressed[name];
       hand.pressed[name] = isDown;

@@ -59,7 +59,7 @@ export class FloatingMenu extends CanvasPanel {
    */
   update(active, input) {
     const left = active ? input.byHandedness('left') : null;
-    const host = left?.hasGamepad ? left.grip : this.scene;
+    const host = left?.isController ? left.grip : this.scene;
     if (this.mesh.parent === host) return;
     host.add(this.mesh);
     this.onWrist = host !== this.scene;
@@ -224,7 +224,7 @@ export class FloatingMenu extends CanvasPanel {
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
     this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, H - 150, W - 80);
-    this.ctx.fillText('♪ = plays a sound (add one on the 2D page, My poses).', 40, H - 120, W - 80);
+    this.ctx.fillText('♪ Sound: Exit MR → "My poses, animations & sounds" → ♪ Sound… on a ★/▶ pose.', 40, H - 120, W - 80);
     const y = H - 104;
     const pose = companion.pose;
     this.button('savepose', 'Save pose', 40, y, 210, 72, { small: true });

@@ -276,7 +276,7 @@ export class Interaction {
         for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
         this.companions.changed('pose');
-        return this.report(`Saved "${companion.poseLabel}". Every companion can play it (Poses menu, A/B).`);
+        return this.report(`Saved "${companion.poseLabel}". Every companion can play it (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
       }
       case 'clear':
         this.anim = { frames: [], index: -1, playing: false };
@@ -339,7 +339,7 @@ export class Interaction {
     const key = this.customPoses.add(companion.capturePose());
     companion.setPose(key, true);
     this.companions.changed('pose');
-    this.report(`Saved "${companion.poseLabel}". Every companion can use it (Poses menu, A/B).`);
+    this.report(`Saved "${companion.poseLabel}". Every companion can use it (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
     return key;
   }
 
@@ -424,6 +424,10 @@ export class Interaction {
     if (this.startLimbGrab(hand)) return;
     const companion = hand.companion;
     if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
+    // The other controller is posing this companion: don't carry them off (that would drop its joint).
+    if ([...this.grabs.values()].some(grab => grab.companion === companion && grab.joint)) {
+      return this.report(`Reach the second controller right onto another joint of ${companion.name} (the dot turns yellow), then grip.`);
+    }
     for (const [other, grab] of this.grabs) if (grab.companion === companion) { this.grabs.delete(other); companion.endLimbDrag(grab.joint); }
     this.companions.select(companion);
     const hitPoint = hand.companionPoint.clone();
@@ -580,19 +584,23 @@ export class Interaction {
   _updateJointMarkers() {
     if (!this.markers) return;
     if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; return; }
-    const shown = new Map(); // companion -> joint to highlight (or null)
+    const shown = new Map(); // companion -> joints to highlight (held or about to be gripped, one per controller)
     const p = new THREE.Vector3();
     if (this.fine) return this._updateFineMarkers(p);
+    const show = (companion, joint) => {
+      if (!shown.has(companion)) shown.set(companion, new Set());
+      if (joint) shown.get(companion).add(joint);
+    };
     for (const hand of this.input.hands) {
       if (!hand.source || hand.ui || !this.input.acceptsWorld(hand)) continue;
       const grab = this.grabs.get(hand);
-      if (grab) { if (grab.joint) shown.set(grab.companion, grab.joint); continue; }
+      if (grab) { if (grab.joint) show(grab.companion, grab.joint); continue; }
       const found = this.findGrabJoint(hand);
-      if (found) shown.set(found.companion, found.joint);
-      if (hand.companion && !shown.has(hand.companion)) shown.set(hand.companion, null);
+      if (found) show(found.companion, found.joint);
+      if (hand.companion) show(hand.companion);
       for (const companion of this.companions.items) {
         if (shown.has(companion) || companion.hidden) continue;
-        if (companion.nearestGrabJoint(hand.origin, SHOW_JOINTS)) shown.set(companion, null);
+        if (companion.nearestGrabJoint(hand.origin, SHOW_JOINTS)) show(companion);
       }
     }
     let i = 0;
@@ -602,7 +610,7 @@ export class Interaction {
         dot.visible = true;
         companion.grabJointWorld(joint, p);
         dot.position.copy(p);
-        const isHot = joint === hot;
+        const isHot = hot.has(joint);
         dot.material = isHot ? this._hotMaterial : this._dotMaterial;
         dot.scale.setScalar(isHot ? 1.8 : 1);
       }

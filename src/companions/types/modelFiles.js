@@ -187,7 +187,13 @@ async function openArchive(bytes, kind, entry) {
       byName.set(variant.split('/').pop(), url);
     }
   }
-  return { modelBytes, files, byName, urls };
+  return { modelBytes, modelPath: readableName(nameVariants(modelName)), files, byName, urls };
+}
+
+/** The character's own name inside a .vrm (VRM 1.0 meta.name, 0.x meta.title), else ''. */
+function gltfModelName(json) {
+  const meta = json?.extensions?.VRMC_vrm?.meta ?? json?.extensions?.VRM?.meta;
+  return String(meta?.name ?? meta?.title ?? '').trim();
 }
 
 /**
@@ -209,8 +215,9 @@ function zipManager({ files = new Map(), byName = new Map() } = {}, extra = {}) 
 }
 
 /**
- * Load any accepted model file. Resolves to { model, kind, gltf } where model
- * is an Object3D in roughly metres (MMD is scaled from its 8 cm units; other
+ * Load any accepted model file. Resolves to { model, kind, gltf, name } where
+ * name is the character's own name from the file (VRM meta, MMD header) or,
+ * inside an archive, the model's file name ('' when neither), and model is an Object3D in roughly metres (MMD is scaled from its 8 cm units; other
  * odd sizes are handled by the caller) and gltf is set for .glb/.vrm.
  */
 export async function loadModelFile(bytes, { entry, url } = {}) {
@@ -225,9 +232,10 @@ export async function loadModelFile(bytes, { entry, url } = {}) {
   }
   const buffer = modelBytes.buffer.slice(modelBytes.byteOffset, modelBytes.byteOffset + modelBytes.byteLength);
   try {
+    const fileName = zip?.modelPath?.split('/').pop().replace(MODEL, '') ?? '';
     if (kind === 'glb') {
       const gltf = await gltfLoader.parseAsync(buffer, url ? THREE.LoaderUtils.extractUrlBase(url) : '');
-      return { kind, gltf, model: gltf.scene };
+      return { kind, gltf, model: gltf.scene, name: gltfModelName(gltf.parser.json) || fileName };
     }
     if (kind === 'fbx') {
       const { manager, done } = zipManager(zip ?? {});
@@ -241,7 +249,7 @@ export async function loadModelFile(bytes, { entry, url } = {}) {
         manager.itemEnd('fbx');
       }
       await done;
-      return { kind, model };
+      return { kind, model, name: fileName };
     }
     if (kind === 'xps') {
       const { manager, done } = zipManager(zip ?? {});
@@ -255,7 +263,7 @@ export async function loadModelFile(bytes, { entry, url } = {}) {
         manager.itemEnd('xps');
       }
       await done;
-      return { kind, model };
+      return { kind, model, name: fileName };
     }
     // MMD
     const modelUrl = URL.createObjectURL(new Blob([modelBytes]));
@@ -269,7 +277,7 @@ export async function loadModelFile(bytes, { entry, url } = {}) {
     model.name = 'mmd';
     model.add(mesh);
     model.scale.setScalar(MMD_UNIT);
-    return { kind, model };
+    return { kind, model, name: mmdModelName(modelBytes) || fileName };
   } finally {
     zip?.urls.forEach(u => URL.revokeObjectURL(u));
   }
