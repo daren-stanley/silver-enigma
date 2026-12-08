@@ -40,11 +40,42 @@ export class CustomPoses {
     return key;
   }
 
+  /** Replace a saved pose's joints / keyframes, keeping its name and sound. */
+  update(key, pose) {
+    const old = this.poses[key];
+    if (!old) return;
+    const { label, sound } = old;
+    this._replace(key, { ...pose, label, ...(sound ? { sound } : {}) });
+  }
+
+  rename(key, label) {
+    const old = this.poses[key];
+    label = label?.trim();
+    if (!old || !label) return;
+    this._replace(key, { ...old, label });
+  }
+
+  /** Remember which sound file plays with a pose (the file itself is in PoseSounds). */
+  setSound(key, name) {
+    const old = this.poses[key];
+    if (!old) return;
+    const { sound, ...rest } = old;
+    this._replace(key, name ? { ...rest, sound: name } : rest);
+  }
+
+  _replace(key, pose) {
+    this.poses[key] = pose;
+    this._save();
+    for (const pkg of this.library.packages) if (pkg.poses[key]) pkg.poses[key] = pose;
+    this.onChange?.(key);
+  }
+
   remove(key) {
     if (!this.poses[key]) return;
     delete this.poses[key];
     this.order = this.order.filter(k => k !== key);
     this._save();
+    this.onRemove?.(key);
     for (const pkg of this.library.packages) {
       delete pkg.poses[key];
       const index = pkg.poseOrder.indexOf(key);

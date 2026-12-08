@@ -105,6 +105,28 @@ For a work session (feedback → change → test → PR → deploy) use the
   built-ins, record.name for mine), Bones…, Replace file…, remove (built-ins hidden via `hidden`).
   Bone form: panel.wide + `#bone-stage` fills the view (BonePicker sizes to container, floor grid).
   All in test:xr (fixture face has an Fcl_EYE_Close morph). Not headset-tested.
+- PR #16 (feedback round): full menu (FloatingMenu) now rides on the left grip in the wrist panel's place
+  (`menu.update(presenting, input)`, `onWrist`, scale 0.6; HUD `covered`); floats only with hand tracking /
+  desktop. HUD 768×800: Poses/Animate/Room, Extras/Outfit/Clothes, Hide/Show all/Joints, Hands/Sound/Exit.
+  Hide: `companion.setHidden` (root invisible, out of hitTargets/tags/dots/sounds), `companions.setHidden`
+  moves selection, layout `hidden`; 2D room chips have hide/show. Hand gestures: `input.handGestures`
+  + `acceptsWorld(hand)` (off = gamepad-less hands only click panels), settings `hands`. Two-controller
+  grabs: `_drags` Map per grab point, solved hips→chest→head→swings→IK; `dragLimb(p, q, end)`,
+  `endLimbDrag(end)`. Edit saved animation: `animation('edit', key)` → `anim.editing`, save overwrites via
+  `customPoses.update` (keeps label/sound), `saveas`. `updatePose` (★ overwrite), `renamePose`.
+  In-MR keyboard: `menu.type(title, text, done)` (`key:*` ids). Pose sounds: `src/companions/PoseSounds.js`
+  (IndexedDB store `sounds` in DB v2 via `SoundStore`, pose.sound = file name; PositionalAudio at the head;
+  plays on pose set and each `poseCycle`); 2D "My poses & animations" (#my-poses: rename, ♪ Sound…, ✕♪,
+  Delete). All in test:xr. Not headset-tested.
+- Fine bones (also PR #16): `src/companions/types/fineBones.js`. `findFineBones(map)` at preload → `pkg.fine`
+  (finger chains under each hand by name, else by position; jaw; eyes); `pkg.mouth` = mouth-open morphs
+  (`findExpression`, generalised from blinks). `FineRig` (GlbHumanoid only) calibrates per-finger curl/spread
+  axes in the hand frame (palm normal from finger row; palms down/inward at rest), applies after `_retarget`.
+  Values `{ lIndex: [curl, spread], mouth: [open], eyes: [yaw, pitch] }`: pose/frame `fine`, `_heldFine`
+  (layout `fine`, cleared by setPose), `fineValues()` blends keyframes. Grab: fingertip / chin / eye dot,
+  `interaction.fine` (wrist Joints cycles on→fine→off; Hands tab toggle), reach 4.5 cm, selected companion only.
+  Hands tab: side + `HAND_SHAPES`, mouth, eyes ahead. Fixture has VRoid fingers, eyes, Fcl_MTH_A. Not tested
+  on a real model's fingers yet.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

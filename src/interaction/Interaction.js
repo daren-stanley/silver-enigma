@@ -7,6 +7,7 @@ const FLOOR_SNAP = 0.12;
 const LIMB_REACH = 0.14;     // metres from the controller to a joint to grab it directly
 const LIMB_RAY_REACH = 0.1;  // metres from the ray hit to a joint to grab it from afar
 const SHOW_JOINTS = 0.5;     // metres: joint dots show when a controller is this close to a body
+const FINE_REACH = 0.045;    // metres from the controller to a fingertip / chin / eye dot (fine mode)
 
 /**
  * Turns controller input into companion actions.
@@ -38,6 +39,7 @@ export class Interaction {
     this.report = report;
     this.grabs = new Map(); // hand -> grab state
     this.showJoints = true;
+    this.fine = false; // fine mode: grab fingers, chin, eyes of the selected companion instead of limbs
     this.anim = { frames: [], index: -1, playing: false }; // animation being made (Animate tab)
     this._dirty = false;
     this._sinceSave = 0;
@@ -54,6 +56,7 @@ export class Interaction {
       if (button === 'trigger') hand.ui.panel.click(hand.ui.id);
       return;
     }
+    if (!this.input.acceptsWorld(hand)) return; // hand gestures off: pinches only work on menus
     const left = hand.handedness === 'left';
     switch (button) {
       case 'trigger': return this.trigger(hand);
@@ -119,13 +122,79 @@ export class Interaction {
     const index = items.indexOf(this.companions.selected);
     const next = items[(index + step + items.length) % items.length];
     this.companions.select(next);
-    this.report(`Selected ${items.indexOf(next) + 1}. ${next.name} (▼ above them).`);
+    this.report(next.hidden ? `Selected ${items.indexOf(next) + 1}. ${next.name} (hidden: "Show" brings them back).` : `Selected ${items.indexOf(next) + 1}. ${next.name} (▼ above them).`);
+  }
+
+  /** Hide the selected companion (or show it again if it is hidden). */
+  toggleHidden(companion = this.companions.selected) {
+    if (!companion) return this.report('Select a companion first.');
+    const hide = !companion.hidden;
+    for (const [hand, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(hand);
+    this.companions.setHidden(companion, hide);
+    this.report(hide ? `${companion.name} hidden. "Show all" brings everyone back.` : `${companion.name} is back.`);
+  }
+
+  showAll() {
+    const hidden = this.companions.items.filter(item => item.hidden);
+    if (!hidden.length) return this.report('Nobody is hidden.');
+    for (const item of hidden) item.setHidden(false);
+    this.companions.changed('hide');
+    this.report(`Showing ${hidden.length === 1 ? hidden[0].name : `all ${hidden.length}`} again.`);
+  }
+
+  /** Hand tracking pinches / grabs on companions and surfaces (menus always work). */
+  toggleHandGestures() {
+    this.input.handGestures = !this.input.handGestures;
+    this.report(this.input.handGestures ? 'Hand gestures on: pinch to place / select, grab to move.' : 'Hand gestures off: hands only click menu buttons. Controllers work as normal.');
+    return this.input.handGestures;
   }
 
   toggleJoints() {
     this.showJoints = !this.showJoints;
+    this.fine = false;
     this.report(this.showJoints ? 'Joint dots on.' : 'Joint dots off (grip still moves joints).');
     return this.showJoints;
+  }
+
+  /** Wrist "Joints" button: on → fine (fingers, chin, eyes) → off → on. Returns 'on' | 'fine' | 'off'. */
+  cycleJoints() {
+    if (this.showJoints && !this.fine) this.setFineMode(true);
+    else if (this.fine) { this.fine = false; this.showJoints = false; this.report('Joint dots off (grip still moves joints).'); }
+    else { this.showJoints = true; this.report('Joint dots on.'); }
+    this.hud?.set({ joints: this.jointsMode });
+    return this.jointsMode;
+  }
+
+  get jointsMode() { return this.fine ? 'fine' : this.showJoints ? 'on' : 'off'; }
+
+  setFineMode(on) {
+    this.fine = !!on;
+    if (this.fine) this.showJoints = true;
+    for (const [hand, grab] of this.grabs) if (grab.joint) { this.grabs.delete(hand); grab.companion.endLimbDrag(grab.joint); }
+    this.hud?.set({ joints: this.jointsMode });
+    const companion = this.companions.selected;
+    if (!this.fine) return this.report('Fine joints off: grip moves arms, legs, head and body again.');
+    if (!companion?.fineGrabJoints.length) return this.report(`Fine joints on, but ${companion?.name ?? 'this companion'} has no finger, mouth or eye bones (rigged models only). Hand shapes need finger bones too.`);
+    this.report(`Fine joints: small dots on ${companion.name}'s fingertips${companion.fineGrabJoints.includes('mouth') ? ', chin' : ''}${companion.fineGrabJoints.includes('eyes') ? ', eyes' : ''}. Reach in and grip one.`);
+  }
+
+  /** Hands tab: a hand shape on 'l', 'r' or 'both'. */
+  handShape(side, shape) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    if (!companion.hasFingers) return this.report(`${companion.name} has no finger bones.`);
+    companion.setHandShape(side, shape);
+    this.companions.changed('pose');
+    this.report(`${companion.name}: ${side === 'both' ? 'hands' : side === 'l' ? 'left hand' : 'right hand'} ${shape}. Save pose keeps it.`);
+  }
+
+  setFine(key, value, message) {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    if (!companion.fineGrabJoints.includes(key)) return this.report(`${companion.name} has no ${key === 'mouth' ? 'mouth shape or jaw bone' : 'eye bones'}.`);
+    companion.setFine(key, value);
+    this.companions.changed('pose');
+    this.report(`${companion.name}: ${message}.`);
   }
 
   exit() {
@@ -184,11 +253,27 @@ export class Interaction {
         anim.playing = false;
         companion.previewPose(frame ? this._framePose(frame) : null);
         return this.report('Stopped.');
-      case 'save': {
+      case 'edit': {
+        // Load a saved animation's keyframes to change them.
+        const key = arg ?? companion.poseKey;
+        const saved = this.customPoses?.poses[key];
+        if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
+        const meta = {};
+        for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
+        const frames = saved.frames.map(({ joints, offset, fine, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), blend, hold })));
+        this.anim = { frames, index: 0, playing: false, editing: key };
+        companion.previewPose(this._framePose(frames[0]));
+        return this.report(`Editing "${saved.label}": pick a keyframe, move joints, Update; then Save changes.`);
+      }
+      case 'save':
+      case 'saveas': {
         if (anim.frames.length < 2) return this.report('Add at least two keyframes first.');
-        const key = this.customPoses?.add(this._animationPose());
-        if (!key) return;
+        if (!this.customPoses) return;
+        let key = command === 'save' && this.customPoses.has(anim.editing) ? anim.editing : null;
+        if (key) this.customPoses.update(key, this._animationPose());
+        else key = this.customPoses.add(this._animationPose());
         this.anim = { frames: [], index: -1, playing: false };
+        for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
         this.companions.changed('pose');
         return this.report(`Saved "${companion.poseLabel}". Every companion can play it (Poses menu, A/B).`);
@@ -208,7 +293,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), blend, hold })) };
+    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), blend, hold })) };
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
@@ -256,6 +341,24 @@ export class Interaction {
     this.companions.changed('pose');
     this.report(`Saved "${companion.poseLabel}". Every companion can use it (Poses menu, A/B).`);
     return key;
+  }
+
+  /** Overwrite the selected companion's saved (★) still pose with how it stands now. */
+  updatePose() {
+    const companion = this.companions.selected;
+    const key = companion?.poseKey;
+    if (!this.customPoses?.has(key) || companion.pose?.frames) return this.report('Pick one of your saved (★) poses first.');
+    this.customPoses.update(key, companion.capturePose());
+    for (const item of this.companions.items) if (item.poseKey === key) item.setPose(key, item === companion);
+    this.companions.changed('pose');
+    this.report(`Updated "${companion.poseLabel}".`);
+  }
+
+  renamePose(key, label) {
+    if (!this.customPoses?.has(key) || !label?.trim()) return;
+    this.customPoses.rename(key, label);
+    this.companions.changed('pose');
+    this.report(`Renamed to "${label.trim()}".`);
   }
 
   deletePose(key = this.companions.selected?.poseKey) {
@@ -321,7 +424,7 @@ export class Interaction {
     if (this.startLimbGrab(hand)) return;
     const companion = hand.companion;
     if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
-    for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
+    for (const [other, grab] of this.grabs) if (grab.companion === companion) { this.grabs.delete(other); companion.endLimbDrag(grab.joint); }
     this.companions.select(companion);
     const hitPoint = hand.companionPoint.clone();
     this.grabs.set(hand, {
@@ -337,8 +440,15 @@ export class Interaction {
    * the one the ray hits next to. Null when neither is close enough.
    */
   findGrabJoint(hand) {
+    if (this.fine) {
+      const companion = this.companions.selected;
+      if (!companion || companion.hidden) return null;
+      const near = companion.nearestFineJoint(hand.origin, FINE_REACH);
+      return near ? { companion, joint: near.joint, distance: near.distance, ray: false } : null;
+    }
     let found = null;
     for (const companion of this.companions.items) {
+      if (companion.hidden) continue;
       const near = companion.nearestGrabJoint(hand.origin, LIMB_REACH);
       if (near && (!found || near.distance < found.distance)) found = { companion, joint: near.joint, distance: near.distance, ray: false };
     }
@@ -354,7 +464,12 @@ export class Interaction {
     const found = this.findGrabJoint(hand);
     if (!found) return false;
     const { companion, joint } = found;
-    for (const [other, grab] of this.grabs) if (grab.companion === companion) this.grabs.delete(other);
+    // The other controller can keep hold of a different joint of the same companion.
+    for (const [other, grab] of this.grabs) {
+      if (grab.companion !== companion || (grab.joint && grab.joint !== joint)) continue;
+      this.grabs.delete(other);
+      if (grab.joint) companion.endLimbDrag(grab.joint);
+    }
     this.companions.select(companion);
     const jointPoint = companion.grabJointWorld(joint);
     // Directly: the limb follows the controller. From afar: it rides the ray.
@@ -371,7 +486,7 @@ export class Interaction {
     if (!grab) return;
     this.grabs.delete(hand);
     if (grab.joint) {
-      grab.companion.endLimbDrag();
+      grab.companion.endLimbDrag(grab.joint);
       this.companions.changed('pose');
       return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there. Poses menu → Save pose keeps it; A/B resets.`);
     }
@@ -404,11 +519,11 @@ export class Interaction {
   update(delta) {
     const point = new THREE.Vector3();
     for (const [hand, grab] of this.grabs) {
-      if (!hand.source) { this.grabs.delete(hand); grab.companion.endLimbDrag?.(); continue; }
+      if (!hand.source) { this.grabs.delete(hand); grab.companion.endLimbDrag?.(grab.joint); continue; }
       if (grab.joint) {
         if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
         point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
-        grab.companion.dragLimb(point, controllerQuaternion(hand));
+        grab.companion.dragLimb(point, controllerQuaternion(hand), grab.joint);
         continue;
       }
       grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 2.0 * delta, 0.25, 8);
@@ -467,15 +582,16 @@ export class Interaction {
     if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; return; }
     const shown = new Map(); // companion -> joint to highlight (or null)
     const p = new THREE.Vector3();
+    if (this.fine) return this._updateFineMarkers(p);
     for (const hand of this.input.hands) {
-      if (!hand.source || hand.ui) continue;
+      if (!hand.source || hand.ui || !this.input.acceptsWorld(hand)) continue;
       const grab = this.grabs.get(hand);
       if (grab) { if (grab.joint) shown.set(grab.companion, grab.joint); continue; }
       const found = this.findGrabJoint(hand);
       if (found) shown.set(found.companion, found.joint);
       if (hand.companion && !shown.has(hand.companion)) shown.set(hand.companion, null);
       for (const companion of this.companions.items) {
-        if (shown.has(companion)) continue;
+        if (shown.has(companion) || companion.hidden) continue;
         if (companion.nearestGrabJoint(hand.origin, SHOW_JOINTS)) shown.set(companion, null);
       }
     }
@@ -489,6 +605,29 @@ export class Interaction {
         const isHot = joint === hot;
         dot.material = isHot ? this._hotMaterial : this._dotMaterial;
         dot.scale.setScalar(isHot ? 1.8 : 1);
+      }
+    }
+    for (; i < this._dots.length; i++) this._dots[i].visible = false;
+  }
+
+  /** Fine mode: small dots on the selected companion's fingertips, chin and eyes, always shown. */
+  _updateFineMarkers(p) {
+    const companion = this.companions.selected;
+    const hot = new Set();
+    for (const hand of this.input.hands) {
+      if (!hand.source || hand.ui || !this.input.acceptsWorld(hand)) continue;
+      const grab = this.grabs.get(hand);
+      const found = grab?.joint ? grab : this.findGrabJoint(hand);
+      if (found) hot.add(found.joint);
+    }
+    let i = 0;
+    if (companion && !companion.hidden) {
+      for (const joint of companion.fineGrabJoints) {
+        const dot = this._dot(i++);
+        dot.visible = true;
+        dot.position.copy(companion.grabJointWorld(joint, p));
+        dot.material = hot.has(joint) ? this._hotMaterial : this._dotMaterial;
+        dot.scale.setScalar(hot.has(joint) ? 0.7 : 0.4);
       }
     }
     for (; i < this._dots.length; i++) this._dots[i].visible = false;

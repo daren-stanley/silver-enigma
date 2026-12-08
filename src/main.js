@@ -4,6 +4,7 @@ import { DesktopPreview } from './core/DesktopPreview.js';
 import { CompanionLibrary } from './companions/CompanionLibrary.js';
 import { CompanionManager } from './companions/CompanionManager.js';
 import { CustomPoses } from './companions/CustomPoses.js';
+import { PoseSounds } from './companions/PoseSounds.js';
 import { XRInput } from './input/XRInput.js';
 import { Interaction } from './interaction/Interaction.js';
 import { WristHud } from './ui/WristHud.js';
@@ -29,7 +30,7 @@ const ui = {
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
   boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), reset: $('#reset'),
-  savePose: $('#save-pose'), deletePose: $('#delete-pose')
+  savePose: $('#save-pose'), deletePose: $('#delete-pose'), myPoses: $('#my-poses'), soundFile: $('#sound-file')
 };
 
 const runtime = createRuntime($('#app'));
@@ -49,25 +50,55 @@ function report(message) {
 const interaction = new Interaction({ runtime, input, companions, library, hud, report, poses: customPoses });
 const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction, library });
 const tags = new CompanionTags(runtime.scene, companions);
-interaction.showJoints = storage.get('settings')?.joints !== false;
+const sounds = new PoseSounds({ camera: runtime.camera, companions, poses: customPoses });
+const settings = storage.get('settings') ?? {};
+interaction.showJoints = settings.joints !== false;
+input.handGestures = settings.hands !== false;
+sounds.muted = settings.sound === false;
+const saveSetting = (key, value) => storage.set('settings', { ...storage.get('settings'), [key]: value });
 function openMenu(tab) {
   menu.open(tab, runtime.getViewerPosition().clone(), runtime.getViewerForward());
 }
-// Wrist main menu buttons open the floating menu on that tab.
+// Wrist main menu buttons open the full menu on that tab (in the wrist panel's place).
 hud.onClick = id => {
   if (id.startsWith('menu:')) return openMenu(id.slice(5));
   if (id.startsWith('pick:')) return interaction.selectStep(+id.slice(5));
   if (id === 'joints') {
-    const joints = interaction.toggleJoints();
-    storage.set('settings', { ...storage.get('settings'), joints });
-    return hud.set({ joints });
+    const mode = interaction.cycleJoints(); // on → fine → off
+    saveSetting('joints', mode !== 'off');
+    return;
   }
+  if (id === 'hands') {
+    const hands = interaction.toggleHandGestures();
+    saveSetting('hands', hands);
+    return hud.set({ hands });
+  }
+  if (id === 'sound') {
+    sounds.muted = !sounds.muted;
+    if (sounds.muted) for (const item of companions.items) sounds.stop(item);
+    saveSetting('sound', !sounds.muted);
+    report(sounds.muted ? 'Pose sounds off.' : 'Pose sounds on.');
+    return hud.set({ sound: !sounds.muted });
+  }
+  if (id === 'hide') return interaction.toggleHidden();
+  if (id === 'showall') return interaction.showAll();
   if (id === 'exit') { menu.close(); return interaction.exit(); }
 };
+{
+  // Left stick click hides the wrist panel, and the menu with it.
+  const toggle = hud.toggle.bind(hud);
+  hud.toggle = () => { toggle(); if (!hud.enabled) menu.close(); };
+}
+menu.renameCharacter = (companion, name) => {
+  const pkg = library.get(companion.packageId);
+  if (pkg) renameCharacter(pkg, name);
+};
+customPoses.onRemove = key => sounds.detach(key);
+customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
+window.mrHouse = { sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -87,9 +118,57 @@ function refreshUi() {
     subtitle: selected ? `Pose: ${selected.poseLabel}  ·  ${companions.items.length} in room` : 'No companion selected',
     picker: selected ? `${companions.items.indexOf(selected) + 1}/${companions.items.length}  ${selected.name}` : '',
     count: companions.items.length,
-    joints: interaction.showJoints
+    joints: interaction.jointsMode,
+    hands: input.handGestures,
+    sound: !sounds.muted,
+    hidden: !!selected?.hidden,
+    anyHidden: companions.items.some(item => item.hidden)
   });
+  renderMyPoses();
 }
+
+// ------------------------------------------------- My poses & animations --
+// Rename, add a sound to, or delete the poses and animations you saved.
+let soundTarget = null;
+function renderMyPoses() {
+  const rows = customPoses.order.map(key => {
+    const pose = customPoses.poses[key];
+    const row = Object.assign(document.createElement('div'), { className: 'my-pose' });
+    row.dataset.key = key;
+    const mark = document.createElement('span');
+    mark.textContent = pose.frames ? '▶' : '★';
+    const name = Object.assign(document.createElement('input'), { type: 'text', value: pose.label ?? key, maxLength: 40, title: 'Name (Enter to save)' });
+    name.className = 'pose-name';
+    name.addEventListener('change', () => interaction.renamePose(key, name.value));
+    const sound = Object.assign(document.createElement('button'), { className: 'quiet pose-sound', textContent: pose.sound ? '♪ Change…' : '♪ Sound…', title: 'Play a sound file with this pose' });
+    sound.addEventListener('click', () => { soundTarget = key; ui.soundFile.value = ''; ui.soundFile.click(); });
+    row.append(mark, name, sound);
+    if (pose.sound) {
+      const off = Object.assign(document.createElement('button'), { className: 'quiet pose-sound-off', textContent: '✕♪', title: 'Remove the sound' });
+      off.addEventListener('click', async () => { await sounds.detach(key); report(`"${pose.label}" has no sound now.`); });
+      row.append(off, Object.assign(document.createElement('span'), { className: 'sound-name', textContent: `♪ ${pose.sound}${sounds.has(key) ? '' : ' (file missing: add it again)'}` }));
+    }
+    const del = Object.assign(document.createElement('button'), { className: 'danger pose-delete', textContent: 'Delete' });
+    del.addEventListener('click', () => { if (confirm(`Delete "${pose.label}"?`)) interaction.deletePose(key); });
+    row.append(del);
+    return row;
+  });
+  ui.myPoses.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'None yet: in the headset, move joints with grip, then Poses → Save pose.' })]));
+}
+ui.soundFile.addEventListener('change', async () => {
+  const file = ui.soundFile.files[0];
+  const key = soundTarget;
+  if (!file || !customPoses.has(key)) return;
+  if (file.size > 20 * 1048576) return report('That sound file is over 20 MB: use a shorter clip.');
+  try {
+    await sounds.attach(key, file);
+    report(`"${customPoses.poses[key].label}" will play "${file.name}".`);
+  } catch (error) {
+    console.error(error);
+    report(`Couldn't keep that sound: ${error.message}`);
+  }
+});
+document.addEventListener('pointerdown', () => sounds.resume(), { once: true });
 companions.onChange(refreshUi);
 
 ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
@@ -167,10 +246,13 @@ function renderRoster() {
   ui.roomChips.replaceChildren(...(companions.items.length ? companions.items.map((item, i) => {
     const chip = Object.assign(document.createElement('span'), { className: `chip${item === selected ? ' selected' : ''}`, textContent: `${i + 1}. ${item.name}` });
     chip.title = 'Select';
+    if (item.hidden) chip.classList.add('hidden-companion');
+    const eye = Object.assign(document.createElement('button'), { className: 'eye', textContent: item.hidden ? 'show' : 'hide', title: item.hidden ? 'Show again' : 'Hide (stays in the room)' });
     const x = Object.assign(document.createElement('button'), { className: 'x', textContent: '✕', title: 'Remove from the room' });
-    chip.append(x);
+    chip.append(eye, x);
     chip.addEventListener('click', event => {
       if (event.target === x) { companions.remove(item); return report(`Removed ${item.name} from the room.`); }
+      if (event.target === eye) return interaction.toggleHidden(item);
       companions.select(item);
     });
     return chip;
@@ -260,7 +342,7 @@ async function replaceMyModelFile(record, file) {
   const { bones, entry, ...rest } = record;
   const ok = await installMyModel({ ...rest, model: file }, { replacing: true, place: !placed.length });
   if (ok && placed.length) {
-    for (const { position, yaw, pose, style } of placed) companions.add(id, { position, yaw, pose, style });
+    for (const { position, yaw, pose, style, hidden, held, offset, fine } of placed) companions.add(id, { position, yaw, pose, style, hidden, held, offset, fine });
     companions.changed('add');
   }
   if (!companions.items.length) spawnDefault();
@@ -461,7 +543,7 @@ function showBoneForm(record, boneNames, chosen, missing = [], { model = null } 
       library.removePackage(id);
       const ok = await installMyModel({ ...record, bones }, { replacing: true, place: !placed.length });
       if (ok && placed.length) {
-        for (const { position, yaw, pose, style, held, offset } of placed) companions.add(id, { position, yaw, pose, style, held, offset });
+        for (const { position, yaw, pose, style, held, offset, hidden, fine } of placed) companions.add(id, { position, yaw, pose, style, held, offset, hidden, fine });
         companions.changed('add');
       }
       if (!companions.items.length) spawnDefault();
@@ -499,6 +581,7 @@ ui.enter.addEventListener('click', async () => {
   ui.enter.disabled = true;
   try {
     report('Requesting mixed reality session…');
+    sounds.resume();
     await runtime.enterAR();
   } catch (error) {
     console.error(error);
@@ -539,13 +622,16 @@ runtime.onFrame((delta, frame) => {
     preview.update();
   }
   companions.update(delta, runtime.getViewerPosition());
+  sounds.update();
+  menu.update(runtime.presenting, input);
+  hud.covered = menu.visible && menu.onWrist;
   hud.update(runtime.presenting);
   tags.update(delta);
 });
 
 (async function start() {
   try {
-    await Promise.all([library.load(), accessories.load()]);
+    await Promise.all([library.load(), accessories.load(), sounds.load()]);
     applyPoolSettings();
     await loadLocalModels();
     if (!companions.restore(storage.get('layout'))) spawnDefault();

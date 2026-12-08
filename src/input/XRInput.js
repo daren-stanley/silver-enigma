@@ -29,6 +29,7 @@ export class XRInput {
     this.raycaster = new THREE.Raycaster();
     this.raycastTargets = () => [];
     this.uiPanels = () => []; // CanvasPanels the ray can point at
+    this.handGestures = true; // off: tracked hands (no controller) only click menu buttons
 
     for (let index = 0; index < 2; index++) this.hands.push(this._createHand(index));
   }
@@ -121,6 +122,9 @@ export class XRInput {
     }
   }
 
+  /** Whether this source may act on companions and surfaces (controllers always; hands when gestures are on). */
+  acceptsWorld(hand) { return this.handGestures || hand.hasGamepad; }
+
   byHandedness(handedness) { return this.hands.find(hand => hand.source && hand.handedness === handedness); }
 
   update(frame) {
@@ -136,8 +140,13 @@ export class XRInput {
 
       this._updateUiHit(hand, panels);
       if (hand.ui) hovers.set(hand.ui.panel, hand.ui.id);
-      this._updateSurface(hand, frame, referenceSpace);
-      this._updateCompanionHit(hand, targets);
+      if (this.acceptsWorld(hand)) {
+        this._updateSurface(hand, frame, referenceSpace);
+        this._updateCompanionHit(hand, targets);
+      } else {
+        hand.surface = hand.companion = null;
+        hand.companionDistance = Infinity;
+      }
       this._updateVisuals(hand);
       this._pollGamepad(hand);
     }
@@ -191,6 +200,7 @@ export class XRInput {
   }
 
   _updateVisuals(hand) {
+    if (hand.source?.targetRayMode === 'tracked-pointer') hand.ray.visible = !!hand.ui || this.acceptsWorld(hand);
     const length = hand.ui ? hand.ui.distance : hand.companion ? hand.companionDistance : hand.surface?.distance ?? 3;
     hand.ray.scale.z = Math.max(0.05, length);
     hand.ray.material.color.setHex(hand.ui || hand.companion ? RAY_COMPANION_COLOR : RAY_COLOR);

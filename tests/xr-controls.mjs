@@ -132,7 +132,9 @@ try {
     await aimAtButton('hud', 'menu:accessories');
     await tap('right', 'trigger');
   }, async () => {});
-  assert.ok(await page.evaluate(() => window.mrHouse.menu.visible), 'floating menu visible');
+  assert.ok(await page.evaluate(() => window.mrHouse.menu.visible), 'menu visible');
+  assert.deepEqual(await page.evaluate(() => [window.mrHouse.menu.onWrist, window.mrHouse.hud.mesh.visible, window.mrHouse.menu.mesh.parent === window.mrHouse.input.byHandedness('left').grip]),
+    [true, false, true], 'menu sits on the left controller in the wrist panel\'s place');
   assert.deepEqual((await state()).position, positionBefore, 'clicking a menu does not move the companion');
   const style = () => page.evaluate(() => window.mrHouse.companions.selected.style);
   await step('menu: choose twin bows', async () => { await aimAtButton('menu', 'acc:head:ribbon-twin-bows'); await tap('right', 'trigger'); }, () => {});
@@ -152,6 +154,7 @@ try {
   assert.equal((await style()).accessories.head, undefined);
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
   assert.equal(await page.evaluate(() => window.mrHouse.menu.visible), false);
+  assert.equal(await page.evaluate(() => window.mrHouse.hud.mesh.visible), true, 'wrist panel back');
 
   // Grab a hand directly with grip, move it, let go: the arm stays; a pose change resets it.
   const jointPos = joint => page.evaluate(j => window.mrHouse.companions.selected.grabJointWorld(j).toArray(), joint);
@@ -295,12 +298,83 @@ try {
     });
   }
 
+  // Two controllers: a hand each, at the same time.
+  {
+    const gripAtWith = async (which, point) => {
+      await page.evaluate(({ which, p }) => xrDevice.controllers[which].position.set(...p), { which, p: point });
+      await wait(250);
+      const o = await page.evaluate(w => window.mrHouse.input.hands.find(h => h.handedness === w).origin.toArray(), which);
+      const g = point.map((v, i) => 2 * v - o[i]);
+      await page.evaluate(({ which, p }) => xrDevice.controllers[which].position.set(...p), { which, p: g });
+      await wait(250);
+      return g;
+    };
+    const leftHome = await page.evaluate(() => { const p = xrDevice.controllers.left.position; return [p.x, p.y, p.z]; });
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    await wait(800);
+    const l0 = await jointPos('lHand'), r0 = await jointPos('rHand');
+    const gl = await gripAtWith('left', l0);
+    const gr = await gripAtWith('right', r0);
+    await step('grip a hand with each controller', async () => {
+      await button('left', 'squeeze', 1); await wait(200);
+      await button('right', 'squeeze', 1); await wait(200);
+      await page.evaluate(({ gl, gr }) => {
+        xrDevice.controllers.left.position.set(gl[0] - 0.05, gl[1] + 0.12, gl[2] + 0.1);
+        xrDevice.controllers.right.position.set(gr[0] + 0.05, gr[1] + 0.12, gr[2] + 0.1);
+      }, { gl, gr });
+      await wait(500);
+    }, async () => {
+      assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.dragging.sort()), ['lHand', 'rHand'], 'both hands held');
+      const l1 = await jointPos('lHand'), r1 = await jointPos('rHand');
+      assert.ok(dist(l1, [l0[0] - 0.05, l0[1] + 0.12, l0[2] + 0.1]) < 0.05, `left hand followed (${dist(l1, [l0[0] - 0.05, l0[1] + 0.12, l0[2] + 0.1]).toFixed(3)})`);
+      assert.ok(dist(r1, [r0[0] + 0.05, r0[1] + 0.12, r0[2] + 0.1]) < 0.05, `right hand followed (${dist(r1, [r0[0] + 0.05, r0[1] + 0.12, r0[2] + 0.1]).toFixed(3)})`);
+    });
+    await button('left', 'squeeze', 0); await button('right', 'squeeze', 0); await wait(300);
+    await page.evaluate(p => { xrDevice.controllers.left.position.set(...p); xrDevice.controllers.right.position.set(0.25, 1.2, -0.2); }, leftHome);
+    await wait(300);
+  }
+
+  // Hide / show all from the wrist panel.
+  {
+    const before = await selectedIndex();
+    await step('wrist "Hide" hides the selected companion', async () => { await aimAtButton('hud', 'hide'); await tap('right', 'trigger'); }, async s => {
+      assert.match(s.status, /hidden/);
+      const hidden = await page.evaluate(i => { const c = window.mrHouse.companions.items[i]; return [c.hidden, c.root.visible, window.mrHouse.companions.hitTargets().includes(c.hitProxy)]; }, before);
+      assert.deepEqual(hidden, [true, false, false], 'hidden, invisible, not aimable');
+      assert.notEqual(await selectedIndex(), before, 'selection moved to a visible one');
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.equal(saved.companions[before].hidden, true, 'hidden saved in the layout');
+    });
+    await step('wrist "Show all" brings them back', async () => { await aimAtButton('hud', 'showall'); await tap('right', 'trigger'); },
+      async () => assert.equal(await page.evaluate(() => window.mrHouse.companions.items.some(c => c.hidden || !c.root.visible)), false));
+    await page.evaluate(i => window.mrHouse.companions.select(window.mrHouse.companions.items[i]), before);
+  }
+
+  // Hand gestures off: a tracked hand (no gamepad) can't place or select, only click menus.
+  await step('wrist "Hands: off"', async () => { await aimAtButton('hud', 'hands'); await tap('right', 'trigger'); }, async s => {
+    assert.match(s.status, /Hand gestures off/);
+    assert.equal(JSON.parse(await page.evaluate(() => localStorage.getItem('mr-house:settings'))).hands, false, 'saved');
+    const result = await page.evaluate(() => {
+      const { interaction, companions } = window.mrHouse;
+      const before = companions.selected.root.position.toArray();
+      const fakeHand = { handedness: 'right', hasGamepad: false, ui: null, companion: null, surface: { point: { x: 1, y: 0, z: 1 }, horizontal: true } };
+      interaction.press(fakeHand, 'trigger');
+      return { same: companions.selected.root.position.toArray().every((v, i) => v === before[i]), accepts: window.mrHouse.input.acceptsWorld(fakeHand), controller: window.mrHouse.input.acceptsWorld({ hasGamepad: true }) };
+    });
+    assert.deepEqual(result, { same: true, accepts: false, controller: true }, 'pinch ignored, controllers unaffected');
+  });
+  await aimAtButton('hud', 'hands'); await tap('right', 'trigger');
+  assert.equal(await page.evaluate(() => window.mrHouse.input.handGestures), true);
+
   // Joint dots on / off.
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
   await wait(250);
   assert.ok(await markers() > 0);
-  await step('wrist "Joints" hides the dots', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); },
-    async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
+  await step('wrist "Joints": on → fine → off', async () => {
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'fine');
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+  }, async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'off'); assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
   await wait(250);
   assert.equal(await markers(), 0, 'no dots');
@@ -387,7 +461,37 @@ try {
       assert.ok(off < 0.1, `model elbow points at the controller (${off.toFixed(3)} rad off)`);
     });
   }
-  await step('menu: Poses tab', async () => { await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger'); await aimAtButton('menu', `pose:${key}`); await tap('right', 'trigger'); }, () => {});
+  // Edit the saved animation: open it, change keyframe 1's move-in, save changes (same key, same name).
+  await step('menu: Poses → pick the animation → Edit ▶', async () => {
+    await aimAtButton('menu', 'tab:poses'); await tap('right', 'trigger');
+    await aimAtButton('menu', `pose:${animKey}`); await tap('right', 'trigger');
+    await aimAtButton('menu', 'editanim'); await tap('right', 'trigger');
+  }, async s => {
+    assert.match(s.status, /Editing "My animation 1"/);
+    const anim = await page.evaluate(() => window.mrHouse.interaction.anim);
+    assert.equal(anim.frames.length, 2); assert.equal(anim.editing, animKey);
+    assert.equal(await page.evaluate(() => window.mrHouse.menu.tab), 'animate');
+  });
+  await step('change a time, Save changes', async () => {
+    await aimAtButton('menu', 'anim:hold:0.25'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'anim:save'); await tap('right', 'trigger');
+  }, async s => {
+    assert.equal(s.pose, animKey, 'same animation, not a new one');
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')));
+    assert.equal(saved.poses[animKey].frames[0].hold, 0.65, 'keyframe 1 hold changed');
+    assert.equal(saved.poses[animKey].label, 'My animation 1');
+    assert.equal(saved.order.filter(k => saved.poses[k].frames).length, 1, 'still one animation');
+  });
+  // Rename it on the menu's keyboard.
+  await step('menu: Rename → type "Hi" → OK', async () => {
+    await aimAtButton('menu', 'tab:poses'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'renamepose'); await tap('right', 'trigger');
+    for (const id of ['clear', 'H', 'I', 'ok']) { await aimAtButton('menu', `key:${id}`); await tap('right', 'trigger'); }
+  }, async s => {
+    assert.match(s.status, /Renamed to "Hi"/);
+    assert.equal(await page.evaluate(k => window.mrHouse.companions.items.every(c => c.poses[k].label === 'Hi'), animKey), true, 'every companion sees the name');
+  });
+  await step('menu: Poses tab', async () => { await aimAtButton('menu', `pose:${key}`); await tap('right', 'trigger'); }, () => {});
   await step('menu: delete the saved pose', async () => { await aimAtButton('menu', 'deletepose'); await tap('right', 'trigger'); },
     async s => {
       assert.match(s.status, /Deleted/);
@@ -395,7 +499,6 @@ try {
       assert.ok(!(await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')))).order.includes(key), 'removed from storage');
     });
   await step('menu: Clothes tab, take the top off', async () => {
-    await aimAtButton('hud', 'menu:outfit'); await tap('right', 'trigger');
     await aimAtButton('menu', 'tab:clothes'); await tap('right', 'trigger');
     await aimAtButton('menu', 'garment:tops'); await tap('right', 'trigger');
   }, s => assert.match(s.status, /Tops off/));
@@ -409,6 +512,96 @@ try {
   assert.equal(worn.topsVisible, true);
   assert.deepEqual(worn.style, {});
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+  // Fine bones on the rigged model: fingers, mouth (Fcl_MTH_A morph), eyes.
+  {
+    const fine = () => page.evaluate(() => window.mrHouse.companions.selected.fineValues());
+    const points = await page.evaluate(() => window.mrHouse.companions.selected.fineGrabJoints);
+    assert.deepEqual(points.sort(), ['eyes', 'lIndex', 'lLittle', 'lMiddle', 'lRing', 'lThumb', 'mouth', 'rIndex', 'rLittle', 'rMiddle', 'rRing', 'rThumb'], 'fingers, mouth and eyes found');
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    await wait(800);
+    const handTo = j => page.evaluate(j => { const c = window.mrHouse.companions.selected; return c.grabJointWorld(j).distanceTo(c.bones.lHand.getWorldPosition(c.grabJointWorld(j).clone())); }, j);
+    const straight = await handTo('lIndex');
+    // In "stand" the arms hang down with the palms facing the body: a curled finger moves in towards it (−x for the left hand).
+    const tipX = () => page.evaluate(() => { const c = window.mrHouse.companions.selected; return c.root.worldToLocal(c.grabJointWorld('lIndex')).x - c.root.worldToLocal(c.bones.lHand.getWorldPosition(c.grabJointWorld('lIndex').clone())).x; });
+    const straightX = await tipX();
+    await step('menu: Hands tab → Left → Fist', async () => {
+      await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'tab:hands'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'handside:l'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'shape:fist'); await tap('right', 'trigger');
+    }, async () => {
+      const v = await fine();
+      assert.deepEqual([v.lIndex, v.rIndex], [[1, 0], undefined], 'left fist only');
+      const curled = await handTo('lIndex');
+      assert.ok(curled < straight - 0.03, `fingertip curled in towards the hand (${straight.toFixed(3)} → ${curled.toFixed(3)} m)`);
+      const curledX = await tipX();
+      assert.ok(curledX < straightX - 0.02, `curled towards the palm, not backwards (${straightX.toFixed(3)} → ${curledX.toFixed(3)})`);
+    });
+    const fistTip = await jointPos('lIndex');
+    await step('menu: Straight, Fine joints on', async () => {
+      await aimAtButton('menu', 'shape:straight'); await tap('right', 'trigger');
+      await aimAtButton('menu', 'finemode'); await tap('right', 'trigger');
+    }, async s => { assert.match(s.status, /Fine joints: small dots/); assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'fine'); });
+    await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+    assert.equal(await markers(), 12, 'a small dot per fingertip, chin and eyes');
+    {
+      const g = await gripAt(await jointPos('lIndex'));
+      const tip = await jointPos('lIndex');
+      await step('fine: grip the left index fingertip, curl it in', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + fistTip[i] - tip[i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /left index finger/);
+        const v = await fine();
+        assert.ok(v.lIndex[0] > 0.6, `finger curled (${v.lIndex})`);
+        assert.equal(v.lMiddle[0], 0, 'only that finger');
+      });
+    }
+    {
+      const chin = await jointPos('mouth');
+      const g = await gripAt(chin);
+      await step('fine: pull the chin down → mouth opens', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0, -0.04, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /chin/);
+        const v = await fine();
+        assert.ok(v.mouth[0] > 0.5, `mouth open (${v.mouth})`);
+        const morph = await page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('N00_000_00_Face_00_SKIN').morphTargetInfluences[1]);
+        assert.ok(morph > 0.5, `Fcl_MTH_A morph on (${morph})`);
+      });
+    }
+    {
+      const eyes = await jointPos('eyes');
+      const g = await gripAt(eyes);
+      const eyeQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Adj_L_FaceEye').quaternion.toArray());
+      const q0 = await eyeQ();
+      await step('fine: move the eye dot sideways → eyes turn', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0.04, 0.02, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /eye direction/);
+        const v = await fine();
+        assert.ok(Math.abs(v.eyes[0]) > 10 && v.eyes[1] > 5, `eyes turned (${v.eyes})`);
+        const q1 = await eyeQ();
+        assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q1[i], 0)) < 0.995, 'eye bone turned');
+      });
+    }
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+    assert.ok(saved.companions[saved.selected].fine?.mouth, 'fine values saved with the room');
+    const captured = await page.evaluate(() => window.mrHouse.companions.selected.capturePose().fine);
+    assert.ok(captured.lIndex[0] > 0.6 && captured.mouth[0] > 0.5 && captured.eyes, 'a saved pose keeps fingers, mouth and eyes');
+    await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    assert.deepEqual(await fine(), {}, 'a pose change resets them');
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // fine → off
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // → on
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'on');
+    console.log('  ✓ fine bones: hand shapes, fingertip curl, chin → mouth, eye dot, saved');
+  }
+
   // Blinking (the fixture face has a VRoid Fcl_EYE_Close morph) and breathing.
   const life = await page.evaluate(() => {
     const c = window.mrHouse.companions.selected;
@@ -429,6 +622,44 @@ try {
 
   await step('wrist "Exit MR" leaves mixed reality', async () => { await aimAtButton('hud', 'exit'); await tap('right', 'trigger'); await wait(500); }, () => {});
   assert.equal(await page.evaluate(() => window.mrHouse.runtime.presenting), false, 'session ended');
+
+  // A sound on the animation, added on the 2D page: plays when it starts and again each loop.
+  {
+    const wav = (() => {
+      const rate = 8000, n = 800, buf = Buffer.alloc(44 + n * 2);
+      buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8); buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22); buf.writeUInt32LE(rate, 24); buf.writeUInt32LE(rate * 2, 28);
+      buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+      for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i / 4) * 8000), 44 + i * 2);
+      return buf;
+    })();
+    await page.evaluate(() => { document.querySelector('#my-poses-section').open = true; });
+    assert.equal(await page.locator('#my-poses .my-pose').count(), 1, 'My poses lists the animation');
+    const chooser = page.waitForEvent('filechooser');
+    await page.click(`#my-poses .my-pose[data-key="${animKey}"] .pose-sound`);
+    await (await chooser).setFiles({ name: 'beep.wav', mimeType: 'audio/wav', buffer: wav });
+    await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].sound === 'beep.wav', animKey);
+    assert.ok(await page.locator('#my-poses .sound-name').count(), 'sound shown');
+    // Short loop so the test is quick: 0.5 + 0.5 s.
+    await page.evaluate(k => {
+      const { customPoses, interaction } = window.mrHouse;
+      const pose = customPoses.poses[k];
+      customPoses.update(k, { ...pose, frames: pose.frames.map(f => ({ ...f, blend: 0.3, hold: 0.2 })) });
+      window.mrHouse.sounds.plays = 0;
+      interaction.setPose(k);
+    }, animKey);
+    await wait(2300);
+    const plays = await page.evaluate(() => window.mrHouse.sounds.plays);
+    assert.ok(plays >= 2 && plays <= 4, `sound played at the start and each loop (${plays}×)`);
+    console.log(`  ✓ pose sound plays once per loop (${plays}× in 2.3 s of a 1 s loop)`);
+    await page.click(`#my-poses .my-pose[data-key="${animKey}"] .pose-sound-off`);
+    await page.waitForFunction(k => !window.mrHouse.customPoses.poses[k].sound, animKey);
+    // Rename on the 2D page.
+    await page.fill(`#my-poses .my-pose[data-key="${animKey}"] .pose-name`, 'Wave loop');
+    await page.press(`#my-poses .my-pose[data-key="${animKey}"] .pose-name`, 'Enter');
+    await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].label === 'Wave loop', animKey);
+    console.log('  ✓ My poses: sound added / removed, renamed');
+  }
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');
 } catch (error) {

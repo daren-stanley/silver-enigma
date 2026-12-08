@@ -4,20 +4,24 @@
  */
 const DB = 'mr-house';
 const STORE = 'models';
+const SOUNDS = 'sounds'; // pose sounds (version 2)
 
 function open() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 1);
-    request.onupgradeneeded = () => request.result.createObjectStore(STORE, { keyPath: 'id' });
+    const request = indexedDB.open(DB, 2);
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      for (const name of [STORE, SOUNDS]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+    };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
   });
 }
 
-function run(mode, fn) {
+function run(mode, fn, storeName = STORE) {
   return open().then(db => new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE, mode);
-    const result = fn(tx.objectStore(STORE));
+    const tx = db.transaction(storeName, mode);
+    const result = fn(tx.objectStore(storeName));
     tx.oncomplete = () => { db.close(); resolve(result?.result ?? result); };
     tx.onerror = () => { db.close(); reject(tx.error); };
     tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Storage was refused (is the headset storage full?)')); };
@@ -32,4 +36,12 @@ export const LocalModelStore = {
   remove: id => run('readwrite', store => store.delete(id)),
   /** Ask the browser not to clear these files when space runs low. */
   persist: () => navigator.storage?.persist?.().catch(() => false)
+};
+
+/** Sound files played with saved poses: { id: pose key, name, file: Blob }. Also on this device only. */
+export const SoundStore = {
+  available: typeof indexedDB !== 'undefined',
+  put: record => run('readwrite', store => store.put(record), SOUNDS),
+  all: () => run('readonly', store => store.getAll(), SOUNDS),
+  remove: id => run('readwrite', store => store.delete(id), SOUNDS)
 };
