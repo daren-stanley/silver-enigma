@@ -208,7 +208,7 @@ export class XRInput {
     const length = hand.ui ? hand.ui.distance : hand.companion ? hand.companionDistance : hand.surface?.distance ?? 3;
     hand.ray.scale.z = Math.max(0.05, length);
     hand.ray.material.color.setHex(hand.ui || hand.companion ? RAY_COMPANION_COLOR : RAY_COLOR);
-    const showReticle = !!hand.surface && !hand.companion && !hand.ui;
+    const showReticle = !!hand.surface && !hand.ui; // the trigger places there, even through a companion
     hand.reticle.visible = showReticle;
     if (showReticle) {
       hand.reticle.matrix.copy(hand.surface.matrix);

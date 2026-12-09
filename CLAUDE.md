@@ -136,6 +136,13 @@ For a work session (feedback → change → test → PR → deploy) use the
   animations & sounds", auto-opens once poses exist, hints in menu/report (custom poses only). Blank name:
   `loadModelFile` returns `name` (VRM meta / MMD header / archive file name) → `pkg.modelName`; `record.autoName`;
   blank rename → `defaultName(pkg)` (built-ins: `pkg.originalName`, names entry removed).
+- PR #18 (controls + anchors): trigger only places (no select / pose cycle; reticle shown through companions);
+  left X/Y = `selectStep(±1)` (add/swap now only via Room tab), right A/B = poses. Anchors in WireframeHumanoid:
+  `ANCHORABLE` hips/hands/feet, `anchors` Set (default hips; layout `anchors` when changed), `toggleAnchor`
+  (Interaction: trigger while that controller grips a joint), `_pins` = world point+quat of anchored hands/feet
+  captured at drag start (cleared when drags end / pose change), solved in `_solveDrags` after body drags.
+  Hips un-anchored → `_pullBody` shifts `_offset` by a limb's over-reach (`_overReach`), pins pull it back.
+  Blue halo meshes (`_halos`) round anchored joints. All in test:xr. Not headset-tested.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

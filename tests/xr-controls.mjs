@@ -97,8 +97,10 @@ try {
   assert.deepEqual(s.controllers, ['left', 'right'], 'both Touch controllers connect with gamepads');
   await step('trigger on the floor places the companion', async () => { await aim('right', hand, [0.6, 0, -2.4]); await tap('right', 'trigger'); },
     s => { assert.ok(Math.abs(s.position[0] - 0.6) < 0.05 && Math.abs(s.position[2] + 2.4) < 0.05); assert.equal(s.position[1], 0); });
-  await step('trigger on the companion changes pose once', async () => { await aim('right', hand, await chest()); await tap('right', 'trigger'); },
-    s => assert.equal(s.pose, 'wave'));
+  const firstPose = s.pose ?? (await state()).pose;
+  await step('trigger on the companion does not change its pose (trigger only places)', async () => { await aim('right', hand, await chest()); await tap('right', 'trigger'); },
+    s2 => assert.equal(s2.pose, firstPose));
+  await page.evaluate(() => window.mrHouse.interaction.setPose('wave'));
   await step('A = next pose', () => tap('right', 'a-button'), s => assert.equal(s.pose, 'point'));
   await step('B = previous pose', () => tap('right', 'b-button'), s => assert.equal(s.pose, 'wave'));
   const target = await chest();
@@ -119,8 +121,12 @@ try {
     await wait(200);
   }, s => assert.ok(Math.abs(s.yaw - yawBefore) > 0.3));
   await step('right stick click turns it to face you', () => tap('right', 'thumbstick'), s => assert.ok(Math.abs(s.yaw - yawBefore) > 0.05));
-  await step('X adds the next companion package', () => tap('left', 'x-button'), s => { assert.equal(s.count, 2); assert.equal(s.packageId, 'wire-scout'); });
-  await step('Y swaps the selected companion package', () => tap('left', 'y-button'), s => { assert.equal(s.count, 2); assert.equal(s.packageId, 'wire-friend'); });
+  await page.evaluate(() => window.mrHouse.interaction.addCompanion('wire-friend'));
+  await wait(200);
+  const selIndex = () => page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
+  assert.equal(await selIndex(), 1);
+  await step('X selects the next companion', () => tap('left', 'x-button'), async s => { assert.equal(s.count, 2); assert.equal(await selIndex(), 0); });
+  await step('Y selects the previous companion', () => tap('left', 'y-button'), async s => { assert.equal(s.count, 2); assert.equal(await selIndex(), 1); });
   // Menus: aim the right ray at a button on the wrist panel / floating menu and pull the trigger.
   const aimAtButton = async (panel, id) => {
     const p = await page.evaluate(({ panel, id }) => window.mrHouse[panel].buttonWorldPosition(id)?.toArray(), { panel, id });
@@ -349,6 +355,57 @@ try {
       assert.equal(state.carrying, false, 'right did not pick up the whole companion');
     });
     await button('left', 'squeeze', 0); await button('right', 'squeeze', 0); await wait(300);
+    // Anchors: grip a joint + trigger toggles it. An anchored foot stays put while the hips move;
+    // with the hips un-anchored, dragging the other foot far pulls the body after it.
+    {
+      const offset = () => page.evaluate(() => window.mrHouse.companions.selected._offset.toArray());
+      const anchored = j => page.evaluate(j => window.mrHouse.companions.selected.isAnchored(j), j);
+      await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+      await wait(800);
+      const foot = await jointPos('lFoot');
+      await gripAtWith('left', foot);
+      await step('grip the left foot + trigger anchors it (blue ring)', async () => {
+        await button('left', 'squeeze', 1); await wait(200);
+        await tap('left', 'trigger');
+        await button('left', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /left foot stays there and is anchored/);
+        assert.equal(await anchored('lFoot'), true);
+        assert.ok(await page.evaluate(() => window.mrHouse.interaction._halos.some(h => h.visible)), 'blue ring drawn');
+      });
+      const hips = await jointPos('hips');
+      const gh = await gripAtWith('right', hips);
+      const rFoot0 = await jointPos('rFoot');
+      await step('moving the hips leaves the anchored foot where it was', async () => {
+        await button('right', 'squeeze', 1); await wait(200);
+        await page.evaluate(g => xrDevice.controllers.right.position.set(g[0], g[1] - 0.05, g[2] + 0.12), gh);
+        await wait(500);
+      }, async () => {
+        assert.ok(dist(await jointPos('lFoot'), foot) < 0.03, `anchored foot stayed (${dist(await jointPos('lFoot'), foot).toFixed(3)})`);
+        assert.ok(dist(await jointPos('rFoot'), rFoot0) > 0.08, 'free foot came with the body');
+      });
+      await step('trigger while gripping the hips un-anchors them', async () => { await tap('right', 'trigger'); },
+        async s => { assert.match(s.status, /hips free/); assert.equal(await anchored('hips'), false); });
+      await button('right', 'squeeze', 0); await wait(300);
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.deepEqual(saved.companions[saved.selected].anchors.sort(), ['lFoot'], 'anchors saved in the layout');
+      const footNow = await jointPos('lFoot');
+      const before = await offset();
+      const rf = await jointPos('rFoot');
+      const gf = await gripAtWith('right', rf);
+      await step('hips free: dragging the other foot far forward pulls the body, the anchored foot stays', async () => {
+        await button('right', 'squeeze', 1); await wait(200);
+        await page.evaluate(g => xrDevice.controllers.right.position.set(g[0], g[1] + 0.1, g[2] + 0.6), gf);
+        await wait(700);
+      }, async () => {
+        const after = await offset();
+        assert.ok(Math.hypot(after[0] - before[0], after[2] - before[2]) > 0.02, `body pulled (${JSON.stringify(before)} → ${JSON.stringify(after)})`);
+        assert.ok(dist(await jointPos('lFoot'), footNow) < 0.03, `anchored foot stayed (${dist(await jointPos('lFoot'), footNow).toFixed(3)})`);
+      });
+      await button('right', 'squeeze', 0); await wait(300);
+      await page.evaluate(() => window.mrHouse.companions.selected.setAnchors(['hips']));
+      await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+    }
     await page.evaluate(p => { xrDevice.controllers.left.position.set(...p); xrDevice.controllers.right.position.set(0.25, 1.2, -0.2); }, leftHome);
     await wait(300);
   }
@@ -724,6 +781,7 @@ try {
     const addBlank = async (name, buffer) => {
       await page.fill('#model-name', '');
       await page.setInputFiles('#model-file', { name, mimeType: 'application/octet-stream', buffer });
+      await page.evaluate(() => { document.querySelector('#status').textContent = ''; });
       await page.click('#add-model');
       await page.waitForFunction(() => /^Added "/.test(document.querySelector('#status').textContent), null, { timeout: 20000 });
       return page.evaluate(() => document.querySelector('#status').textContent.match(/^Added "(.*?)"/)[1]);

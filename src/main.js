@@ -360,7 +360,7 @@ async function replaceMyModelFile(record, file) {
   const { bones, entry, ...rest } = record;
   const ok = await installMyModel({ ...rest, model: file }, { replacing: true, place: !placed.length });
   if (ok && placed.length) {
-    for (const { position, yaw, pose, style, hidden, held, offset, fine } of placed) companions.add(id, { position, yaw, pose, style, hidden, held, offset, fine });
+    for (const { position, yaw, pose, style, hidden, held, offset, fine, anchors } of placed) companions.add(id, { position, yaw, pose, style, hidden, held, offset, fine, anchors });
     companions.changed('add');
   }
   if (!companions.items.length) spawnDefault();
@@ -567,7 +567,7 @@ function showBoneForm(record, boneNames, chosen, missing = [], { model = null } 
       library.removePackage(id);
       const ok = await installMyModel({ ...record, bones }, { replacing: true, place: !placed.length });
       if (ok && placed.length) {
-        for (const { position, yaw, pose, style, held, offset, hidden, fine } of placed) companions.add(id, { position, yaw, pose, style, held, offset, hidden, fine });
+        for (const { position, yaw, pose, style, held, offset, hidden, fine, anchors } of placed) companions.add(id, { position, yaw, pose, style, held, offset, hidden, fine, anchors });
         companions.changed('add');
       }
       if (!companions.items.length) spawnDefault();

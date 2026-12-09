@@ -73,8 +73,8 @@ export class WristHud extends CanvasPanel {
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '23px system-ui, sans-serif';
-    ctx.fillText('Trigger: place/select · Grip: carry or move a joint · A/B: pose', 34, 744, 700);
-    ctx.fillText('X: add · Y: swap · L-stick click: hide this panel', 34, 778, 700);
+    ctx.fillText('Trigger: place · Grip: carry / move a joint · Grip + trigger: anchor', 34, 744, 700);
+    ctx.fillText('X / Y: next / previous companion · A / B: pose · L-stick: hide', 34, 778, 700);
   }
 
   update(active) {

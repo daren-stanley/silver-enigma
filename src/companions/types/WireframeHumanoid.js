@@ -78,6 +78,14 @@ const GRAB = {
   hips: { move: true, twist: 'hips', ray: false, label: 'whole body' }
 };
 export const GRAB_JOINTS = Object.keys(GRAB);
+/**
+ * Joints that can be anchored (grip + trigger toggles). An anchored hand or
+ * foot stays where it is in the room while you move other joints (IK keeps it
+ * there). Anchored hips (the default) stay put unless grabbed; un-anchored hips
+ * are pulled along when a hand or foot is dragged further than the limb reaches.
+ */
+export const ANCHORABLE = ['hips', 'lHand', 'rHand', 'lFoot', 'rFoot'];
+const DEFAULT_ANCHORS = ['hips'];
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
 
 export class WireframeHumanoid {
@@ -116,6 +124,8 @@ export class WireframeHumanoid {
     this._target = {};
     this._held = {};    // joint -> quaternion left by a limb drag; cleared by a pose change
     this._drags = new Map(); // grab point -> { end, target, turn, move } while it is being moved (one per controller)
+    this.anchors = new Set(DEFAULT_ANCHORS); // see ANCHORABLE
+    this._pins = new Map();  // anchored hand/foot -> { point, quaternion } (world) held while other joints move
     this.hidden = false;     // hidden in the room ("Hide" on the wrist menu)
     this._offset = new THREE.Vector3();  // body shift from the anchor, figure units (root space)
     this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
@@ -252,6 +262,7 @@ export class WireframeHumanoid {
     this._heldOffset = null;
     this._heldFine = {};
     this._drags.clear();
+    this._pins.clear();
     this._preview = null;
     this.poseKey = key;
     this._poseStart = this._clock;
@@ -274,6 +285,7 @@ export class WireframeHumanoid {
     this._heldOffset = null;
     this._heldFine = {};
     this._drags.clear();
+    this._pins.clear();
     this._poseStart = this._clock;
   }
 
@@ -591,6 +603,7 @@ export class WireframeHumanoid {
    * and the head turn with the controller.
    */
   startLimbDrag(end, controllerQuaternion) {
+    this._pinAnchored(end);
     if (this.fineRig?.has(end)) {
       const target = this.grabJointWorld(end);
       this._drags.set(end, { end, target, fine: this.fineRig.startDrag(end, this.fineValues(), target) });
@@ -627,6 +640,96 @@ export class WireframeHumanoid {
   endLimbDrag(end) {
     if (end) this._drags.delete(end);
     else this._drags.clear();
+    if (!this._drags.size) this._pins.clear();
+    else if (end && this.isAnchored(end) && LIMBS[end]) this._pins.set(end, this._pinHere(end)); // stays where it was let go
+  }
+
+  // -------------------------------------------------------------- anchors --
+  isAnchored(joint) { return this.anchors.has(joint); }
+  get _anchorsChanged() { return this.anchors.size !== DEFAULT_ANCHORS.length || DEFAULT_ANCHORS.some(j => !this.anchors.has(j)); }
+  static canAnchor(joint) { return ANCHORABLE.includes(joint); }
+
+  /** Anchor / un-anchor a joint. Returns the new state, or null if it can't be anchored. */
+  toggleAnchor(joint) {
+    if (!ANCHORABLE.includes(joint)) return null;
+    const on = !this.anchors.has(joint);
+    if (on) this.anchors.add(joint);
+    else { this.anchors.delete(joint); this._pins.delete(joint); }
+    // Anchored while something else is being moved: it stops here from now on.
+    if (on && LIMBS[joint] && this._drags.size && !this._drags.has(joint)) this._pins.set(joint, this._pinHere(joint));
+    return on;
+  }
+
+  setAnchors(list) {
+    this.anchors = new Set((list ?? DEFAULT_ANCHORS).filter(joint => ANCHORABLE.includes(joint)));
+    this._pins.clear();
+  }
+
+  _pinHere(end) {
+    return { point: this.grabJointWorld(end), quaternion: this._jointWorldQuaternion(end) };
+  }
+
+  _jointWorldQuaternion(name) { return this.joints[name].getWorldQuaternion(new THREE.Quaternion()); }
+
+  /** A drag starts: anchored hands / feet (other than the one grabbed) stay where they are now. */
+  _pinAnchored(end) {
+    this._pins.delete(end);
+    for (const joint of this.anchors) {
+      if (!LIMBS[joint] || joint === end || this._drags.has(joint) || this._pins.has(joint)) continue;
+      this._pins.set(joint, this._pinHere(joint));
+    }
+  }
+
+  /** How far (world metres, and which way) a target lies beyond what the limb can reach from where the body is now. */
+  _overReach(end, worldTarget) {
+    const { root } = LIMBS[end];
+    const rootJ = this.joints[root], midJ = this.joints[LIMBS[end].mid], endJ = this.joints[end];
+    const from = rootJ.getWorldPosition(new THREE.Vector3());
+    const to = this._driverTarget(end, worldTarget).sub(from);
+    const scale = rootJ.getWorldScale(new THREE.Vector3()).x;
+    const reach = (midJ.position.length() + endJ.position.length()) * scale * 0.98;
+    const length = to.length();
+    return length > reach ? to.multiplyScalar((length - reach) / length) : null;
+  }
+
+  /**
+   * Un-anchored hips: a hand / foot dragged further than it reaches pulls the
+   * body after it; then anchored hands / feet pull it back until they reach
+   * their spots again (they win), so e.g. with one foot planted the hips come
+   * forward and down over it.
+   */
+  _pullBody(end, worldTarget) {
+    const shift = this._overReach(end, worldTarget);
+    if (!shift) return;
+    this._shiftBody(shift);
+    for (let i = 0; i < 4; i++) {
+      let moved = false;
+      for (const [pin, { point }] of this._pins) {
+        const back = this._overReach(pin, point);
+        if (back && back.length() > 0.002) { this._shiftBody(back); moved = true; }
+      }
+      if (!moved) break;
+    }
+    this._heldOffset = this._offset.clone();
+  }
+
+  /** Move the body (hips and everything on them) by a world-space vector. */
+  _shiftBody(worldVector) {
+    const origin = this.root.getWorldPosition(new THREE.Vector3());
+    const local = this.root.worldToLocal(origin.clone().add(worldVector)).sub(this.root.worldToLocal(origin.clone()));
+    this._offset.addScaledVector(local, 1 / this.scale);
+    this._writeJoints();
+  }
+
+  /** Keep pinned hands / feet where they were (place and turn). */
+  _solvePins() {
+    for (const [end, { point, quaternion }] of this._pins) {
+      if (this._drags.has(end)) continue;
+      this._solveLimb(end, point);
+      const parentQ = this.joints[end].parent.getWorldQuaternion(new THREE.Quaternion());
+      this._hold(end, parentQ.invert().multiply(quaternion));
+    }
+    if (this._pins.size) this._writeJoints();
   }
 
   get dragging() { return [...this._drags.keys()]; }
@@ -635,7 +738,7 @@ export class WireframeHumanoid {
   setHidden(hidden) {
     this.hidden = !!hidden;
     this.root.visible = !this.hidden;
-    if (this.hidden) this._drags.clear();
+    if (this.hidden) { this._drags.clear(); this._pins.clear(); }
   }
 
   /** Restore limbs left in place (from a saved layout). */
@@ -664,7 +767,15 @@ export class WireframeHumanoid {
     // can hold e.g. the hips and a hand, or both hands, at once.
     const rank = end => !GRAB[end] ? 5 : GRAB[end].move ? 0 : end === 'chest' ? 1 : end === 'head' ? 2 : GRAB[end].ik ? 4 : 3;
     const order = [...this._drags.values()].sort((a, b) => rank(a.end) - rank(b.end));
-    for (const drag of order) this._solveDrag(drag);
+    // Body first; then, with the hips un-anchored, a stretched hand / foot pulls the body;
+    // then anchored hands / feet go back where they were; then the limbs being moved.
+    const body = order.filter(drag => rank(drag.end) <= 2), limbs = order.filter(drag => rank(drag.end) > 2);
+    for (const drag of body) this._solveDrag(drag);
+    if (!this.anchors.has('hips') && !this._drags.has('hips')) {
+      for (const drag of limbs) if (!drag.fine && GRAB[drag.end]?.ik) this._pullBody(drag.end, drag.target);
+    }
+    this._solvePins();
+    for (const drag of limbs) this._solveDrag(drag);
   }
 
   _solveDrag(drag) {
@@ -933,6 +1044,7 @@ export class WireframeHumanoid {
       pose: this.poseKey,
       ...(this._heldOffset ? { offset: this._heldOffset.toArray().map(v => +v.toFixed(4)) } : {}),
       ...(this.hidden ? { hidden: true } : {}),
+      ...(this._anchorsChanged ? { anchors: [...this.anchors] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
