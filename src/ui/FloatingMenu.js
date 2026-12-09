@@ -176,7 +176,7 @@ export class FloatingMenu extends CanvasPanel {
     this.button('close', '✕', W - 116, 26, 80, 70);
     TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 136, 110, 128, 72, { selected: this.tab === key, small: true }));
     if (this.tab === 'room') return this._room(companion);
-    if (!companion) return this._note('Select a companion first: aim at one and pull the trigger.');
+    if (!companion) return this._note('Select a companion first: X / Y, or ◀ ▶ on the wrist panel.');
     if (this.tab === 'animate') this._animate(companion);
     if (this.tab === 'poses') this._poses(companion);
     if (this.tab === 'accessories') this._accessories(companion);

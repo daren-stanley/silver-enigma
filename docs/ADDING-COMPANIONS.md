@@ -14,8 +14,8 @@ public/companions/
   _glb-template/manifest.json← template for a 3D model companion (not loaded)
 ```
 
-In the headset, press **X** to add the next companion, or **Y** to swap the
-selected companion to the next one in the registry.
+In the headset, wrist panel → **Room** adds a character (or swaps by removing
+one and adding another); **X** / **Y** pick the next / previous companion in the room.
 
 ---
 
@@ -169,7 +169,7 @@ device only and never uploaded.
 5. Press **Add to my models**. The status line confirms it, its card appears in
    the character bar, and the companion appears in the room.
 6. Enter mixed reality. Wrist panel → **Room** → **+ its name** adds another
-   one (or **X** / **Y** as before). The ribbons and outfit menu work on it as normal.
+   one. The ribbons and outfit menu work on it as normal.
 
 ### The character bar (top of the page)
 
@@ -455,6 +455,23 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
    (both hands, a hand and the hips, a foot and the head…). A joint already in
    one controller can't be taken by the other: the second grip picks the next
    joint along (its dot turns yellow), and never carries the whole companion off.
+
+   **Anchors** (for walking, kneeling, a hand on a table…): grip a joint and
+   pull the trigger on the same controller to anchor it; again to free it.
+   Anchored joints get a **blue ring**. Hips, hands and feet can be anchored.
+   - An anchored **hand or foot** stays where it is in the room while you move
+     other joints: anchor the left foot, grab the hips and move them, and the
+     left leg bends to keep the foot planted.
+   - The **hips** are anchored by default (the body stays put while you move
+     hands and feet, as before). Free them and a hand or foot dragged further
+     than it reaches pulls the body after it, while anchored hands / feet hold
+     it back. A walk: anchor the left foot, free the hips, drag the right foot
+     forward: the body follows over the planted foot. Add a keyframe, swap which
+     foot is anchored, repeat.
+   - Anchors are per companion and saved with the room. They only act while you
+     move joints; poses and animations play as recorded. An animation plays in
+     place (it loops back to keyframe 1), so a walk is a walk on the spot unless
+     you carry the companion.
 4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
    to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
    models you add later. With a saved pose picked: **Update ★** overwrites it
@@ -482,7 +499,7 @@ else a jaw bone. Wireframe companions have none of these.
   Relaxed, Fist, Point, Peace, Thumbs up, OK. **Closed / A little / Open** sets
   the mouth, **Eyes ahead** recentres the eyes.
 - **Fine joints** (Hands tab, or the wrist panel's **Joints** button, which
-  goes on → fine → off): the normal joint dots give way to small dots on the
+  goes on → fine → all → off): the normal joint dots give way to small dots on the
   selected companion's fingertips, chin and eyes. Reach in (about 4 cm) and
   hold grip:
   - **fingertip**: the finger swings round its knuckle; towards the palm
@@ -495,6 +512,25 @@ and **Save pose** / **Add keyframe** keep them (`"fine"` in the pose:
 `{ "lIndex": [curl, spread], "mouth": [open], "eyes": [yaw, pitch] }`; curl 0
 straight … 1 bent, spread −1 … 1 towards the thumb, eyes in degrees).
 Keyframes blend between them.
+
+### Every other bone (Joints: all)
+
+Press the wrist panel's **Joints** button until it says **all**. The usual
+dots work as before, and on the selected companion, near your controller,
+you also get the fingertip / chin / eye dots and a **small purple dot for every
+other bone** the model has: hair, ponytails, skirt, tail, ears, ribbons, and
+fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
+(about 4 cm) and the bone swings round its root so the dot follows you.
+
+- No mapping needed: these are the bones the body doesn't drive. Arms, legs,
+  spine, head, and recognised fingers / jaw / eyes keep their normal dots.
+  Bones that move no skin (MMD IK helpers and the like) get no dot.
+- Kept like other moved joints: until the pose changes, with the room, and in
+  **Save pose** / keyframes (`"extra": { "boneName": [x, y, z, w] }`). They are
+  stored by the model's bone names, so other characters using the same ★ pose
+  ignore them.
+- Dense models (MMD, VRoid hair) have a lot of dots: only those within 30 cm
+  of a controller are drawn.
 
 ### Animations (Animate tab)
 
@@ -579,18 +615,18 @@ Sit & wave, Sit back, Lie down.
 | Control | Action |
 | --- | --- |
 | Trigger / pinch at a surface | Move the selected companion there (sits on seats 25–85 cm high, stands on the floor) |
-| Trigger at a companion | Select it; again for the next pose |
+| Trigger at a companion | Nothing special: the ray goes through, the trigger places at the surface behind (select with X / Y or ◀ ▶) |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
 | Grip (hold) on a joint | Hand, foot, elbow, knee, head, chest or hips (whole body) (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
 | Thumbstick left/right | Turn the selected companion |
 | A / B | Next / previous pose |
-| X | Add a companion (up to 6) |
-| Y | Swap the selected companion to the next package |
+| X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
+| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* below |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
-| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → off |
+| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots and a purple dot on every other bone: hair, skirt, tail…) → off |
 | Left stick click | Hide / show the wrist panel (and the menu) |
-| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
+| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → all → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
 | Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |
 | Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. With hand tracking (no controller) the menu floats in front of you instead |
 | Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |
