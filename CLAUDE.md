@@ -143,6 +143,12 @@ For a work session (feedback → change → test → PR → deploy) use the
   captured at drag start (cleared when drags end / pose change), solved in `_solveDrags` after body drags.
   Hips un-anchored → `_pullBody` shifts `_offset` by a limb's over-reach (`_overReach`), pins pull it back.
   Blue halo meshes (`_halos`) round anchored joints. All in test:xr. Not headset-tested.
+  Joints "all" mode (same PR): wrist Joints cycles on→fine→all→off (`interaction.all`, `setAllMode`). GlbHumanoid
+  `findExtraBones` (cached `pkg.extraBones`): bones not driven (not mapped / fine, no mapped or fine descendant, not
+  under a finger), skinning something (weights > 0.01), unique names → dot key `x:<bone>` at its first child; grip swings
+  the bone (`_solveExtra`) → `_heldExtra` {name: quat} (layout/pose `extra`, frames slerped in `extraValues`,
+  `_applyExtra` after FineRig, rest restored). Selected companion only, small purple dots within 30 cm. Fixture has a
+  3-bone ponytail. In test:xr. Not tested on a real model.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

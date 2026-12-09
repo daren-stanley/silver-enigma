@@ -116,6 +116,100 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (pkg.outfit) this._setupOutfit(pkg.outfit);
     this._setupGarments(pkg.garments ?? []);
     this._setupLife(pkg);
+    this._setupExtraBones(pkg);
+  }
+
+  // -------------------------------------------------- extra bones ("All") --
+  /**
+   * Bones the body and finger rigs don't drive (hair, skirt, tail, ears,
+   * accessories, fingers that weren't recognised): in "All" joints mode each
+   * gets a dot on its child, and gripping it swings the bone so the child
+   * follows the controller. Kept by bone name (pose / layout "extra"), so it
+   * only means something on this model.
+   */
+  _setupExtraBones(pkg) {
+    pkg.extraBones ??= findExtraBones(this.model, this.bones, pkg.fine);
+    this._extraDots = new Map(); // 'x:<bone>' -> { child, parent }: the dot sits on the child, the bone (parent) swings
+    this._extraBones = new Map(); // parent bone name -> { bone, rest }
+    for (const { child, parent } of pkg.extraBones) {
+      const c = this.model.getObjectByName(child), p = this.model.getObjectByName(parent);
+      if (!c || !p) continue;
+      this._extraDots.set(`x:${parent}`, { child: c, parent: p });
+      if (!this._extraBones.has(parent)) this._extraBones.set(parent, { bone: p, rest: p.quaternion.clone() });
+    }
+    this._extraApplied = new Set();
+  }
+
+  get extraGrabJoints() { return [...this._extraDots.keys()]; }
+  hasExtraJoint(key) { return this._extraDots.has(key); }
+
+  grabJointWorld(joint, target = new THREE.Vector3()) {
+    const dot = this._extraDots?.get(joint);
+    if (dot) return dot.child.getWorldPosition(target);
+    return super.grabJointWorld(joint, target);
+  }
+
+  nearestExtraJoint(point, maxDistance) {
+    let best = null;
+    const p = new THREE.Vector3();
+    for (const [key, { child }] of this._extraDots) {
+      if (this._drags.has(key)) continue;
+      const distance = child.getWorldPosition(p).distanceTo(point);
+      if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint: key, distance };
+    }
+    return best;
+  }
+
+  /** Extra bone rotations now: the pose's (slerped between keyframes), then any set by hand. */
+  extraValues() {
+    const pose = this.pose ?? {};
+    const values = {};
+    if (pose.frames?.length) {
+      const { a, b, t } = this._frameBlend(pose, this._clock);
+      for (const name of new Set([...Object.keys(a.extra ?? {}), ...Object.keys(b.extra ?? {})])) {
+        const rest = this._extraBones.get(name)?.rest;
+        if (!rest) continue;
+        const qa = a.extra?.[name] ? new THREE.Quaternion().fromArray(a.extra[name]) : rest.clone();
+        const qb = b.extra?.[name] ? new THREE.Quaternion().fromArray(b.extra[name]) : rest;
+        values[name] = qa.slerp(qb, t).toArray();
+      }
+    } else Object.assign(values, pose.extra);
+    return Object.assign(values, this._heldExtra);
+  }
+
+  _applyExtra() {
+    const values = this.extraValues();
+    for (const name of this._extraApplied) {
+      if (!values[name]) this._extraBones.get(name)?.bone.quaternion.copy(this._extraBones.get(name).rest);
+    }
+    this._extraApplied.clear();
+    for (const [name, q] of Object.entries(values)) {
+      const entry = this._extraBones.get(name);
+      if (!entry) continue; // another model's bone
+      entry.bone.quaternion.fromArray(q);
+      this._extraApplied.add(name);
+    }
+  }
+
+  /** Swing the extra bone so its child (the dot) heads for the controller. */
+  _solveExtra(drag) {
+    const { child, parent } = this._extraDots.get(drag.end);
+    parent.updateWorldMatrix(true, true);
+    const from = parent.getWorldPosition(new THREE.Vector3());
+    const now = child.getWorldPosition(new THREE.Vector3()).sub(from);
+    const want = drag.target.clone().sub(from);
+    if (now.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return;
+    const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
+    const up = parent.parent.getWorldQuaternion(new THREE.Quaternion());
+    const q = up.clone().invert().multiply(delta).multiply(up).multiply(parent.quaternion).normalize();
+    parent.quaternion.copy(q);
+    parent.updateMatrixWorld(true);
+    this._heldExtra[parent.name] = q.toArray().map(v => +v.toFixed(5));
+  }
+
+  _captureExtra() {
+    const values = this.extraValues();
+    return Object.keys(values).length ? structuredClone(values) : null;
   }
 
   // ---------------------------------------------------- breathing, blinks --
@@ -206,6 +300,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     super.update(delta, viewerPosition);
     this._retarget();
     this.fineRig?.apply(this.fineValues());
+    this._applyExtra();
     this._breatheChest();
     this._updateAnchors();
   }
@@ -706,4 +801,56 @@ async function findExpression(template, gltf, [preset1, preset0], both, sides) {
     }
   });
   return found.length ? found : halves;
+}
+
+
+/**
+ * Bones nothing else drives: not a body or finger / jaw / eye bone, not above
+ * one (spine, clavicle, palm…), not below a finger, and moving some skin.
+ * Returns [{ child, parent }]: a dot on child swings parent.
+ */
+export function findExtraBones(model, bones, fine) {
+  const driven = new Set(Object.values(bones).filter(Boolean));
+  const fineNames = [];
+  for (const side of ['l', 'r']) for (const finger of Object.values(fine?.[side] ?? {})) fineNames.push(...finger.segments, finger.tip);
+  if (fine?.jaw) fineNames.push(fine.jaw);
+  fineNames.push(...(fine?.eyes ?? []));
+  for (const name of fineNames.filter(Boolean)) model.getObjectByName(name)?.traverse(node => driven.add(node));
+  // Bones that skin something (weight > 0), so swinging them shows.
+  const weighted = new Set();
+  model.traverse(node => {
+    if (!node.isSkinnedMesh) return;
+    const index = node.geometry.attributes.skinIndex, weight = node.geometry.attributes.skinWeight;
+    if (!index || !weight) return;
+    const used = new Set();
+    for (let i = 0; i < index.count; i++) for (let k = 0; k < 4; k++) if (weight.getComponent(i, k) > 0.01) used.add(index.getComponent(i, k));
+    for (const i of used) if (node.skeleton.bones[i]) weighted.add(node.skeleton.bones[i]);
+  });
+  const free = new Set(), moves = new Set(), names = new Set(), dupes = new Set();
+  const visit = node => {
+    let blocked = driven.has(node), skin = weighted.has(node);
+    for (const child of node.children) {
+      const r = visit(child);
+      blocked ||= r.blocked;
+      skin ||= r.skin;
+    }
+    if (node.isBone) {
+      if (names.has(node.name)) dupes.add(node.name); else names.add(node.name);
+      if (!blocked) free.add(node);
+      if (skin) moves.add(node);
+    }
+    return { blocked, skin };
+  };
+  visit(model);
+  const out = [];
+  for (const parent of free) {
+    if (!moves.has(parent) || dupes.has(parent.name) || !parent.name) continue;
+    for (const child of parent.children) {
+      if (!child.isBone || dupes.has(child.name) || !child.name) continue;
+      if (child.position.lengthSq() < 1e-12) continue; // no length: nothing to aim
+      out.push({ child: child.name, parent: parent.name });
+      break; // one dot per bone (its first child)
+    }
+  }
+  return out;
 }

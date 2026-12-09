@@ -37,6 +37,9 @@ for (const [side, x] of [['L', 1], ['R', -1]]) {
   }
   BONES.push([`J_Adj_${side}_FaceEye`, 'Head', [0.032 * x, 0.07, 0.075]]);
 }
+// A ponytail: three bones behind the head that nothing else drives ("All" joints mode).
+BONES.push(['J_Sec_Hair1_01', 'Head', [0, 0.12, -0.1]], ['J_Sec_Hair2_01', 'J_Sec_Hair1_01', [0, -0.1, -0.03]],
+  ['J_Sec_Hair3_01', 'J_Sec_Hair2_01', [0, -0.1, 0]]);
 
 function box(w, h, d, y, color, name, boneIndex) {
   const geometry = new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
@@ -78,6 +81,14 @@ export async function clothedModel() {
   face.geometry.morphTargetsRelative = true;
   face.updateMorphTargets();
   meshes.push(face);
+  // Ponytail mesh, one block per hair bone, so swinging them shows.
+  for (const [i, name] of ['J_Sec_Hair1_01', 'J_Sec_Hair2_01'].entries()) {
+    const bone = bones.get(name);
+    const y = bone.getWorldPosition(new THREE.Vector3()).y - 0.05;
+    const hair = box(0.05, 0.1, 0.05, y, 0x3b2a1a, `N00_000_Hair_00_HAIR_${i}`, at(name));
+    hair.geometry.translate(0, 0, -0.12 - i * 0.03);
+    meshes.push(hair);
+  }
   const holder = Object.assign(new THREE.Group(), { name: 'Body' });
   for (const mesh of meshes) { holder.add(mesh); mesh.bind(skeleton); }
   scene.add(holder);

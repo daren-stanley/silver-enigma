@@ -499,7 +499,7 @@ else a jaw bone. Wireframe companions have none of these.
   Relaxed, Fist, Point, Peace, Thumbs up, OK. **Closed / A little / Open** sets
   the mouth, **Eyes ahead** recentres the eyes.
 - **Fine joints** (Hands tab, or the wrist panel's **Joints** button, which
-  goes on → fine → off): the normal joint dots give way to small dots on the
+  goes on → fine → all → off): the normal joint dots give way to small dots on the
   selected companion's fingertips, chin and eyes. Reach in (about 4 cm) and
   hold grip:
   - **fingertip**: the finger swings round its knuckle; towards the palm
@@ -512,6 +512,25 @@ and **Save pose** / **Add keyframe** keep them (`"fine"` in the pose:
 `{ "lIndex": [curl, spread], "mouth": [open], "eyes": [yaw, pitch] }`; curl 0
 straight … 1 bent, spread −1 … 1 towards the thumb, eyes in degrees).
 Keyframes blend between them.
+
+### Every other bone (Joints: all)
+
+Press the wrist panel's **Joints** button until it says **all**. The usual
+dots work as before, and on the selected companion, near your controller,
+you also get the fingertip / chin / eye dots and a **small purple dot for every
+other bone** the model has: hair, ponytails, skirt, tail, ears, ribbons, and
+fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
+(about 4 cm) and the bone swings round its root so the dot follows you.
+
+- No mapping needed: these are the bones the body doesn't drive. Arms, legs,
+  spine, head, and recognised fingers / jaw / eyes keep their normal dots.
+  Bones that move no skin (MMD IK helpers and the like) get no dot.
+- Kept like other moved joints: until the pose changes, with the room, and in
+  **Save pose** / keyframes (`"extra": { "boneName": [x, y, z, w] }`). They are
+  stored by the model's bone names, so other characters using the same ★ pose
+  ignore them.
+- Dense models (MMD, VRoid hair) have a lot of dots: only those within 30 cm
+  of a controller are drawn.
 
 ### Animations (Animate tab)
 
@@ -605,9 +624,9 @@ Sit & wave, Sit back, Lie down.
 | Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* below |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
-| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → off |
+| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots and a purple dot on every other bone: hair, skirt, tail…) → off |
 | Left stick click | Hide / show the wrist panel (and the menu) |
-| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
+| Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → all → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
 | Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |
 | Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. With hand tracking (no controller) the menu floats in front of you instead |
 | Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |

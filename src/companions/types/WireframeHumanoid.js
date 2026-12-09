@@ -130,6 +130,7 @@ export class WireframeHumanoid {
     this._offset = new THREE.Vector3();  // body shift from the anchor, figure units (root space)
     this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
     this._heldFine = {};                 // fingers / mouth / eyes set by hand (rigged models); cleared by a pose change
+    this._heldExtra = {};                // GlbHumanoid "All" mode: bone name -> local quaternion, set by hand
     this.fineRig = null;                 // GlbHumanoid: poses fingers, mouth, eyes
     this._preview = null;                // unsaved pose shown while making an animation
     this._poseStart = 0;
@@ -261,6 +262,7 @@ export class WireframeHumanoid {
     this._held = {};
     this._heldOffset = null;
     this._heldFine = {};
+    this._heldExtra = {};
     this._drags.clear();
     this._pins.clear();
     this._preview = null;
@@ -284,6 +286,7 @@ export class WireframeHumanoid {
     this._held = {};
     this._heldOffset = null;
     this._heldFine = {};
+    this._heldExtra = {};
     this._drags.clear();
     this._pins.clear();
     this._poseStart = this._clock;
@@ -473,6 +476,8 @@ export class WireframeHumanoid {
     if (offset.lengthSq() > 1e-6) pose.offset = offset.toArray().map(v => Math.round(v * 1000) / 1000);
     const fine = Object.fromEntries(Object.entries(this.fineValues()).filter(([, v]) => v.some(x => Math.abs(x) > 0.005)));
     if (Object.keys(fine).length) pose.fine = fine;
+    const extra = this._captureExtra?.();
+    if (extra) pose.extra = extra;
     return pose;
   }
 
@@ -562,7 +567,7 @@ export class WireframeHumanoid {
 
   // ------------------------------------------------------- limb dragging --
   get heldJoints() { return Object.keys(this._held); }
-  static limbLabel(end) { return GRAB[end]?.label ?? FINE_LABELS[end] ?? end; }
+  static limbLabel(end) { return GRAB[end]?.label ?? FINE_LABELS[end] ?? (end?.startsWith?.('x:') ? `"${end.slice(2)}" bone` : end); }
   static get grabJoints() { return GRAB_JOINTS; }
 
   /** World position of a skeleton joint as the user sees it (GlbHumanoid: the model's bone). */
@@ -604,6 +609,10 @@ export class WireframeHumanoid {
    */
   startLimbDrag(end, controllerQuaternion) {
     this._pinAnchored(end);
+    if (this.hasExtraJoint?.(end)) {
+      this._drags.set(end, { end, target: this.grabJointWorld(end), extra: true });
+      return;
+    }
     if (this.fineRig?.has(end)) {
       const target = this.grabJointWorld(end);
       this._drags.set(end, { end, target, fine: this.fineRig.startDrag(end, this.fineValues(), target) });
@@ -742,8 +751,9 @@ export class WireframeHumanoid {
   }
 
   /** Restore limbs left in place (from a saved layout). */
-  setHeld(held, offset, fine) {
+  setHeld(held, offset, fine, extra) {
     this._heldFine = fine ? structuredClone(fine) : {};
+    this._heldExtra = extra ? structuredClone(extra) : {};
     this._heldOffset = offset ? new THREE.Vector3().fromArray(offset) : null;
     if (this._heldOffset) this._offset.copy(this._heldOffset);
     this._held = {};
@@ -779,6 +789,7 @@ export class WireframeHumanoid {
   }
 
   _solveDrag(drag) {
+    if (drag.extra) return this._solveExtra(drag);
     const { end, target, turn } = drag;
     if (drag.fine) {
       const value = this.fineRig.solve(end, target, drag.fine, this.fineValues());
@@ -1046,6 +1057,7 @@ export class WireframeHumanoid {
       ...(this.hidden ? { hidden: true } : {}),
       ...(this._anchorsChanged ? { anchors: [...this.anchors] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
+      ...(Object.keys(this._heldExtra).length ? { extra: structuredClone(this._heldExtra) } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };

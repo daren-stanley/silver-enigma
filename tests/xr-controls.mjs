@@ -471,9 +471,11 @@ try {
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
   await wait(250);
   assert.ok(await markers() > 0);
-  await step('wrist "Joints": on → fine → off', async () => {
+  await step('wrist "Joints": on → fine → all → off', async () => {
     await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
     assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'fine');
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'all');
     await aimAtButton('hud', 'joints'); await tap('right', 'trigger');
   }, async () => { assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'off'); assert.equal(await page.evaluate(() => window.mrHouse.interaction.showJoints), false); });
   await page.evaluate(p => xrDevice.controllers.right.position.set(...p), await jointPos('lHand'));
@@ -697,7 +699,40 @@ try {
     assert.ok(captured.lIndex[0] > 0.6 && captured.mouth[0] > 0.5 && captured.eyes, 'a saved pose keeps fingers, mouth and eyes');
     await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
     assert.deepEqual(await fine(), {}, 'a pose change resets them');
-    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // fine → off
+    // "All": every bone nothing else drives (the fixture's ponytail) gets a purple dot to swing.
+    await step('wrist "Joints": fine → all', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); }, async s => {
+      assert.match(s.status, /All joints: 2 more bones/);
+      assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.extraGrabJoints.sort()), ['x:J_Sec_Hair1_01', 'x:J_Sec_Hair2_01'],
+        'the ponytail bones only: not the body, fingers or eyes');
+    });
+    {
+      const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
+      const q0 = await hairQ();
+      const dot = await jointPos('x:J_Sec_Hair2_01'); // on the tip (Hair3), swings Hair2
+      const g = await gripAt(dot);
+      await step('all: grip the ponytail tip, swing it sideways', async () => {
+        assert.ok(await page.evaluate(() => { const i = window.mrHouse.interaction; return i._dots.some(d => d.visible && (d.material === i._extraMaterial || d.material === i._hotMaterial) && d.scale.x < 1); }), 'small purple / yellow dot shown');
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0.07, 0.03, 0][i]));
+        await wait(300);
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /"J_Sec_Hair2_01" bone/);
+        const q1 = await hairQ();
+        assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q1[i], 0)) < 0.99, 'hair bone swung');
+        const tip = await jointPos('x:J_Sec_Hair2_01');
+        assert.ok(tip[0] - dot[0] > 0.03, `tip followed (${(tip[0] - dot[0]).toFixed(3)} m)`);
+      });
+      const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.ok(saved.companions[saved.selected].extra?.J_Sec_Hair2_01, 'extra bone saved with the room');
+      assert.ok(await page.evaluate(() => window.mrHouse.companions.selected.capturePose().extra?.J_Sec_Hair2_01), 'a saved pose keeps it');
+      await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+      await wait(200);
+      const q2 = await hairQ();
+      assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q2[i], 0)) > 0.9999, 'a pose change puts it back');
+      console.log('  ✓ all joints: ponytail dots, swing, saved, reset');
+    }
+    await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // all → off
     await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // → on
     assert.equal(await page.evaluate(() => window.mrHouse.interaction.jointsMode), 'on');
     console.log('  ✓ fine bones: hand shapes, fingertip curl, chin → mouth, eye dot, saved');
