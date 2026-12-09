@@ -19,8 +19,8 @@
         <p class="hint">Add your own rigged character: <b>.glb</b>, <b>.vrm</b>, <b>.fbx</b>, MMD <b>.pmx</b> or XNALara <b>.xps</b>, ideally as the <b>.zip</b>, <b>.7z</b> or <b>.rar</b> it came in so its textures come too. It's stored in this browser on this headset only, never uploaded.</p>
         <label for="model-file">Model file (.glb, .vrm, .fbx, .pmx, .xps, .zip, .7z, .rar)</label>
         <input type="file" id="model-file">
-        <label for="model-name">Name</label>
-        <input type="text" id="model-name" placeholder="e.g. Chizuru" maxlength="40">
+        <label for="model-name">Name (optional)</label>
+        <input type="text" id="model-name" placeholder="Blank: the name inside the model file" maxlength="40">
         <label for="mask-file">Outfit mask (.png, optional; not needed for VRoid or MMD models)</label>
         <input type="file" id="mask-file" accept="image/png,image/*">
         <button id="add-model" class="wide">Add to my models</button>
@@ -45,8 +45,8 @@
       </details>
 
       <details id="my-poses-section">
-        <summary>My poses &amp; animations</summary>
-        <p class="hint">Poses and animations you saved (★ / ▶). Rename them here, or give one a sound: a pose plays it once when a companion takes it, an animation each time it loops. Sounds stay on this headset. Edit an animation's keyframes in the headset: Poses → Edit ▶.</p>
+        <summary>My poses, animations &amp; sounds</summary>
+        <p class="hint">Poses and animations you saved (★ / ▶). Rename them here, or press <b>♪ Sound…</b> to pick an audio file (.mp3, .wav, .ogg, .m4a) from the headset's files: a pose plays it once when a companion takes it, an animation each time it loops. Sounds stay on this headset. Edit an animation's keyframes in the headset: Poses → Edit ▶.</p>
         <div id="my-poses"></div>
         <input type="file" id="sound-file" accept="audio/*,.mp3,.wav,.ogg,.m4a" hidden>
       </details>

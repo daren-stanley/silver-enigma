@@ -81,7 +81,7 @@ export class WristHud extends CanvasPanel {
     this.mesh.visible = active && this.enabled && !this.covered;
     if (!active) return;
     const left = this.input.byHandedness('left');
-    const host = left?.hasGamepad ? left.grip : this._float;
+    const host = left?.isController ? left.grip : this._float;
     if (host !== this._host) {
       this._host?.remove(this.mesh);
       host.add(this.mesh);

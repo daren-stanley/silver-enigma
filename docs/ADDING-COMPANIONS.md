@@ -163,8 +163,9 @@ device only and never uploaded.
 2. Open the site in Meta Quest Browser **before** entering MR.
 3. Open **Add a new character** in the side panel (or press the **+** card in
    the character bar at the top).
-4. **Model file:** choose the `.glb`. **Name:** type a name. **Outfit mask:**
-   optionally choose the mask PNG.
+4. **Model file:** choose the `.glb`. **Name:** type a name, or leave it blank
+   to use the model's own name (the name stored in a .vrm or MMD file; otherwise
+   the file name). **Outfit mask:** optionally choose the mask PNG.
 5. Press **Add to my models**. The status line confirms it, its card appears in
    the character bar, and the companion appears in the room.
 6. Enter mixed reality. Wrist panel → **Room** → **+ its name** adds another
@@ -177,7 +178,8 @@ device only and never uploaded.
 - **Click a card**: puts that character in the room, or selects it if it is
   already there (again: the next one of the same character).
 - **●** on a card takes every copy of it out of the room, or puts one in.
-- **⋯** on a card: **rename**, **Bones…** (remap the skeleton), **Replace file…**
+- **⋯** on a card: **rename** (clear the name and Save to go back to the model's
+  own name), **Bones…** (remap the skeleton), **Replace file…**
   (load a fixed export or another version of the file, keeping the name and
   where it stands), and **Delete from this device** for your own models, or
   **Remove from pool** for built-in ones (hidden only; **Show removed characters**
@@ -450,7 +452,9 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
      lower); turn the controller to turn or tilt the body. Reach in only.
 3. Let go: the joint stays there. Repeat for as many joints as you like.
    With **two controllers** you can hold a different joint in each at once
-   (both hands, a hand and the hips, a foot and the head…).
+   (both hands, a hand and the hips, a foot and the head…). A joint already in
+   one controller can't be taken by the other: the second grip picks the next
+   joint along (its dot turns yellow), and never carries the whole companion off.
 4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
    to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
    models you add later. With a saved pose picked: **Update ★** overwrites it
@@ -514,10 +518,13 @@ the Animate tab). Its keyframes load; change them as above, then **Save
 changes** (same name, same place) or **Save as new**. **Cancel** leaves it as
 it was.
 
-### Names and sounds (My poses on the 2D page)
+### Names and sounds (My poses, animations & sounds on the 2D page)
 
-The **My poses & animations** section of the side panel lists everything you
-saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
+Sounds go on poses and animations **you saved** (★ / ▶), not on the built-in
+poses. In the headset: Save pose (or save an animation), then **Exit MR**. On
+the page, the **My poses, animations & sounds** section of the side panel
+(under Add a new character; it opens by itself once you have saved something)
+lists everything you saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
 audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). A still pose plays it once
 when a companion takes the pose; an animation plays it each time it loops back
 to keyframe 1. The sound comes from the companion's head. **✕♪** removes it.

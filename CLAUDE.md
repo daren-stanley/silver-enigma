@@ -127,6 +127,15 @@ For a work session (feedback → change → test → PR → deploy) use the
   `interaction.fine` (wrist Joints cycles on→fine→off; Hands tab toggle), reach 4.5 cm, selected companion only.
   Hands tab: side + `HAND_SHAPES`, mouth, eyes ahead. Fixture has VRoid fingers, eyes, Fcl_MTH_A. Not tested
   on a real model's fingers yet.
+- PR #17 (feedback round): Quest Browser gives tracked hands a gamepad (pinch = button 0, gestures 4–9), so
+  `hand.isHand` (source.hand / hand profile) now decides hands vs controllers (`isController` for wrist hosts);
+  `acceptsWorld` = gestures on or not a hand; hands poll only button 0 (palm-up menu pinch used to fire X = add).
+  test:xr uses IWER `primaryInputMode = 'hand'` (the old fake gamepad-less hand hid the bug). Second grip:
+  `nearestGrabJoint`/`nearestFineJoint` skip joints in `_drags`; ray-on-companion carry refused while another
+  controller holds one of its joints; joint dots show a yellow per controller. Sounds: section renamed "My poses,
+  animations & sounds", auto-opens once poses exist, hints in menu/report (custom poses only). Blank name:
+  `loadModelFile` returns `name` (VRM meta / MMD header / archive file name) → `pkg.modelName`; `record.autoName`;
+  blank rename → `defaultName(pkg)` (built-ins: `pkg.originalName`, names entry removed).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

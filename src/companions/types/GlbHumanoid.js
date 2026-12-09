@@ -31,8 +31,9 @@ export class GlbHumanoid extends WireframeHumanoid {
     const response = await fetch(url);
     if (!response.ok) throw new Error(`${manifest.model}: ${response.status} ${response.statusText}`);
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const { model, kind, gltf } = await loadModelFile(bytes, { entry: manifest.entry, url });
+    const { model, kind, gltf, name } = await loadModelFile(bytes, { entry: manifest.entry, url });
     pkg.format = kind;
+    pkg.modelName = name; // the character's own name in the file ('' if none): used when the user leaves Name blank
     if (manifest.depthFix !== false) fixLayeredBlending(model);
 
     const bones = [];

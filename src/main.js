@@ -153,7 +153,10 @@ function renderMyPoses() {
     row.append(del);
     return row;
   });
-  ui.myPoses.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'None yet: in the headset, move joints with grip, then Poses → Save pose.' })]));
+  ui.myPoses.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'None yet. Sounds go on poses you save: in the headset, move joints with grip, then Poses → Save pose (or make an animation in Animate). It shows up here with a ♪ Sound… button.' })]));
+  // Open the section once there is something in it, so ♪ Sound… is easy to find.
+  const section = document.querySelector('#my-poses-section');
+  if (rows.length && !section.dataset.seen) { section.open = true; section.dataset.seen = '1'; }
 }
 ui.soundFile.addEventListener('change', async () => {
   const file = ui.soundFile.files[0];
@@ -200,7 +203,10 @@ let hiddenPackages = [];   // built-in characters removed from the pool (restora
 
 function applyPoolSettings() {
   const names = storage.get('names') ?? {};
-  for (const pkg of library.packages) if (names[pkg.id] && !pkg.manifest.local) pkg.manifest.name = names[pkg.id];
+  for (const pkg of library.packages) {
+    pkg.originalName ??= pkg.manifest.name; // a blank rename goes back to this
+    if (names[pkg.id] && !pkg.manifest.local) pkg.manifest.name = names[pkg.id];
+  }
   const hidden = new Set(storage.get('hidden') ?? []);
   hiddenPackages = library.packages.filter(pkg => hidden.has(pkg.id));
   if (hiddenPackages.length >= library.packages.length) hiddenPackages = []; // never hide everyone
@@ -269,12 +275,22 @@ ui.showHidden.addEventListener('click', () => {
   refreshUi();
 });
 
+const fileBase = name => (name ?? '').replace(/\.(glb|vrm|fbx|zip|7z|rar|pmx|pmd|xps)$/i, '');
+
+/** The name a character gets when its Name is left blank: the one in the model file, else the file name. */
+function defaultName(pkg) {
+  const record = records.get(pkg.id);
+  if (record) return pkg.modelName || fileBase(record.model?.name) || 'My model';
+  return pkg.originalName ?? pkg.id;
+}
+
 function openEditDialog(id) {
   const pkg = library.get(id);
   if (!pkg) return;
   const record = records.get(id);
   ui.editTitle.textContent = `Edit "${pkg.manifest.name ?? id}"`;
   ui.editName.value = pkg.manifest.name ?? id;
+  ui.editName.placeholder = `${defaultName(pkg)} (leave blank for the model's own name)`;
   ui.editInfo.textContent = record
     ? `Your model (${pkg.format ?? 'model'}), on this device only.${record.bones ? ' Bones mapped by hand.' : ''}`
     : `Built-in character. Removing only hides it; "Show removed characters" brings it back.`;
@@ -307,15 +323,15 @@ function openEditDialog(id) {
   };
   ui.edit.onclose = async () => {
     if (ui.edit.returnValue !== 'save') return;
-    const name = ui.editName.value.trim();
-    if (!name || name === pkg.manifest.name) return;
-    await renameCharacter(pkg, name);
+    const name = ui.editName.value.trim() || defaultName(pkg);
+    if (name === pkg.manifest.name) return;
+    await renameCharacter(pkg, name, { reset: name === defaultName(pkg) });
   };
   ui.edit.returnValue = '';
   ui.edit.showModal();
 }
 
-async function renameCharacter(pkg, name) {
+async function renameCharacter(pkg, name, { reset = false } = {}) {
   pkg.manifest.name = name;
   for (const item of companions.items) if (item.packageId === pkg.id) item.name = name;
   const record = records.get(pkg.id);
@@ -323,7 +339,9 @@ async function renameCharacter(pkg, name) {
     record.name = name;
     await LocalModelStore.put(record);
   } else {
-    storage.set('names', { ...storage.get('names'), [pkg.id]: name });
+    const names = { ...storage.get('names'), [pkg.id]: name };
+    if (reset) delete names[pkg.id];
+    storage.set('names', names);
   }
   thumbnails.forget(pkg.id);
   companions.changed('rename');
@@ -375,8 +393,10 @@ async function addMyModel() {
   if (!sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()))) {
     return report(`"${file.name}" isn't a model file the app can read: use .glb, .vrm, .fbx (7.x), MMD .pmx or XNALara .xps, ideally as the .zip / .7z / .rar it came in so its textures come too.`);
   }
-  const name = ui.modelName.value.trim() || file.name.replace(/\.(glb|vrm|fbx|zip|7z|rar|pmx|pmd|xps)$/i, '');
-  const record = { id: Date.now().toString(36), name, model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
+  // Name left blank: the name inside the model file once it has loaded (VRM / MMD), else the file name.
+  const typed = ui.modelName.value.trim();
+  const record = { id: Date.now().toString(36), name: typed || fileBase(file.name), model: file, mask: ui.maskFile.files[0] ?? null, added: new Date().toISOString() };
+  if (!typed) record.autoName = true;
   // An archive can hold several characters or outfits: let the user pick.
   let models = [];
   if (/^(zip|7z|rar)$/.test(sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer())))) {
@@ -425,6 +445,10 @@ async function installMyModel(record, { replacing = false, place = true } = {}) 
   report(`Loading "${record.name}"…`);
   try {
     const pkg = await library.addLocal(record);
+    if (record.autoName) {
+      delete record.autoName;
+      if (pkg.modelName) record.name = pkg.manifest.name = pkg.modelName;
+    }
     await LocalModelStore.put(record);
     LocalModelStore.persist();
     if (place && !companions.items.some(item => item.packageId === id)) {
