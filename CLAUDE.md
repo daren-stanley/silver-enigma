@@ -174,7 +174,18 @@ For a work session (feedback → change → test → PR → deploy) use the
   it; release `_dropItem` → nearest spot/bone on any companion within 15 cm (must beat its own spot by 5 cm) moves / swaps / hands over,
   too far (> 30 cm from its spot) reverts. Poses with an `x:` item are `only` this character. Menu tab Items (8 tabs now, `TAB_W`);
   2D "My items" (#my-items: rename, grip, delete). Layout `items` + `itemsHand`; swap carries items. All in test:xr. Not headset-tested.
-  Not built: putting items down in the room.
+- PR #21 (v0.5.0, feedback round): edit mode = `interaction.editing` (menu open on Poses/Animate/Hands/Items, `EDIT_TABS`;
+  `interaction.menu`): left X = `undo()`, Y = `cycleJoints()`, left trigger = `anchorSelected()` (gripped joint, else
+  `lastJoint`); menu shows the hint top right. Buttons other than trigger/grip now work with the ray on a menu. Undo:
+  `_remember()` before every joint / item / carry / anchor / room change = `companion.snapshot()` for all + room items;
+  `restoreSnapshot` puts back held/offset/fine/extra/items/anchors/place and the pose (preview) if a drop changed it;
+  `clearUndo` on pose changes. Seated bug: `capturePose` dropped leg angles when the base pose had `fixedLegs`
+  (legs then straight down); now kept, and seated poses / keyframes without leg angles re-fit to the seat even when
+  `fixedLegs` (`hasLegs`). Items gripped only by the middle dot (`ItemRig.handleWorld`, orange dots, joint nearer wins).
+  Room items: `src/items/RoomItems.js` (storage `roomItems`, world matrix, real size), Items tab spot "Room" (add / Empty
+  clears), grab `{ room: index }`, `_dropRoomItem` onto the nearest spot, companion items let go far from bones go to
+  the room. WristHud hidden when no controller (`isController`) is tracked. All in test:xr. Not headset-tested.
+  Anchors: no logic bug found; likely cause was the trigger pull moving the gripped joint.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

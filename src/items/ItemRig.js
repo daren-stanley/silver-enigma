@@ -167,14 +167,27 @@ export class ItemRig {
   /** The item object at a spot that's loaded and visible (null if none). */
   objectAt(spot) { return this.shown.get(spot)?.object ? this.shown.get(spot).group : null; }
 
-  /** The held item within reach of a world point: { spot, distance }, nearest. */
+  /** An item's grab point (its middle), world space; null if not shown. */
+  handleWorld(spot, target = new THREE.Vector3()) {
+    const object = this.shown.get(spot)?.object;
+    if (!object) return null;
+    object.updateWorldMatrix(true, false);
+    return object.getWorldPosition(target);
+  }
+
+  /** Spots with a visible item. */
+  get spots() { return [...this.shown.keys()].filter(spot => this.shown.get(spot).object); }
+
+  /**
+   * The held item whose grab point (the dot in its middle) is within reach of
+   * a world point: { spot, distance }, nearest. Only the middle counts, so an
+   * item next to a joint doesn't get in the way of grabbing the joint.
+   */
   itemNear(point, reach) {
     let best = null;
-    const box = new THREE.Box3();
-    for (const [spot, shown] of this.shown) {
-      if (!shown.object) continue;
-      shown.group.updateWorldMatrix(true, true);
-      const distance = box.setFromObject(shown.object).distanceToPoint(point);
+    const p = new THREE.Vector3();
+    for (const spot of this.spots) {
+      const distance = this.handleWorld(spot, p).distanceTo(point);
       if (distance <= reach && (!best || distance < best.distance)) best = { spot, distance };
     }
     return best;

@@ -150,7 +150,8 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'poseowner') this.actions.togglePoseOwner(companion.poseKey);
     if (kind === 'handside') this.handSide = a;
     if (kind === 'spot') this.itemSpot = a;
-    if (kind === 'item') this.actions.setItem(this.itemSpot, a === 'none' ? null : a);
+    if (kind === 'item' && this.itemSpot === 'room') { if (a === 'none') this.actions.clearRoomItems(); else this.actions.addRoomItem(a); }
+    else if (kind === 'item') this.actions.setItem(this.itemSpot, a === 'none' ? null : a);
     if (kind === 'itempage') this.itemPage += +a;
     if (kind === 'itemsclear') this.actions.clearItems();
     if (kind === 'shape') this.actions.handShape(this.handSide, a);
@@ -182,7 +183,15 @@ export class FloatingMenu extends CanvasPanel {
     const companion = this.companions.selected;
     ctx.fillStyle = '#38e8ff';
     ctx.font = '700 46px system-ui, sans-serif';
-    ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, 560);
+    ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, this.actions.editing ? 520 : 560);
+    if (this.actions.editing) {
+      // Edit mode: the left controller's buttons change (X undo, Y joint dots, trigger anchor).
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '600 22px system-ui, sans-serif';
+      const undo = this.actions.undoStack?.length ?? 0;
+      ctx.fillText(`X: undo${undo ? ` (${undo})` : ''} · Y: joints ${this.actions.jointsMode}`, 572, 52, W - 116 - 584);
+      ctx.fillText('L-trigger: anchor joint', 572, 84, W - 116 - 584);
+    }
     this.button('close', '✕', W - 116, 26, 80, 70);
     TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * TAB_W, 110, TAB_W - 8, 72, { selected: this.tab === key, small: true }));
     if (this.tab === 'room') return this._room(companion);
@@ -332,13 +341,15 @@ export class FloatingMenu extends CanvasPanel {
     this._label('Put on', 224);
     const cols = 6, gap = 10;
     const w = (W - 80 - gap * (cols - 1)) / cols;
-    MENU_SPOTS.forEach((spot, i) => {
+    [...MENU_SPOTS, 'room'].forEach((spot, i) => {
       const def = SPOTS[spot];
-      const label = `${def.short ?? def.label}${held[spot] ? ' •' : ''}`;
+      const room = this.actions.roomItems?.length ?? 0;
+      const label = spot === 'room' ? `Room${room ? ` (${room})` : ''}` : `${def.short ?? def.label}${held[spot] ? ' •' : ''}`;
       this.button(`spot:${spot}`, label, 40 + (i % cols) * (w + gap), 238 + Math.floor(i / cols) * 70, w, 60, { small: true, selected: this.itemSpot === spot });
     });
-    const now = held[this.itemSpot];
-    this._label(`${spotLabel(this.itemSpot)}: ${now ? library?.name(now.id) ?? now.id : 'empty'}`, 400);
+    const inRoom = this.itemSpot === 'room';
+    const now = inRoom ? null : held[this.itemSpot];
+    this._label(inRoom ? 'Room: pick an item to put it down in front of you (Empty clears the room)' : `${spotLabel(this.itemSpot)}: ${now ? library?.name(now.id) ?? now.id : 'empty'}`, 400);
     const items = library?.items ?? [];
     const pages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
     this.itemPage = Math.min(Math.max(this.itemPage, 0), pages - 1);
@@ -346,7 +357,7 @@ export class FloatingMenu extends CanvasPanel {
     const icols = 5;
     const iw = (W - 80 - gap * (icols - 1)) / icols;
     shown.forEach((item, i) => {
-      const selected = item.id === 'none' ? !now : now?.id === item.id;
+      const selected = !inRoom && (item.id === 'none' ? !now : now?.id === item.id);
       this.button(`item:${item.id}`, item.name, 40 + (i % icols) * (iw + gap), 414 + Math.floor(i / icols) * 70, iw, 60, { small: true, selected });
     });
     if (pages > 1) {
@@ -361,8 +372,8 @@ export class FloatingMenu extends CanvasPanel {
     this.button('itemsclear', 'Put all down', 40, y, 220, 64, { small: true, disabled: !Object.keys(held).length });
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText(others.length ? `Also on: ${others.map(spotLabel).join(', ')}` : 'Grip an item to nudge it. Let go by any bone (hair, tail…)', 280, y + 26, W - 320);
-    this.ctx.fillText('or another companion to move it there. Save pose keeps it. My items: 2D page.', 280, y + 54, W - 320);
+    this.ctx.fillText(others.length ? `Also on: ${others.map(spotLabel).join(', ')}` : 'Grip an item\'s orange dot to move it. Let go by any bone (hair, tail…)', 280, y + 26, W - 320);
+    this.ctx.fillText('or companion to move it there, away from all to put it in the room.', 280, y + 54, W - 320);
   }
 
   /** Companions in the room (pick one, remove it) and characters to add. */

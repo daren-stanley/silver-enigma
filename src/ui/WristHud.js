@@ -79,12 +79,14 @@ export class WristHud extends CanvasPanel {
 
     ctx.fillStyle = '#94a3b8';
     ctx.font = '23px system-ui, sans-serif';
-    ctx.fillText('Trigger: place · Grip: carry / move a joint · Grip + trigger: anchor', 34, 744, 700);
-    ctx.fillText('X / Y: next / previous companion · A / B: pose · L-stick: hide', 34, 778, 700);
+    ctx.fillText('Trigger: place · Grip: carry / move a joint · A / B: pose · L-stick: hide', 34, 744, 700);
+    ctx.fillText('X / Y: companion · Menu on Poses/Animate: X undo, Y joints, L-trigger anchor', 34, 778, 700);
   }
 
   update(active) {
-    this.mesh.visible = active && this.enabled && !this.covered;
+    // Controllers put down (hands only): no panel floating in front of you; it comes back with a controller.
+    const controllers = this.input.hands.some(hand => hand.source && hand.isController);
+    this.mesh.visible = active && this.enabled && !this.covered && controllers;
     if (!active) return;
     const left = this.input.byHandedness('left');
     const host = left?.isController ? left.grip : this._float;

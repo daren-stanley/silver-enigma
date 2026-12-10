@@ -447,6 +447,7 @@ try {
     };
     await page.evaluate(() => { xrDevice.primaryInputMode = 'hand'; });
     await wait(500);
+    assert.equal(await page.evaluate(() => window.mrHouse.hud.mesh.visible), false, 'controllers put down: no wrist panel floating in front');
     await page.evaluate(() => xrDevice.hands.right.position.set(0.2, 1.3, -0.3));
     await wait(300);
     const before = await where();
@@ -465,6 +466,7 @@ try {
     await page.evaluate(() => { window.mrHouse.interaction.toggleHandGestures(); xrDevice.primaryInputMode = 'controller'; });
     await wait(500);
     assert.equal(await page.evaluate(() => window.mrHouse.input.hands.filter(h => h.isController).length), 2, 'controllers back');
+    assert.equal(await page.evaluate(() => window.mrHouse.hud.mesh.visible), true, 'wrist panel back with the controllers');
   }
   await aimAtButton('hud', 'hands'); await tap('right', 'trigger');
   assert.equal(await page.evaluate(() => window.mrHouse.input.handGestures), true);
@@ -996,6 +998,147 @@ try {
     for (let i = 0; i < 16; i++) { seen.add(Object.keys(await items()).join()); await wait(100); }
     assert.ok(seen.has('rHand') && seen.has('lHand'), `the phone changes hands as it plays (${[...seen]})`);
     console.log('  ✓ keyframes: an item passes from hand to hand');
+
+    // Room items: put down in the room (Items → Room), moved by the dot in the middle, given to a hand, put down again.
+    {
+      const { roomCount, roomHandle } = {
+        roomCount: () => page.evaluate(() => window.mrHouse.roomItems.length),
+        roomHandle: i => page.evaluate(i => window.mrHouse.roomItems.handleWorld(i)?.toArray(), i)
+      };
+      await page.evaluate(() => { const { menu, interaction } = window.mrHouse; interaction.clearItems(); interaction.setPose('stand'); menu.open('items', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward()); menu._handle('spot:room'); menu._handle('item:book'); });
+      await page.waitForFunction(() => window.mrHouse.roomItems.handleWorld(0), null, { timeout: 10000 });
+      assert.equal(await roomCount(), 1, 'Items → Room → Book puts a book in the room');
+      assert.ok(await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:roomItems'))?.[0]?.id === 'book'), 'room items saved');
+      const start = await roomHandle(0);
+      // Away from the companion, so no bone is near.
+      let g = await gripAt(start);
+      await step('grip the book\'s dot and move it 20 cm: it stays in the room there', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        assert.match((await state()).status, /Moving the Book/);
+        await moveTo(g.map((v, i) => v + [0.2, 0, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /Book left there/);
+        assert.ok(Math.abs((await roomHandle(0))[0] - start[0] - 0.2) < 0.03, 'moved with the controller');
+      });
+      const hand = await page.evaluate(() => window.mrHouse.companions.selected.itemRig.spotWorld('lHand').toArray());
+      g = await gripAt(await roomHandle(0));
+      const from = await roomHandle(0);
+      await step('carry it to the left hand: she holds it', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + hand[i] - from[i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /Book now on .*left hand/);
+        assert.equal(await roomCount(), 0);
+        assert.equal((await items()).lHand?.id, 'book');
+      });
+      await loaded('lHand');
+      const held = await page.evaluate(() => window.mrHouse.companions.selected.itemRig.handleWorld('lHand').toArray());
+      g = await gripAt(held);
+      await step('carry it away from everyone: it goes down in the room', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [0, 0.1, 0.8][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /put down in the room/);
+        assert.equal(await roomCount(), 1);
+        assert.ok(!(await items()).lHand, 'out of the hand');
+      });
+      // Edit mode (menu on Items): X undoes the last move.
+      await step('edit mode: X undoes it (back in her hand)', () => tap('left', 'x-button'), async s => {
+        assert.match(s.status, /Undone/);
+        assert.equal(await roomCount(), 0);
+        assert.equal((await items()).lHand?.id, 'book');
+      });
+      await page.evaluate(() => { window.mrHouse.interaction.clearItems(); window.mrHouse.menu.close(); });
+      console.log('  ✓ room items: put down, moved by the dot, given to a hand, put down again, undo');
+    }
+
+    // Edit mode buttons: menu on Poses → left Y cycles joint dots, left trigger anchors the last moved joint, X undoes.
+    {
+      await page.evaluate(() => { const { menu, interaction } = window.mrHouse; interaction.setPose('stand'); interaction.setAllMode(false); interaction.setFineMode(false); menu.open('poses', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward()); });
+      await page.evaluate(() => { const c = xrDevice.controllers.left; c.position.set(-0.3, 0.9, 0.3); c.quaternion.set(-0.7071, 0, 0, 0.7071); }); // left ray at the floor, off the menu
+      await wait(300);
+      assert.equal(await page.evaluate(() => window.mrHouse.interaction.editing), true, 'menu on Poses = edit mode');
+      const sel = () => page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
+      const selBefore = await sel();
+      const mode = await page.evaluate(() => window.mrHouse.interaction.jointsMode);
+      await step('edit mode: Y cycles joint dots (not companions)', () => tap('left', 'y-button'), async () => {
+        assert.notEqual(await page.evaluate(() => window.mrHouse.interaction.jointsMode), mode);
+        assert.equal(await sel(), selBefore, 'selection unchanged');
+      });
+      while (await page.evaluate(() => window.mrHouse.interaction.jointsMode) !== 'on') await tap('left', 'y-button');
+      const foot = await jointPos('rFoot');
+      g = await gripAt(foot);
+      await button('right', 'squeeze', 1); await wait(250);
+      await moveTo(g.map((v, i) => v + [0.12, 0.15, 0.1][i]));
+      await button('right', 'squeeze', 0); await wait(300);
+      const moved = await jointPos('rFoot');
+      assert.ok(dist(moved, foot) > 0.08, 'foot moved');
+      const anchored = () => page.evaluate(() => window.mrHouse.companions.selected.isAnchored('rFoot'));
+      await step('edit mode: left trigger anchors the last moved joint (no grip)', () => tap('left', 'trigger'), async s => {
+        assert.match(s.status, /right foot anchored/);
+        assert.equal(await anchored(), true);
+        assert.ok(dist(await jointPos('rFoot'), moved) < 0.01, 'nothing moved');
+      });
+      await step('X undoes the anchor', () => tap('left', 'x-button'), async () => assert.equal(await anchored(), false));
+      await step('X again undoes the foot move', () => tap('left', 'x-button'), async () => {
+        await wait(400);
+        assert.ok(dist(await jointPos('rFoot'), foot) < 0.03, `foot back (${dist(await jointPos('rFoot'), foot).toFixed(3)})`);
+      });
+      await page.evaluate(() => window.mrHouse.menu.close());
+      await step('menu closed: X selects companions again', () => tap('left', 'x-button'), async () => assert.notEqual(await sel(), selBefore));
+      await page.evaluate(i => window.mrHouse.companions.select(window.mrHouse.companions.items[i]), selBefore);
+      console.log('  ✓ edit mode: Y joint dots, left trigger anchor, X undo');
+    }
+
+    // Seated poses: updating one with legs placed by hand keeps the legs; keyframes without leg angles still sit.
+    {
+      const thighBend = () => page.evaluate(() => {
+        const q = window.mrHouse.companions.selected.joints.lThigh.quaternion;
+        return 2 * Math.acos(Math.min(1, Math.abs(q.w))) * 180 / Math.PI;
+      });
+      await page.evaluate(() => { const { interaction, companions } = window.mrHouse; interaction.setPose('sit'); companions.selected.setPose('sit', true); });
+      await wait(400);
+      const sitBend = await thighBend();
+      assert.ok(sitBend > 45, `sitting thighs bent (${sitBend.toFixed(0)}°)`);
+      // Place a foot by hand, save, then move an arm and Update ★.
+      const key = await page.evaluate(async () => {
+        const { interaction, companions } = window.mrHouse;
+        const c = companions.selected;
+        c.startLimbDrag('rFoot');
+        c.dragLimb(c.grabJointWorld('rFoot').add(new c.root.position.constructor(0, 0.05, 0.05)), null, 'rFoot');
+        await new Promise(r => setTimeout(r, 300));
+        c.endLimbDrag('rFoot');
+        return interaction.savePose();
+      });
+      assert.ok(await page.evaluate(k => { const p = window.mrHouse.customPoses.poses[k]; return p.fixedLegs && !!p.joints.lThigh; }, key), 'saved with the legs as placed');
+      await page.evaluate(async () => {
+        const { interaction, companions } = window.mrHouse;
+        const c = companions.selected;
+        c.startLimbDrag('rHand');
+        c.dragLimb(c.grabJointWorld('rHand').add(new c.root.position.constructor(0, 0.2, 0.1)), null, 'rHand');
+        await new Promise(r => setTimeout(r, 300));
+        c.endLimbDrag('rHand');
+        interaction.updatePose();
+      });
+      assert.ok(await page.evaluate(k => !!window.mrHouse.customPoses.poses[k].joints.lThigh, key), 'Update ★ after moving an arm keeps the leg angles');
+      await wait(400);
+      assert.ok(await thighBend() > 45, 'still sitting after the update');
+      // An animation with one keyframe of placed legs and one without: the one without still sits.
+      await page.evaluate(k => {
+        const { interaction, customPoses } = window.mrHouse;
+        const p = customPoses.poses[k];
+        const { lThigh, lShin, lFoot, rThigh, rShin, rFoot, ...arms } = p.joints;
+        interaction.anim = { frames: [{ ...p, joints: arms, blend: 0.8, hold: 0.4 }, { ...p, blend: 0.8, hold: 0.4 }], index: 0, playing: false };
+        interaction.animation('sel', 0);
+      }, key);
+      await wait(500);
+      assert.ok(await thighBend() > 45, 'a keyframe without leg angles in a fixed-legs animation still sits');
+      await page.evaluate(() => { window.mrHouse.interaction.animation('clear'); window.mrHouse.interaction.deletePose(); window.mrHouse.interaction.setPose('stand'); });
+      console.log('  ✓ seated: Update ★ keeps placed legs, keyframes without legs still sit');
+    }
 
     // My items: add a file on the 2D page, then hold it; the wireframe companion holds things too.
     await page.evaluate(() => window.mrHouse.runtime.exitAR());
