@@ -54,6 +54,8 @@ try {
   await page.click('#edit-save');
   await page.waitForFunction(() => window.mrHouse.library.get('wire-scout').manifest.name === 'Wire Scout');
   console.log('  ✓ character bar: add, take out, rename');
+  assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+ · \d{4}-\d\d-\d\d \d\d:\d\d UTC/, 'version + build time on the page');
+  console.log('  ✓ version shown');
 
   await page.click('#enter-ar');
   await page.waitForFunction(() => window.mrHouse.runtime.presenting);
@@ -701,7 +703,7 @@ try {
     assert.deepEqual(await fine(), {}, 'a pose change resets them');
     // "All": every bone nothing else drives (the fixture's ponytail) gets a purple dot to swing.
     await step('wrist "Joints": fine → all', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); }, async s => {
-      assert.match(s.status, /All joints: 2 more bones/);
+      assert.match(s.status, /All joints: 2 purple \+ \d+ pink bones/);
       assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.extraGrabJoints.sort()), ['x:J_Sec_Hair1_01', 'x:J_Sec_Hair2_01'],
         'the ponytail bones only: not the body, fingers or eyes');
     });
@@ -731,6 +733,66 @@ try {
       const q2 = await hairQ();
       assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q2[i], 0)) > 0.9999, 'a pose change puts it back');
       console.log('  ✓ all joints: ponytail dots, swing, saved, reset');
+
+      // Pink dots: every bone the auto-detection skipped (finger segments, the ponytail tip, the root…), not the body bones.
+      const pink = await page.evaluate(() => {
+        const c = window.mrHouse.companions.selected;
+        const body = new Set(Object.values(c.bones).map(b => `x:${b.name}`));
+        return { keys: c.skippedGrabJoints, clash: c.skippedGrabJoints.filter(k => body.has(k) || c.extraGrabJoints.includes(k)) };
+      });
+      assert.ok(pink.keys.includes('x:J_Sec_Hair3_01'), 'the ponytail tip (no child) gets a pink dot');
+      assert.ok(pink.keys.length > 10, `finger segments etc. too (${pink.keys.length})`);
+      assert.deepEqual(pink.clash, [], 'no pink dot on a body or purple bone');
+
+      // Several dots close together: stick down / up steps which one a grip takes.
+      const tipDot = await jointPos('x:J_Sec_Hair2_01');
+      await gripAt(tipDot);
+      const cluster = await page.evaluate(() => { const i = window.mrHouse.interaction; const h = i.input.hands.find(x => x.handedness === 'right'); return i.findGrabJoint(h).cluster.map(c => c.joint); });
+      assert.ok(cluster.length >= 2 && cluster[0] === 'x:J_Sec_Hair2_01', `cluster at the ponytail tip: ${cluster}`);
+      await step('stick down picks the next dot in a cluster', async () => {
+        await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, 0.9)); await wait(200);
+        await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, 0)); await wait(200);
+      }, async s => {
+        assert.match(s.status, new RegExp(`^2/${cluster.length}: `));
+        const picked = await page.evaluate(() => { const i = window.mrHouse.interaction; const h = i.input.hands.find(x => x.handedness === 'right'); return i.findGrabJoint(h).joint; });
+        assert.equal(picked, cluster[1], 'grip now takes the second dot');
+      });
+      await step('stick up goes back', async () => {
+        await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, -0.9)); await wait(200);
+        await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, 0)); await wait(200);
+      }, s => assert.match(s.status, new RegExp(`^1/${cluster.length}: `)));
+
+      // A pose / animation that moves the model's own bones is kept for this character only; "For" shares it.
+      const mine = await page.evaluate(async () => {
+        const { interaction, companions, customPoses } = window.mrHouse;
+        const c = companions.selected;
+        c.setHeld(null, null, null, { J_Sec_Hair2_01: [0, 0, 0.3826834, 0.9238795] });
+        const key = interaction.savePose();
+        const pose = customPoses.poses[key];
+        const others = companions.items.filter(o => o !== c).map(o => !!o.poses[key]);
+        await new Promise(r => setTimeout(r, 300));
+        const hair = c.model.getObjectByName('J_Sec_Hair2_01').quaternion.z;
+        interaction.togglePoseOwner(key);
+        const shared = companions.items.every(o => !!o.poses[key]);
+        interaction.togglePoseOwner(key);
+        // Animation: keyframes keep the extra bones.
+        interaction.animation('add');
+        c.setHeld(null, null, null, { J_Sec_Hair1_01: [0, 0, 0.2588190, 0.9659258] });
+        interaction.animation('add');
+        interaction.animation('save');
+        const anim = customPoses.poses[c.poseKey];
+        interaction.deletePose(c.poseKey);
+        interaction.deletePose(key); // keep the later "My poses" checks as they were
+        return { only: pose.only, pkg: c.packageId, extra: !!pose.extra, others, hair, shared, animOnly: anim.only, animExtra: anim.frames.map(f => !!f.extra?.J_Sec_Hair1_01) };
+      });
+      assert.ok(mine.extra && mine.only === mine.pkg, 'saved pose with hair moved is for this character only');
+      assert.ok(mine.others.length && mine.others.every(x => !x), 'other companions do not get it');
+      assert.ok(Math.abs(mine.hair - 0.383) < 0.01, 'the saved pose shows the moved hair');
+      assert.ok(mine.shared, '"For" shares it with everyone');
+      assert.equal(mine.animOnly, mine.pkg, 'animation with hair keyframes is for this character');
+      assert.deepEqual(mine.animExtra, [false, true], 'animation keyframes keep the extra bones');
+      await page.evaluate(() => window.mrHouse.interaction.setPose('stand'));
+      console.log('  ✓ pink dots, stick steps through a cluster, character-only poses + animations');
     }
     await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // all → off
     await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); // → on
@@ -755,6 +817,26 @@ try {
   await page.evaluate(k => window.mrHouse.interaction.setPose(k), animKey);
   await wait(400);
   assert.equal((await state()).pose, animKey);
+
+  // My models not loaded yet: listed by name (greyed card + Room tab), load when picked, time remembered.
+  await page.evaluate(async bytes => {
+    const { library } = window.mrHouse;
+    library.addPending({ id: 'lazy-test', name: 'Lazy test', model: new Blob([new Uint8Array(bytes)]) });
+    window.mrHouse.renderRoster();
+  }, glb);
+  assert.equal(await page.locator('.card.unloaded[data-id="local-lazy-test"]').count(), 1, 'unloaded card shown');
+  await page.evaluate(() => window.mrHouse.menu.open('room', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward()));
+  await wait(200);
+  await step('menu: Room tab → + Lazy test (load) loads it, then adds it', async () => {
+    await aimAtButton('menu', 'addpkg:local-lazy-test'); await tap('right', 'trigger');
+    await page.waitForFunction(() => window.mrHouse.companions.items.some(c => c.packageId === 'local-lazy-test'), null, { timeout: 15000 });
+  }, async () => {
+    const r = await page.evaluate(() => ({ ms: window.mrHouse.library.get('local-lazy-test')?.loadMs, pending: window.mrHouse.library.pending.has('local-lazy-test'), saved: JSON.parse(localStorage.getItem('mr-house:loadTimes'))?.['local-lazy-test'] }));
+    assert.ok(r.ms > 0 && !r.pending && r.saved === r.ms, `loaded and timed (${JSON.stringify(r)})`);
+  });
+  assert.equal(await page.locator('.card[data-id="local-lazy-test"] .load-time').count(), 1, 'card shows the load time');
+  await page.evaluate(() => { const { menu, companions } = window.mrHouse; menu.close(); for (const c of companions.items.filter(c => c.packageId === 'local-lazy-test')) companions.remove(c); });
+  console.log('  ✓ lazy My models: listed, loaded on demand, load time kept');
 
   await step('wrist "Exit MR" leaves mixed reality', async () => { await aimAtButton('hud', 'exit'); await tap('right', 'trigger'); await wait(500); }, () => {});
   assert.equal(await page.evaluate(() => window.mrHouse.runtime.presenting), false, 'session ended');

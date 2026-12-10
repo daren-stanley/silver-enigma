@@ -5,6 +5,35 @@ export class CompanionLibrary {
   constructor(baseUrl) {
     this.baseUrl = new URL(baseUrl, window.location.href);
     this.packages = [];
+    // My models known but not loaded this session (id -> { id, name, record, loading }):
+    // big models take a while to unpack, so only the ones you pick get loaded.
+    this.pending = new Map();
+  }
+
+  /** List a My models record without loading it (loadPending loads it). */
+  addPending(record) {
+    const id = `local-${record.id}`;
+    if (!this.get(id)) this.pending.set(id, { id, name: record.name, record, loading: null });
+    return id;
+  }
+
+  /** Load a pending My model (once, even if asked twice); resolves to its package. */
+  loadPending(id) {
+    const entry = this.pending.get(id);
+    if (!entry) return Promise.resolve(this.get(id));
+    entry.loading ??= this.addLocal(entry.record).then(pkg => {
+      this.pending.delete(id);
+      this.onLoaded?.(pkg);
+      return pkg;
+    }).finally(() => { entry.loading = null; });
+    return entry.loading;
+  }
+
+  /** Free a loaded My model again (it stays listed, ready to load). */
+  unload(id, record) {
+    if (!this.get(id)) return;
+    this.removePackage(id);
+    this.addPending(record);
   }
 
   async load() {
@@ -33,6 +62,7 @@ export class CompanionLibrary {
    */
   async addLocal(record) {
     const id = `local-${record.id}`;
+    const started = performance.now();
     this.removePackage(id);
     const manifest = {
       id,
@@ -59,7 +89,10 @@ export class CompanionLibrary {
     }
     // Pose library paths resolve as if the model sat in companions/local/.
     const pkg = await this._buildPackage(manifest, new URL('local/', this.baseUrl), id);
+    pkg.loadMs = Math.round(performance.now() - started); // shown on its card; remembered for next time
+    this.onLoadTime?.(id, pkg.loadMs);
     this.packages.push(pkg);
+    this.pending.delete(id);
     return pkg;
   }
 

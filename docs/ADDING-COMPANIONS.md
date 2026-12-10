@@ -130,6 +130,19 @@ with only the textures embedded in it (Mixamo FBX usually embeds them). FBX
 models in centimetres or millimetres are sized automatically, and models
 exported lying down (Z-up) are stood up.
 
+**Loading at start.** Only the My models that are in the saved room (or that
+have **Load when the app opens** ticked under ⋯) load when the page opens. The
+others show as greyed, dashed cards with their name and how long they took
+last time ("load · 12 s"); click one (or + it in the headset's Room tab) to
+load it and add it to the room. ⋯ → **Unload** frees a loaded one again. Load
+time is the browser unpacking the file (archive, MMD / XPS parsing, textures)
+from the headset's own storage: the file was copied in when you added it, so
+where it originally came from (e.g. Google Drive) doesn't matter.
+
+The page title shows the **version and build time** (also top right of the
+wrist panel), so you can tell whether the headset has the latest build or a
+cached one; reload the page if it's older than expected.
+
 XPS packages often also hold a `.blend` file: that's the Blender source of the
 same character and is ignored; the `.xps` is the model. Its textures must be
 `.png` or `.jpg` (`.dds` isn't read). Parts whose name starts with `-` in the
@@ -524,11 +537,22 @@ fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
 
 - No mapping needed: these are the bones the body doesn't drive. Arms, legs,
   spine, head, and recognised fingers / jaw / eyes keep their normal dots.
-  Bones that move no skin (MMD IK helpers and the like) get no dot.
+- **Pink dots** are every other bone the auto-detection skipped: bones between
+  body joints (upper chest, shoulders / clavicles), finger segments, the root,
+  bones that move no skin (MMD IK helpers), and tips with no child bone. A pink
+  dot sits halfway along its bone (or just past a tip). They can be gripped like
+  purple ones but may do little, or be partly overridden by the body rig.
+  Same-named bones get no dot (poses keep bones by name).
+- **Dots close together** (a hand and its finger segments, a ponytail tip):
+  hold the controller there and push the **stick up / down** to step through
+  them, nearest first (the wrist panel names the bone: "2/5: …"). The yellow dot
+  is the one a grip takes. Works in fine mode too.
 - Kept like other moved joints: until the pose changes, with the room, and in
   **Save pose** / keyframes (`"extra": { "boneName": [x, y, z, w] }`). They are
-  stored by the model's bone names, so other characters using the same ★ pose
-  ignore them.
+  stored by the model's bone names, so a ★ pose or ▶ animation that moves them
+  is saved **for this character only** (`"only": "<package id>"`, marked ● in
+  the Poses menu). Poses → **For: …** switches it between this character and
+  everyone; on the 2D page, *My poses* has a **For** drop-down per pose.
 - Dense models (MMD, VRoid hair) have a lot of dots: only those within 30 cm
   of a controller are drawn.
 
@@ -619,12 +643,13 @@ Sit & wave, Sit back, Lie down.
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
 | Grip (hold) on a joint | Hand, foot, elbow, knee, head, chest or hips (whole body) (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
 | Thumbstick left/right | Turn the selected companion |
+| Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |
 | X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
 | Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* below |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
-| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots and a purple dot on every other bone: hair, skirt, tail…) → off |
+| Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots, a purple dot on every free bone: hair, skirt, tail…, and pink dots on the bones that skips) → off |
 | Left stick click | Hide / show the wrist panel (and the menu) |
 | Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → all → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
 | Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |

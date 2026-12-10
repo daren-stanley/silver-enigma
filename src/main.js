@@ -26,6 +26,7 @@ const ui = {
   myModelsSection: $('#my-models-section'), boneStage: $('#bone-stage'),
   edit: $('#edit-dialog'), editTitle: $('#edit-title'), editName: $('#edit-name'), editInfo: $('#edit-info'), editBones: $('#edit-bones'),
   editFile: $('#edit-file'), editFileInput: $('#edit-file-input'), editRemove: $('#edit-remove'),
+  editAuto: $('#edit-autoload'), editUnload: $('#edit-unload'),
   modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'),
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
@@ -33,6 +34,10 @@ const ui = {
   savePose: $('#save-pose'), deletePose: $('#delete-pose'), myPoses: $('#my-poses'), soundFile: $('#sound-file')
 };
 
+// Version + build time: tells a fresh build from a cached one.
+$('#version').textContent = `v${__APP_VERSION__} · ${__APP_BUILD__}`;
+$('#version').title = `Built ${__APP_BUILD__}`;
+console.info(`[mr-house] v${__APP_VERSION__} built ${__APP_BUILD__}`);
 const runtime = createRuntime($('#app'));
 const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
@@ -142,7 +147,14 @@ function renderMyPoses() {
     name.addEventListener('change', () => interaction.renamePose(key, name.value));
     const sound = Object.assign(document.createElement('button'), { className: 'quiet pose-sound', textContent: pose.sound ? '♪ Change…' : '♪ Sound…', title: 'Play a sound file with this pose' });
     sound.addEventListener('click', () => { soundTarget = key; ui.soundFile.value = ''; ui.soundFile.click(); });
-    row.append(mark, name, sound);
+    // Who gets it: everyone, or one character (poses moving a model's own hair / skirt bones start that way).
+    const owner = Object.assign(document.createElement('select'), { className: 'pose-owner', title: 'Which characters get this pose' });
+    const people = [...library.packages.map(pkg => [pkg.id, pkg.manifest.name ?? pkg.id]), ...[...library.pending.values()].map(p => [p.id, p.name])];
+    if (pose.only && !people.some(([id]) => id === pose.only)) people.push([pose.only, `${pose.only} (not loaded)`]);
+    owner.append(new Option('For everyone', ''), ...people.map(([id, label]) => new Option(`Only ${label}`, id, false, id === pose.only)));
+    owner.value = pose.only ?? '';
+    owner.addEventListener('change', () => interaction.setPoseOwner(key, owner.value || null));
+    row.append(mark, name, sound, owner);
     if (pose.sound) {
       const off = Object.assign(document.createElement('button'), { className: 'quiet pose-sound-off', textContent: '✕♪', title: 'Remove the sound' });
       off.addEventListener('click', async () => { await sounds.detach(key); report(`"${pose.label}" has no sound now.`); });
@@ -199,6 +211,11 @@ function spawnDefault() {
 // replace file, remove from the pool).
 const thumbnails = new Thumbnails(library);
 const records = new Map(); // package id -> My models record
+const loadTimes = storage.get('loadTimes') ?? {}; // package id -> ms the last load took
+library.onLoadTime = (id, ms) => { loadTimes[id] = ms; storage.set('loadTimes', loadTimes); };
+library.onLoaded = () => { refreshUi(); if (menu.visible) menu.redraw(); };
+interaction.loadCharacter = loadCharacter;
+menu.loadNote = id => loadTimeNote(id); // Room tab / addCompanion on a model that isn't loaded yet
 let hiddenPackages = [];   // built-in characters removed from the pool (restorable)
 
 function applyPoolSettings() {
@@ -228,6 +245,8 @@ function renderRoster() {
     const toggle = Object.assign(document.createElement('button'), { className: 'toggle', textContent: '●', title: placed.length ? 'Take out of the room' : 'Put in the room' });
     const more = Object.assign(document.createElement('button'), { className: 'more', textContent: '⋯', title: 'Rename, bones, remove' });
     card.append(img, name, toggle, more);
+    const took = pkg.manifest.local && loadTimeNote(pkg.id);
+    if (took) card.append(Object.assign(document.createElement('span'), { className: 'load-time', textContent: took, title: `Took ${took} to load` }));
     if (placed.length > 1) card.append(Object.assign(document.createElement('span'), { className: 'count', textContent: `×${placed.length}` }));
     card.addEventListener('click', event => {
       if (event.target === more) return openEditDialog(pkg.id);
@@ -245,9 +264,27 @@ function renderRoster() {
     });
     return card;
   });
+  // My models not loaded this session: name only, click to load (and add to the room).
+  const waiting = [...library.pending.values()].map(entry => {
+    const card = document.createElement('div');
+    const busy = !!entry.loading;
+    card.className = `card unloaded${busy ? ' loading' : ''}`;
+    card.dataset.id = entry.id;
+    const took = loadTimeNote(entry.id);
+    card.title = `${entry.name}: not loaded. Click to load it${took ? ` (took ${took} last time)` : ''} and add it to the room.`;
+    const name = Object.assign(document.createElement('span'), { className: 'name', textContent: entry.name });
+    const note = Object.assign(document.createElement('span'), { className: 'load-note', textContent: busy ? 'loading…' : `load${took ? ` · ${took}` : ''}` });
+    const more = Object.assign(document.createElement('button'), { className: 'more', textContent: '⋯', title: 'Load at start, delete' });
+    card.append(note, name, more);
+    card.addEventListener('click', event => {
+      if (event.target === more) return openEditDialog(entry.id);
+      if (!busy) loadCharacter(entry.id, { add: true });
+    });
+    return card;
+  });
   const add = Object.assign(document.createElement('div'), { className: 'card add', textContent: '+', title: 'Add a new character (side panel)' });
   add.addEventListener('click', () => { ui.myModelsSection.open = true; ui.modelFile.focus(); ui.modelFile.scrollIntoView({ block: 'nearest' }); });
-  ui.pool.replaceChildren(...cards, add);
+  ui.pool.replaceChildren(...cards, ...waiting, add);
 
   ui.roomChips.replaceChildren(...(companions.items.length ? companions.items.map((item, i) => {
     const chip = Object.assign(document.createElement('span'), { className: `chip${item === selected ? ' selected' : ''}`, textContent: `${i + 1}. ${item.name}` });
@@ -285,9 +322,23 @@ function defaultName(pkg) {
 }
 
 function openEditDialog(id) {
+  const pending = library.pending.get(id);
+  if (pending) return openPendingDialog(pending);
   const pkg = library.get(id);
   if (!pkg) return;
   const record = records.get(id);
+  ui.editName.disabled = false;
+  ui.editAuto.parentElement.hidden = ui.editUnload.hidden = !record;
+  ui.editAuto.checked = autoloadIds().has(id);
+  ui.editAuto.onchange = () => setAutoload(id, ui.editAuto.checked);
+  ui.editUnload.onclick = () => {
+    ui.edit.close();
+    for (const item of companions.items.filter(c => c.packageId === id)) companions.remove(item);
+    library.unload(id, record);
+    if (!companions.items.length) spawnDefault();
+    report(`Unloaded "${record.name}": it's still in your characters (greyed); click it to load it again.`);
+    refreshUi();
+  };
   ui.editTitle.textContent = `Edit "${pkg.manifest.name ?? id}"`;
   ui.editName.value = pkg.manifest.name ?? id;
   ui.editName.placeholder = `${defaultName(pkg)} (leave blank for the model's own name)`;
@@ -331,6 +382,40 @@ function openEditDialog(id) {
   ui.edit.showModal();
 }
 
+const autoloadIds = () => new Set(storage.get('autoload') ?? []);
+function setAutoload(id, on) {
+  const ids = autoloadIds();
+  if (on) ids.add(id); else ids.delete(id);
+  storage.set('autoload', [...ids]);
+}
+
+/** ⋯ on a character that isn't loaded: load at start, load now, delete. */
+function openPendingDialog(entry) {
+  const { id, record } = entry;
+  const took = loadTimeNote(id);
+  ui.editTitle.textContent = `"${entry.name}" (not loaded)`;
+  ui.editName.value = entry.name;
+  ui.editName.disabled = true;
+  ui.editInfo.textContent = `Your model, on this device only. Not loaded this session${took ? `; it took ${took} to load last time` : ''}. Click its card to load it, or tick the box to load it every time the app opens.`;
+  ui.editBones.hidden = ui.editFile.hidden = true;
+  ui.editAuto.parentElement.hidden = false;
+  ui.editUnload.hidden = true;
+  ui.editAuto.checked = autoloadIds().has(id);
+  ui.editAuto.onchange = () => setAutoload(id, ui.editAuto.checked);
+  ui.editRemove.textContent = 'Delete from this device';
+  ui.editRemove.onclick = async () => {
+    if (!confirm(`Delete "${entry.name}" from this device? Saved poses stay.`)) return;
+    ui.edit.close();
+    library.pending.delete(id);
+    await LocalModelStore.remove(record.id);
+    report(`Removed "${entry.name}" from this device.`);
+    renderMyModels();
+  };
+  ui.edit.onclose = null;
+  ui.edit.returnValue = '';
+  ui.edit.showModal();
+}
+
 async function renameCharacter(pkg, name, { reset = false } = {}) {
   pkg.manifest.name = name;
   for (const item of companions.items) if (item.packageId === pkg.id) item.name = name;
@@ -368,13 +453,47 @@ async function replaceMyModelFile(record, file) {
 
 // ------------------------------------------------------------- My models --
 // Rigged .glb / .vrm / .fbx / MMD (.pmx) files, or zips of them, added from this device. Kept in IndexedDB, never uploaded.
+// Only the ones in the saved room, or set to "Load when the app opens", load at start;
+// the rest are listed by name (greyed cards) and load when picked.
 async function loadLocalModels() {
   if (!LocalModelStore.available) return;
+  const inRoom = new Set((storage.get('layout')?.companions ?? []).map(entry => entry.packageId));
+  const auto = new Set(storage.get('autoload') ?? []);
   for (const record of await LocalModelStore.all()) {
+    const id = `local-${record.id}`;
+    if (!inRoom.has(id) && !auto.has(id)) { library.addPending(record); continue; }
+    report(`Loading "${record.name}"…${loadTimeNote(id, ' (last time ', ')')}`);
     try { await library.addLocal(record); }
     catch (error) { console.warn(`My model "${record.name}" could not be loaded:`, error); }
   }
   renderMyModels();
+}
+
+/** How long a My model took to load last time, e.g. "4.2 s" (empty if never loaded). */
+function loadTimeNote(id, before = '', after = '') {
+  const ms = library.get(id)?.loadMs ?? loadTimes[id];
+  return ms ? `${before}${ms < 1000 ? '<1' : (ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s${after}` : '';
+}
+
+/** Load a listed-but-not-loaded My model (and optionally put it in the room). */
+async function loadCharacter(id, { add = false } = {}) {
+  const entry = library.pending.get(id);
+  if (!entry) return library.get(id);
+  report(`Loading "${entry.name}"…${loadTimeNote(id, ' Took ', ' last time.')}`);
+  renderRoster();
+  try {
+    const pkg = await library.loadPending(id);
+    report(`Loaded "${pkg.manifest.name}" in ${loadTimeNote(id)}.`);
+    if (add) interaction.addCompanion(id);
+    return pkg;
+  } catch (error) {
+    console.error(error);
+    report(error.code === 'bones'
+      ? `"${entry.name}" needs its bones picking: ⋯ on its card → Bones…`
+      : `Couldn't load "${entry.name}": ${error.message}`);
+    renderRoster();
+    return null;
+  }
 }
 
 /** Refresh the saved-model records (for the edit dialog) and the character bar. */
@@ -382,7 +501,7 @@ async function renderMyModels() {
   records.clear();
   const all = LocalModelStore.available ? await LocalModelStore.all() : [];
   for (const record of all) records.set(`local-${record.id}`, record);
-  const failed = all.filter(record => !library.get(`local-${record.id}`));
+  const failed = all.filter(record => !library.get(`local-${record.id}`) && !library.pending.has(`local-${record.id}`));
   if (failed.length) report(`Couldn't load ${failed.map(r => `"${r.name}"`).join(', ')}. Add the file again, or open the browser console for details.`);
   refreshUi();
 }

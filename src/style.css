@@ -3,6 +3,7 @@ html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background:
 #app, canvas { width: 100%; height: 100%; display: block; }
 #panel { position: fixed; z-index: 5; top: 16px; left: 16px; width: min(360px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; padding: 18px; border: 1px solid #38e8ff40; border-radius: 16px; background: #0b1020e0; backdrop-filter: blur(12px); }
 h1 { margin: 0 0 2px; font-size: 22px; color: #38e8ff; }
+.version { display: block; font-size: 12px; font-weight: 400; color: #64748b; }
 .lede { margin: 0 0 12px; color: #94a3b8; }
 p { color: #cbd5e1; line-height: 1.4; }
 #status { min-height: 2.8em; margin: 8px 0; color: #fde68a; }
@@ -54,6 +55,13 @@ button.link { background: none; padding: 0; color: #7dd3fc; font-weight: 400; te
 .card .toggle, .card .more { position: absolute; top: 4px; padding: 2px 7px; font-size: 13px; background: #0b1020cc; border-radius: 8px; }
 .card .toggle { right: 34px; color: #64748b; } .card.in-room .toggle { color: #4ade80; }
 .card .more { right: 4px; }
+.card .load-time { position: absolute; top: 96px; right: 4px; padding: 1px 5px; border-radius: 6px; background: #0b1020cc; color: #94a3b8; font-size: 10px; }
+.card.unloaded { border-style: dashed; opacity: .55; }
+.card.unloaded .load-note { display: flex; align-items: center; justify-content: center; height: 118px; background: #0b1220; color: #38e8ff; font-size: 13px; font-weight: 600; }
+.card.unloaded.loading { opacity: .9; } .card.unloaded.loading .load-note { color: #fde047; animation: pulse 1s infinite alternate; }
+@keyframes pulse { from { opacity: .5; } to { opacity: 1; } }
+label.check { display: flex; align-items: center; gap: 6px; margin: 8px 0; font-size: 13px; }
+label.check input { width: auto; margin: 0; }
 .card.add { display: flex; align-items: center; justify-content: center; opacity: .8; font-size: 34px; color: #38e8ff; min-height: 150px; border-style: dashed; }
 #room-row { display: flex; gap: 10px; align-items: center; padding-top: 6px; border-top: 1px solid #1e293b; }
 .room-label { color: #94a3b8; font-size: 13px; white-space: nowrap; }

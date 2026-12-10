@@ -9,7 +9,7 @@
 <body>
   <main id="app">
     <section id="panel">
-      <h1>MR House</h1>
+      <h1>MR House <span id="version" class="version"></span></h1>
       <p class="lede">Wireframe companions for your room · Quest 3 / 3S</p>
       <button id="enter-ar" class="primary">Enter mixed reality</button>
       <p id="status" role="status">Loading companions…</p>
@@ -57,7 +57,7 @@
           <li><b>Trigger</b>: aim at the floor/sofa to place the selected companion there</li>
           <li><b>Grip (hold)</b>: grab and carry; stick up/down pushes/pulls, left/right turns</li>
           <li><b>Grip on a joint</b> — hand, foot, elbow, knee, head, chest, or hips to shift the whole body (controller next to it, or the ray on it; dots show what can be grabbed): move it like you'd move a person; turn the controller to turn a hand, foot or head. It stays when you let go. <b>Poses menu → Save pose</b> keeps it as a ★ pose every companion can use</li>
-          <li><b>Thumbstick</b>: turn the selected companion</li>
+          <li><b>Thumbstick</b>: turn the selected companion · <b>up/down</b> (Joints fine / all): step through dots that sit close together</li>
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X / Y</b>: next / previous companion in the room (add or remove them in the wrist menu's Room tab)</li>
           <li><b>Grip a joint + trigger</b>: anchor / free it (hips, hands, feet; blue ring = anchored). An anchored foot or hand stays put while you move the rest; free the hips and a stretched hand or foot pulls the body along</li>
@@ -111,7 +111,9 @@
           <button type="button" id="edit-file">Replace file…</button>
         </div>
         <input type="file" id="edit-file-input" hidden>
+        <label class="check"><input type="checkbox" id="edit-autoload"> Load when the app opens</label>
         <div class="row">
+          <button type="button" id="edit-unload" class="quiet">Unload (frees memory)</button>
           <button type="button" id="edit-remove" class="danger">Remove from pool</button>
         </div>
         <div class="row">
