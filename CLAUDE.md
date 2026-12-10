@@ -195,6 +195,13 @@ For a work session (feedback → change → test → PR → deploy) use the
   ≤15 s → `Recording hh-mm-ss.webm` attached; existing sounds by name `sounds.library()` / `attachByName`; No sound).
   `interaction.sounds`, `setPoseSound`, `recordPoseSound`. test:xr launches Chromium with a fake mic. Not headset-tested
   (Quest Browser mic permission inside an immersive session is unverified).
+- PR #23 (v0.7.0, feedback): `ANCHORABLE` = every GRAB joint. Pins for chest/head (`_swingNow` spine / neck + head world
+  quat), elbows/knees (upper arm / thigh swings to the pin; a dragged hand/foot with its mid pinned swings the forearm/shin
+  round it). Knee "snap back" bug: pins re-solved with the default pole while another drag was held → `_solvePin` now uses
+  `_currentPole(end)` (current elbow/knee). Hips free + knee of a pinned foot dragged → `_pullBodyByMid` (body follows,
+  `_pinsPullBack`), so knee-down kneels. Pose sounds only in MR (`sounds.active = () => runtime.presenting`, stopped on
+  session end). Name tags over yellow / held dots (`Interaction._drawLabels`, `jointLabel` = label · model bone name,
+  "(anchored)"; `interaction.jointLabels` for tests). All in test:xr. Not headset-tested.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

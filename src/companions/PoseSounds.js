@@ -20,6 +20,7 @@ export class PoseSounds {
     this.buffers = new Map(); // pose key -> Promise<AudioBuffer>
     this.listener = null;     // made on first use (it starts an AudioContext)
     this.muted = false;
+    this.active = () => true; // main.js: only in MR (sounds stay quiet on the 2D page)
     this.plays = 0;           // how many times a sound started (tests)
     this._state = new WeakMap(); // companion -> { key, start, cycle }
     this._audio = new WeakMap(); // companion -> PositionalAudio
@@ -144,7 +145,7 @@ export class PoseSounds {
       if (!last || companion._preview) continue; // first sight (page load): stay quiet
       if (last.key === now.key && last.start === now.start && last.cycle === now.cycle) continue;
       if (last.key !== now.key || last.start !== now.start) this.stop(companion); // new pose: cut the old sound
-      if (!companion.hidden && !this.muted && this.files.has(now.key)) this.play(companion, now.key);
+      if (!companion.hidden && !this.muted && this.active() && this.files.has(now.key)) this.play(companion, now.key);
     }
   }
 
