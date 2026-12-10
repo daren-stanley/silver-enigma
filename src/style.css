@@ -88,6 +88,8 @@ dialog::backdrop { background: #0008; }
 #my-poses { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
 .my-pose { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .my-pose input[type=text] { flex: 1 1 140px; min-width: 0; }
+.my-item { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 6px; }
+.my-item input[type=text] { flex: 1 1 140px; min-width: 0; }
 .my-pose .sound-name { font-size: 12px; color: #fde68a; flex-basis: 100%; }
 .chip.hidden-companion { opacity: 0.55; font-style: italic; }
 .chip .eye { padding: 0 4px; background: none; color: #cbd5e1; font-size: 13px; }

@@ -5,13 +5,14 @@
 const DB = 'mr-house';
 const STORE = 'models';
 const SOUNDS = 'sounds'; // pose sounds (version 2)
+const ITEMS = 'items';   // props companions hold (version 3)
 
 function open() {
   return new Promise((resolve, reject) => {
-    const request = indexedDB.open(DB, 2);
+    const request = indexedDB.open(DB, 3);
     request.onupgradeneeded = () => {
       const db = request.result;
-      for (const name of [STORE, SOUNDS]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+      for (const name of [STORE, SOUNDS, ITEMS]) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
     };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
@@ -44,4 +45,12 @@ export const SoundStore = {
   put: record => run('readwrite', store => store.put(record), SOUNDS),
   all: () => run('readonly', store => store.getAll(), SOUNDS),
   remove: id => run('readwrite', store => store.delete(id), SOUNDS)
+};
+
+/** Items you added for companions to hold: { id, name, file: Blob, grip, added }. On this device only. */
+export const ItemStore = {
+  available: typeof indexedDB !== 'undefined',
+  put: record => run('readwrite', store => store.put(record), ITEMS),
+  all: () => run('readonly', store => store.getAll(), ITEMS),
+  remove: id => run('readwrite', store => store.delete(id), ITEMS)
 };

@@ -44,6 +44,17 @@
         </div>
       </details>
 
+      <details id="my-items-section">
+        <summary>My items (things to hold or wear)</summary>
+        <p class="hint">Phone, mug, coffee cup, book and umbrella are built in. Add your own: the same files as characters (.glb, .vrm, .fbx, .pmx/.pmd, .xps, or a .zip / .7z / .rar with one). They stay on this headset. In the headset: Items tab → pick where (a hand, head, hip…) → pick the item. Grip an item to nudge it; let go next to any bone, even hair or a tail, to move it there. Save pose keeps where items are.</p>
+        <label for="item-file">Item file</label>
+        <input type="file" id="item-file">
+        <label for="item-name">Name</label>
+        <input type="text" id="item-name" placeholder="Blank: the name inside the file" maxlength="40">
+        <button id="add-item" class="wide">Add to my items</button>
+        <div id="my-items"></div>
+      </details>
+
       <details id="my-poses-section">
         <summary>My poses, animations &amp; sounds</summary>
         <p class="hint">Poses and animations you saved (★ / ▶). Rename them here, or press <b>♪ Sound…</b> to pick an audio file (.mp3, .wav, .ogg, .m4a) from the headset's files: a pose plays it once when a companion takes it, an animation each time it loops. Sounds stay on this headset. Edit an animation's keyframes in the headset: Poses → Edit ▶.</p>
@@ -61,6 +72,7 @@
           <li><b>A / B</b>: next / previous pose</li>
           <li><b>X / Y</b>: next / previous companion in the room (add or remove them in the wrist menu's Room tab)</li>
           <li><b>Grip a joint + trigger</b>: anchor / free it (hips, hands, feet; blue ring = anchored). An anchored foot or hand stays put while you move the rest; free the hips and a stretched hand or foot pulls the body along</li>
+          <li><b>Items</b> (wrist menu → Items): pick where (a hand, head, hip, wrist…) and what. <b>Grip an item</b> to nudge it; let go next to any bone (hair, tail…) or another companion to move it there. Save pose keeps where items are</li>
           <li><b>Two controllers</b>: grip a different joint with each (both hands, a hand and the hips…) to pose two at once</li>
           <li><b>Wrist panel</b> (left controller): <b>◀ ▶</b> picks which companion you control (yellow ▼ over it); Poses / Animate / Room / Extras / Outfit / Clothes open the full menu on your wrist (✕ goes back); <b>Hide</b> / <b>Show all</b> when companions crowd each other; Joints cycles the dots: on → fine (fingers, chin, eyes) → all (every bone: hair, skirt…) → off; Hands turns hand gestures on/off; Sound mutes pose sounds; Exit MR</li>
           <li><b>Animate</b> tab: pose, Add keyframe, repeat; set Move in / Hold times; Play; Save animation. Saved ones: pick it, Poses → Edit ▶, change keyframes, Save changes</li>

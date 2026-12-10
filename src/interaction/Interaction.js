@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { ItemRig, spotLabel } from '../items/ItemRig.js';
 
 const MAX_COMPANIONS = 6;
 const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
@@ -10,6 +11,9 @@ const SHOW_JOINTS = 0.5;     // metres: joint dots show when a controller is thi
 const FINE_REACH = 0.045;    // metres from the controller to a fingertip / chin / eye dot (fine mode)
 const EXTRA_REACH = 0.04;    // metres from the controller to an extra bone's dot ("All" mode)
 const EXTRA_SHOW = 0.3;      // metres: "All" mode shows the small dots this close to a controller
+const ITEM_REACH = 0.04;     // metres from the controller to a held item to grip it
+const DROP_REACH = 0.15;     // metres: an item let go this close to a spot / bone goes there
+const SWITCH_MARGIN = 0.05;  // metres another spot must be nearer than the item's own to take it
 
 /**
  * Turns controller input into companion actions.
@@ -294,7 +298,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, items, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(items ? { items } : {}), blend, hold })));
         this.anim = { frames, index: 0, playing: false, editing: key };
         companion.previewPose(this._framePose(frames[0]));
         return this.report(`Editing "${saved.label}": pick a keyframe, move joints, Update; then Save changes.`);
@@ -327,7 +331,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, extra, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })) };
+    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, extra, items, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(items ? { items } : {}), blend, hold })) };
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
@@ -383,7 +387,8 @@ export class Interaction {
    * another model. "For: …" in the Poses menu shares it with everyone.
    */
   _ownedBy(pose, companion) {
-    const own = pose.extra || pose.frames?.some(frame => frame.extra);
+    const ownBone = items => Object.keys(items ?? {}).some(spot => spot.startsWith('x:')); // an item on this model's own bone
+    const own = pose.extra || ownBone(pose.items) || pose.frames?.some(frame => frame.extra || ownBone(frame.items));
     return own ? { ...pose, only: companion.packageId } : pose;
   }
 
@@ -480,6 +485,90 @@ export class Interaction {
     this.report(`${companion.name}: ${garment.label} ${worn ? 'on' : 'off'}.`);
   }
 
+  // ---------------------------------------------------------------- items --
+  /** Items tab: put an item (id) at a spot of the selected companion, or empty it (null). */
+  setItem(spot, id) {
+    const companion = this.companions.selected;
+    if (!companion) return this.report('Select a companion first.');
+    if (id && !companion.itemRig.has(spot)) return this.report(`${companion.name} has no ${spotLabel(spot)} to put it on.`);
+    companion.setItem(spot, id);
+    this.companions.changed('pose');
+    const name = ItemRig.library?.name(id);
+    this.report(id
+      ? `${companion.name}: ${name} on the ${spotText(spot)}. Grip it to nudge it, or let go by another bone to move it there. Save pose keeps it.`
+      : `${companion.name}: ${spotText(spot)} empty.`);
+  }
+
+  clearItems() {
+    const companion = this.companions.selected;
+    if (!companion) return;
+    companion.clearItems();
+    this.companions.changed('pose');
+    this.report(`${companion.name} put everything down.`);
+  }
+
+  /** The held item a grip would take: { companion, spot, distance }, or null. */
+  findItem(hand) {
+    let found = null;
+    for (const companion of this.companions.items) {
+      if (companion.hidden) continue;
+      const near = companion.itemRig.itemNear(hand.origin, ITEM_REACH);
+      if (near && (!found || near.distance < found.distance)) found = { companion, ...near };
+    }
+    return found;
+  }
+
+  /** Grip an item: it follows the controller; let go to leave it there (or by another bone / companion). */
+  startItemGrab(hand) {
+    const found = this.findItem(hand);
+    if (!found) return false;
+    const joint = this.findGrabJoint(hand);
+    if (joint && !joint.ray && joint.distance < found.distance) return false; // right on a joint: that wins
+    const { companion, spot } = found;
+    for (const [other, grab] of this.grabs) if (grab.companion === companion && grab.item === spot) this.grabs.delete(other);
+    const before = structuredClone(companion.currentItems()[spot]);
+    companion.setItemPlace(spot, { ...(before.at ? { at: before.at } : {}), ...(before.turn ? { turn: before.turn } : {}) }); // by hand now: an animation won't take it back
+    const world = companion.itemRig.worldMatrix(spot);
+    const rel = controllerMatrix(hand).invert().multiply(world);
+    this.grabs.set(hand, { companion, item: spot, rel, before });
+    this.companions.select(companion);
+    this.report(`Moving ${companion.name}'s ${ItemRig.library?.name(before.id)}. Let go where it should sit: in the hand, or next to any bone (head, hip, hair…) or another companion to move it there.`);
+    return true;
+  }
+
+  /** Let go of an item: stay on its spot, or go to the nearest other spot / bone (this companion or another). */
+  _dropItem(grab) {
+    const { companion, item: spot, before } = grab;
+    const world = companion.itemRig.worldMatrix(spot);
+    if (!world) return;
+    const point = new THREE.Vector3().setFromMatrixPosition(world);
+    const own = companion.itemRig.spotWorld(spot)?.distanceTo(point) ?? Infinity;
+    let best = null;
+    for (const other of this.companions.items) {
+      if (other.hidden) continue;
+      const near = other.itemRig.nearestSpot(point, DROP_REACH);
+      if (near && (!best || near.distance < best.distance)) best = { companion: other, ...near };
+    }
+    const name = ItemRig.library?.name(before.id);
+    const moves = best && (best.companion !== companion || best.spot !== spot) && best.distance + SWITCH_MARGIN < own;
+    if (!moves) {
+      if (own <= DROP_REACH * 2) return this.report(`${name} stays there. Save pose keeps where it is.`);
+      const { id, ...place } = before;
+      companion.setItemPlace(spot, place);
+      return this.report(`Too far from any bone: the ${name} went back. Let go right next to a bone to move it there.`);
+    }
+    const target = best.companion;
+    const entry = target.itemRig.entryFromWorld(best.spot, world);
+    if (target === companion) companion.moveItem(spot, best.spot, entry);
+    else {
+      const displaced = target.currentItems()[best.spot];
+      companion.setItem(spot, displaced?.id ?? null);
+      target.setItem(best.spot, before.id);
+      target.setItemPlace(best.spot, entry);
+    }
+    this.report(`${name} now on ${target === companion ? '' : `${target.name}'s `}${spotText(best.spot)}.${best.spot.startsWith('x:') ? ' Poses saved with it are kept for this character only.' : ''}`);
+  }
+
   /** Anchor / un-anchor a joint (grip it, then pull the trigger). */
   toggleAnchor(companion, joint) {
     const label = companion.constructor.limbLabel(joint);
@@ -505,6 +594,7 @@ export class Interaction {
 
   // ---------------------------------------------------------------- grabs --
   startGrab(hand) {
+    if (this.startItemGrab(hand)) return;
     if (this.startLimbGrab(hand)) return;
     const companion = hand.companion;
     if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
@@ -591,7 +681,7 @@ export class Interaction {
     const { companion, joint } = found;
     // The other controller can keep hold of a different joint of the same companion.
     for (const [other, grab] of this.grabs) {
-      if (grab.companion !== companion || (grab.joint && grab.joint !== joint)) continue;
+      if (grab.companion !== companion || grab.item || (grab.joint && grab.joint !== joint)) continue;
       this.grabs.delete(other);
       if (grab.joint) companion.endLimbDrag(grab.joint);
     }
@@ -610,6 +700,10 @@ export class Interaction {
     const grab = this.grabs.get(hand);
     if (!grab) return;
     this.grabs.delete(hand);
+    if (grab.item) {
+      this._dropItem(grab);
+      return this.companions.changed('pose');
+    }
     if (grab.joint) {
       grab.companion.endLimbDrag(grab.joint);
       this.companions.changed('pose');
@@ -645,7 +739,12 @@ export class Interaction {
   update(delta) {
     const point = new THREE.Vector3();
     for (const [hand, grab] of this.grabs) {
-      if (!hand.source) { this.grabs.delete(hand); grab.companion.endLimbDrag?.(grab.joint); continue; }
+      if (!hand.source) { this.grabs.delete(hand); if (grab.joint) grab.companion.endLimbDrag?.(grab.joint); continue; }
+      if (grab.item) {
+        const world = controllerMatrix(hand).multiply(grab.rel);
+        grab.companion.setItemPlace(grab.item, grab.companion.itemRig.entryFromWorld(grab.item, world));
+        continue;
+      }
       if (grab.joint) {
         if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
         point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
@@ -824,6 +923,15 @@ export class Interaction {
 
 function controllerQuaternion(hand) {
   return hand.controller?.getWorldQuaternion(new THREE.Quaternion());
+}
+
+/** A spot in a sentence: "right hand", or a bone's own name as it is. */
+function spotText(spot) {
+  return spot.startsWith('x:') ? spotLabel(spot) : spotLabel(spot).toLowerCase();
+}
+
+function controllerMatrix(hand) {
+  return new THREE.Matrix4().compose(hand.origin, controllerQuaternion(hand) ?? new THREE.Quaternion(), new THREE.Vector3(1, 1, 1));
 }
 
 function firstPose(companion, test) {

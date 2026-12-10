@@ -1,13 +1,16 @@
 import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 import { HAND_SHAPES } from '../companions/types/fineBones.js';
+import { ItemRig, MENU_SPOTS, SPOTS, spotLabel } from '../items/ItemRig.js';
 
-const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
+const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['items', 'Items'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const POSES_PER_PAGE = 16;
+const ITEMS_PER_PAGE = 14; // plus "Empty"
 const WRIST_SCALE = 0.6; // on the wrist: about 34 cm wide
 const KEY_ROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL\'', 'ZXCVBNM-.!'];
 const W = 1024;
 const H = 768;
+const TAB_W = (W - 80) / TABS.length;
 
 /**
  * The full menu for the selected companion: room, poses, animations,
@@ -31,6 +34,8 @@ export class FloatingMenu extends CanvasPanel {
     this.posePage = 0;
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
     this.handSide = 'both'; // Hands tab: which hand the shapes go on
+    this.itemSpot = 'rHand'; // Items tab: where the next item goes
+    this.itemPage = 0;
     this.onWrist = false;
     this.scene = scene;
     this.mesh.visible = false;
@@ -144,6 +149,10 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'updatepose') this.actions.updatePose();
     if (kind === 'poseowner') this.actions.togglePoseOwner(companion.poseKey);
     if (kind === 'handside') this.handSide = a;
+    if (kind === 'spot') this.itemSpot = a;
+    if (kind === 'item') this.actions.setItem(this.itemSpot, a === 'none' ? null : a);
+    if (kind === 'itempage') this.itemPage += +a;
+    if (kind === 'itemsclear') this.actions.clearItems();
     if (kind === 'shape') this.actions.handShape(this.handSide, a);
     if (kind === 'mouth') this.actions.setFine('mouth', [+a], +a ? `mouth ${+a < 1 ? 'a little ' : ''}open` : 'mouth closed');
     if (kind === 'eyesahead') this.actions.setFine('eyes', [0, 0], 'eyes ahead');
@@ -175,7 +184,7 @@ export class FloatingMenu extends CanvasPanel {
     ctx.font = '700 46px system-ui, sans-serif';
     ctx.fillText(companion ? companion.name : 'No companion selected', 40, 74, 560);
     this.button('close', '✕', W - 116, 26, 80, 70);
-    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * 136, 110, 128, 72, { selected: this.tab === key, small: true }));
+    TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * TAB_W, 110, TAB_W - 8, 72, { selected: this.tab === key, small: true }));
     if (this.tab === 'room') return this._room(companion);
     if (!companion) return this._note('Select a companion first: X / Y, or ◀ ▶ on the wrist panel.');
     if (this.tab === 'animate') this._animate(companion);
@@ -184,6 +193,7 @@ export class FloatingMenu extends CanvasPanel {
     if (this.tab === 'outfit') this._outfit(companion);
     if (this.tab === 'clothes') this._clothes(companion);
     if (this.tab === 'hands') this._hands(companion);
+    if (this.tab === 'items') this._items(companion);
   }
 
   _note(text, y = 250) {
@@ -313,6 +323,46 @@ export class FloatingMenu extends CanvasPanel {
     this.ctx.font = '22px system-ui, sans-serif';
     this.ctx.fillText('Fine joints: grip a fingertip to curl / spread it,', 390, y + 30, W - 430);
     this.ctx.fillText('the chin to open the mouth, the eye dot to aim the eyes.', 390, y + 60, W - 430);
+  }
+
+  /** Where items go (hands, head, hip… ; any other bone by letting go of an item next to it) and the shelf of items. */
+  _items(companion) {
+    const held = companion.currentItems();
+    const library = ItemRig.library;
+    this._label('Put on', 224);
+    const cols = 6, gap = 10;
+    const w = (W - 80 - gap * (cols - 1)) / cols;
+    MENU_SPOTS.forEach((spot, i) => {
+      const def = SPOTS[spot];
+      const label = `${def.short ?? def.label}${held[spot] ? ' •' : ''}`;
+      this.button(`spot:${spot}`, label, 40 + (i % cols) * (w + gap), 238 + Math.floor(i / cols) * 70, w, 60, { small: true, selected: this.itemSpot === spot });
+    });
+    const now = held[this.itemSpot];
+    this._label(`${spotLabel(this.itemSpot)}: ${now ? library?.name(now.id) ?? now.id : 'empty'}`, 400);
+    const items = library?.items ?? [];
+    const pages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
+    this.itemPage = Math.min(Math.max(this.itemPage, 0), pages - 1);
+    const shown = [{ id: 'none', name: 'Empty' }, ...items.slice(this.itemPage * ITEMS_PER_PAGE, (this.itemPage + 1) * ITEMS_PER_PAGE)];
+    const icols = 5;
+    const iw = (W - 80 - gap * (icols - 1)) / icols;
+    shown.forEach((item, i) => {
+      const selected = item.id === 'none' ? !now : now?.id === item.id;
+      this.button(`item:${item.id}`, item.name, 40 + (i % icols) * (iw + gap), 414 + Math.floor(i / icols) * 70, iw, 60, { small: true, selected });
+    });
+    if (pages > 1) {
+      this.button('itempage:-1', '◀', W - 300, 624, 90, 56, { small: true });
+      this.ctx.fillStyle = '#cbd5e1';
+      this.ctx.font = '28px system-ui, sans-serif';
+      this.ctx.fillText(`${this.itemPage + 1}/${pages}`, W - 196, 662);
+      this.button('itempage:1', '▶', W - 130, 624, 90, 56, { small: true });
+    }
+    const others = Object.keys(held).filter(spot => !MENU_SPOTS.includes(spot));
+    const y = H - 84;
+    this.button('itemsclear', 'Put all down', 40, y, 220, 64, { small: true, disabled: !Object.keys(held).length });
+    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.font = '22px system-ui, sans-serif';
+    this.ctx.fillText(others.length ? `Also on: ${others.map(spotLabel).join(', ')}` : 'Grip an item to nudge it. Let go by any bone (hair, tail…)', 280, y + 26, W - 320);
+    this.ctx.fillText('or another companion to move it there. Save pose keeps it. My items: 2D page.', 280, y + 54, W - 320);
   }
 
   /** Companions in the room (pick one, remove it) and characters to add. */

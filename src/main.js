@@ -16,6 +16,8 @@ import { sniffModel, listArchiveModels } from './companions/types/modelFiles.js'
 import { BonePicker } from './ui/BonePicker.js';
 import { CompanionTags } from './ui/CompanionTags.js';
 import { Thumbnails } from './ui/Thumbnails.js';
+import { ItemLibrary, GRIPS } from './items/ItemLibrary.js';
+import { ItemRig } from './items/ItemRig.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -31,7 +33,8 @@ const ui = {
   mmdChoose: $('#mmd-choose'), mmdModel: $('#mmd-model'), mmdAdd: $('#mmd-add'), mmdDone: $('#mmd-done'),
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
   boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), reset: $('#reset'),
-  savePose: $('#save-pose'), deletePose: $('#delete-pose'), myPoses: $('#my-poses'), soundFile: $('#sound-file')
+  savePose: $('#save-pose'), deletePose: $('#delete-pose'), myPoses: $('#my-poses'), soundFile: $('#sound-file'),
+  itemFile: $('#item-file'), itemName: $('#item-name'), addItem: $('#add-item'), myItems: $('#my-items')
 };
 
 // Version + build time: tells a fresh build from a cached one.
@@ -43,6 +46,8 @@ const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
 const library = new CompanionLibrary(`${import.meta.env.BASE_URL}companions/`);
 const customPoses = new CustomPoses(storage, library); // saved poses, shared by every companion
+const items = new ItemLibrary(); // things companions hold or wear
+ItemRig.library = items;
 const accessories = new AccessoryLibrary(`${import.meta.env.BASE_URL}accessories/`);
 const companions = new CompanionManager(runtime.scene, library, storage, accessories);
 const input = new XRInput(runtime);
@@ -103,7 +108,7 @@ customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
+window.mrHouse = { items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -184,6 +189,58 @@ ui.soundFile.addEventListener('change', async () => {
   }
 });
 document.addEventListener('pointerdown', () => sounds.resume(), { once: true });
+
+// ------------------------------------------------------------- My items --
+// Your own item files (built-in items aren't listed): rename, pick how a hand grips it, delete.
+function renderMyItems() {
+  const rows = items.uploads.map(item => {
+    const row = Object.assign(document.createElement('div'), { className: 'my-item' });
+    row.dataset.id = item.id;
+    const name = Object.assign(document.createElement('input'), { type: 'text', value: item.name, maxLength: 40, title: 'Name (Enter to save)', className: 'item-name' });
+    name.addEventListener('change', async () => {
+      if (!name.value.trim()) return (name.value = item.name);
+      await items.update(item.id, { name: name.value.trim() });
+      if (menu.visible) menu.redraw();
+    });
+    const grip = Object.assign(document.createElement('select'), { className: 'item-grip', title: 'How a hand holds it' });
+    grip.append(...Object.entries(GRIPS).map(([id, g]) => new Option(`Hand: ${g.label}`, id, false, id === item.grip)));
+    grip.addEventListener('change', () => items.update(item.id, { grip: grip.value }));
+    const del = Object.assign(document.createElement('button'), { className: 'danger item-delete', textContent: 'Delete' });
+    del.addEventListener('click', async () => {
+      if (!confirm(`Delete "${item.name}"?`)) return;
+      for (const companion of companions.items) {
+        for (const [spot, entry] of Object.entries(companion.currentItems())) if (entry.id === item.id) companion.setItem(spot, null);
+      }
+      await items.remove(item.id);
+      companions.changed('pose');
+      renderMyItems();
+      report(`"${item.name}" deleted.`);
+    });
+    row.append(name, grip, del);
+    return row;
+  });
+  ui.myItems.replaceChildren(...rows);
+}
+ui.addItem.addEventListener('click', async () => {
+  const file = ui.itemFile.files[0];
+  if (!file) return report('Pick an item file first.');
+  ui.addItem.disabled = true;
+  report(`Reading ${file.name}…`);
+  try {
+    const item = await items.add(file, ui.itemName.value);
+    LocalModelStore.persist();
+    ui.itemFile.value = '';
+    ui.itemName.value = '';
+    renderMyItems();
+    if (menu.visible) menu.redraw();
+    report(`Added "${item.name}" to your items. In the headset: Items tab.`);
+  } catch (error) {
+    console.error(error);
+    report(`Couldn't add that item: ${error.message}`);
+  } finally {
+    ui.addItem.disabled = false;
+  }
+});
 companions.onChange(refreshUi);
 
 ui.poses.addEventListener('change', () => interaction.setPose(ui.poses.value));
@@ -774,7 +831,8 @@ runtime.onFrame((delta, frame) => {
 
 (async function start() {
   try {
-    await Promise.all([library.load(), accessories.load(), sounds.load()]);
+    await Promise.all([library.load(), accessories.load(), sounds.load(), items.load()]);
+    renderMyItems();
     applyPoolSettings();
     await loadLocalModels();
     if (!companions.restore(storage.get('layout'))) spawnDefault();

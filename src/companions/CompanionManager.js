@@ -16,10 +16,11 @@ export class CompanionManager {
     for (const fn of this._listeners) fn(reason);
   }
 
-  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden, fine, anchors, extra } = {}) {
+  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden, fine, anchors, extra, items, itemsHand } = {}) {
     const companion = this.library.create(packageId, { pose });
     if (style) companion.applyStyle(style, this.accessories);
     if (held || offset || fine || extra) companion.setHeld(held, offset, fine, extra);
+    if (items) companion.setItems(items, itemsHand);
     if (anchors) companion.setAnchors(anchors);
     if (hidden) companion.setHidden(true);
     if (position) companion.root.position.fromArray(position);
@@ -52,6 +53,7 @@ export class CompanionManager {
     const replacement = this.library.create(next.id, { pose });
     // Accessories carry over; outfit colours carry over for zones with the same id.
     replacement.applyStyle(state.style, this.accessories);
+    if (state.items) replacement.setItems(state.items, true); // items carry over (another model's bones drop off)
     if (state.anchors) replacement.setAnchors(state.anchors);
     replacement.root.position.fromArray(state.position);
     replacement.root.rotation.set(0, state.yaw, 0);
@@ -130,6 +132,7 @@ export class CompanionManager {
       const companion = this.library.create(entry.packageId, { pose: entry.pose });
       if (entry.style) companion.applyStyle(entry.style, this.accessories);
       if (entry.held || entry.offset || entry.fine || entry.extra) companion.setHeld(entry.held, entry.offset, entry.fine, entry.extra);
+      if (entry.items) companion.setItems(entry.items, entry.itemsHand);
       if (entry.anchors) companion.setAnchors(entry.anchors);
       if (entry.hidden) companion.setHidden(true);
       companion.root.position.fromArray(entry.position ?? [0, 0, -1.5]);
