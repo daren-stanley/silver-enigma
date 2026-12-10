@@ -469,14 +469,16 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
    one controller can't be taken by the other: the second grip picks the next
    joint along (its dot turns yellow), and never carries the whole companion off.
 
-   **Anchors** (for walking, kneeling, a hand on a table…): with the menu open
-   on Poses / Animate / Hands / Items, move a joint, let go, then pull the
-   **left trigger**: the joint you last moved is anchored (again to free it).
-   Nothing needs gripping, so nothing moves by accident. (Grip a joint + trigger
-   on the same controller still works too.) Anchored joints get a **blue ring**.
-   Hips, hands and feet can be anchored. An anchored hand or foot only shows its
-   effect when something moves the body: the hips, the chest, or a limb pulling
-   the body with the hips free.
+   **Anchors** (for walking, kneeling, a hand on a table…): hold the right
+   controller next to a hand, foot or the hips (its dot turns yellow) and pull
+   the **left trigger** to anchor it; again to free it. Nothing needs gripping,
+   so nothing moves by accident. With no dot highlighted and the menu open on
+   Poses / Animate / Hands / Items, the left trigger anchors the joint you last
+   moved. (Grip a joint + trigger on the same controller still works too.)
+   Anchored joints get a **blue ring**. Hips, hands and feet can be anchored.
+   - Move the **elbow or knee** of an anchored hand / foot and the hand / foot
+     stays put while the elbow / knee swings round it (a hand on a table, a
+     foot on the floor).
    - An anchored **hand or foot** stays where it is in the room while you move
      other joints: anchor the left foot, grab the hips and move them, and the
      left leg bends to keep the foot planted.
@@ -592,8 +594,11 @@ it was.
 ### Names and sounds (My poses, animations & sounds on the 2D page)
 
 Sounds go on poses and animations **you saved** (★ / ▶), not on the built-in
-poses. In the headset: Save pose (or save an animation), then **Exit MR**. On
-the page, the **My poses, animations & sounds** section of the side panel
+poses. **In the headset**: pick the ★ pose or ▶ animation in the Poses tab,
+press **♪ Sound…**, then **● Record** (the headset microphone, up to 15 s;
+the browser asks for the microphone the first time; **■ Stop** when done),
+pick a sound already on the headset (any pose's), or **No sound**.
+**On the page** (Exit MR): the **My poses, animations & sounds** section of the side panel
 (under Add a new character; it opens by itself once you have saved something)
 lists everything you saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
 audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). A still pose plays it once
@@ -698,7 +703,8 @@ Sit & wave, Sit back, Lie down.
 | Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |
 | X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
-| Edit mode (menu on Poses / Animate / Hands / Items): X / Y / left trigger | **X** undo the last move · **Y** joint dots on → fine → all → off · **left trigger** anchor / un-anchor the last moved joint |
+| Left trigger with a yellow (highlighted) dot | Anchor / un-anchor that joint (hips, hands, feet). No dot highlighted: places as usual |
+| Edit mode (menu on Poses / Animate / Hands / Items): X / Y / left trigger | **X** undo the last move · **Y** joint dots on → fine → all → off · **left trigger** anchor / un-anchor the highlighted joint, else the last moved one |
 | Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* above |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |

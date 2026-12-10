@@ -766,13 +766,19 @@ export class WireframeHumanoid {
 
   /** Keep pinned hands / feet where they were (place and turn). */
   _solvePins() {
-    for (const [end, { point, quaternion }] of this._pins) {
-      if (this._drags.has(end)) continue;
-      this._solveLimb(end, point);
-      const parentQ = this.joints[end].parent.getWorldQuaternion(new THREE.Quaternion());
-      this._hold(end, parentQ.invert().multiply(quaternion));
-    }
+    for (const end of this._pins.keys()) if (!this._drags.has(end)) this._solvePin(end);
     if (this._pins.size) this._writeJoints();
+  }
+  /** Hold an anchored hand / foot at its pin; the elbow / knee bends towards poleWorld if given. */
+  _solvePin(end, poleWorld = null) {
+    const { point, quaternion } = this._pins.get(end);
+    this._solveLimb(end, point, poleWorld);
+    const parentQ = this.joints[end].parent.getWorldQuaternion(new THREE.Quaternion());
+    this._hold(end, parentQ.invert().multiply(quaternion));
+  }
+  /** The anchored (pinned) hand / foot whose elbow / knee this is, if any. */
+  _pinnedLimbOf(mid) {
+    return Object.keys(LIMBS).find(end => LIMBS[end].mid === mid && this._pins.has(end) && !this._drags.has(end)) ?? null;
   }
 
   get dragging() { return [...this._drags.keys()]; }
@@ -840,7 +846,12 @@ export class WireframeHumanoid {
       for (const drag of limbs) if (!drag.fine && GRAB[drag.end]?.ik) this._pullBody(drag.end, drag.target);
     }
     this._solvePins();
-    for (const drag of limbs) this._solveDrag(drag);
+    for (const drag of limbs) {
+      // Elbow / knee of an anchored hand / foot: the hand stays, the elbow / knee swings round towards the controller.
+      const pinned = this._pinnedLimbOf(drag.end);
+      if (pinned) { this._solvePin(pinned, drag.target); this._writeJoints(); }
+      else this._solveDrag(drag);
+    }
   }
 
   _solveDrag(drag) {
@@ -893,7 +904,8 @@ export class WireframeHumanoid {
   }
 
   /** Two-bone IK: shoulder/hip and elbow/knee turn so the hand/foot reaches the target. */
-  _solveLimb(end, worldTarget) {
+  /** Two-bone IK: the hand / foot to worldTarget; the elbow / knee bends towards poleWorld if given, else the limb's usual way. */
+  _solveLimb(end, worldTarget, poleWorld = null) {
     const { root, mid, pole } = LIMBS[end];
     const rootJ = this.joints[root], midJ = this.joints[mid], endJ = this.joints[end];
     rootJ.parent.updateWorldMatrix(true, false);
@@ -903,7 +915,9 @@ export class WireframeHumanoid {
     if (length < 1e-4) return;
     const d = THREE.MathUtils.clamp(length, Math.abs(L1 - L2) + 1e-3, L1 + L2 - 1e-3);
     const u = local.divideScalar(length);
-    const w = new THREE.Vector3().fromArray(pole).normalize();
+    const w = poleWorld
+      ? rootJ.parent.worldToLocal(this._driverTarget(end, poleWorld.clone())).sub(rootJ.position).normalize()
+      : new THREE.Vector3().fromArray(pole).normalize();
     w.addScaledVector(u, -w.dot(u));
     if (w.lengthSq() < 1e-6) w.set(0, 0, 1).addScaledVector(u, -u.z);
     w.normalize();

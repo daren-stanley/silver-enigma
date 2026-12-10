@@ -65,6 +65,7 @@ interaction.roomItems = roomItems;
 interaction.menu = menu;
 const tags = new CompanionTags(runtime.scene, companions);
 const sounds = new PoseSounds({ camera: runtime.camera, companions, poses: customPoses });
+interaction.sounds = sounds;
 const settings = storage.get('settings') ?? {};
 interaction.showJoints = settings.joints !== false;
 input.handGestures = settings.hands !== false;

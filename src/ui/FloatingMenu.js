@@ -159,7 +159,10 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'eyesahead') this.actions.setFine('eyes', [0, 0], 'eyes ahead');
     if (kind === 'finemode') this.actions.setFineMode(!this.actions.fine);
     if (kind === 'editanim') { this.actions.animation('edit', companion.poseKey); this.tab = 'animate'; }
-    if (kind === 'pose') this.actions.setPose(a);
+    if (kind === 'pose') { this.actions.setPose(a); this.soundPick = false; }
+    if (kind === 'soundpick') this.soundPick = a === 'open';
+    if (kind === 'sound') { this.actions.setPoseSound(a === '-' ? null : decodeURIComponent(a)); this.soundPick = false; }
+    if (kind === 'record') this.actions.recordPoseSound();
     if (kind === 'posepage') this.posePage += +a;
     if (kind === 'savepose') {
       this.actions.savePose();
@@ -219,6 +222,8 @@ export class FloatingMenu extends CanvasPanel {
 
   /** Pose buttons (saved poses last, marked ★), then Save pose / Delete. */
   _poses(companion) {
+    if (this.soundPick && companion.pose?.custom) return this._soundPicker(companion);
+    this.soundPick = false;
     const cols = 4;
     const w = (W - 80 - 12 * (cols - 1)) / cols;
     const h = 72;
@@ -243,10 +248,12 @@ export class FloatingMenu extends CanvasPanel {
     }
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText('Grip a joint to move it, then Save pose. "For" picks who gets a ★/▶ pose: everyone or just this character.', 40, H - 150, W - 80);
-    this.ctx.fillText('♪ Sound: Exit MR → "My poses, animations & sounds" → ♪ Sound… on a ★/▶ pose.', 40, H - 120, W - 80);
-    const y = H - 104;
     const pose = companion.pose;
+    if (pose?.custom) this.button('soundpick:open', `♪ ${pose.sound ?? 'Sound…'}`, 40, py, pages > 1 ? W - 360 : W - 80, 64, { small: true });
+    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.font = '22px system-ui, sans-serif';
+    this.ctx.fillText('Grip a joint to move it, then Save pose. "For" picks who gets a ★/▶ pose: everyone or just this character.', 40, H - 120, W - 80);
+    const y = H - 104;
     this.button('savepose', 'Save pose', 40, y, 180, 72, { small: true });
     if (pose?.custom) {
       if (pose.frames) this.button('editanim', 'Edit ▶', 232, y, 160, 72, { small: true });
@@ -256,6 +263,23 @@ export class FloatingMenu extends CanvasPanel {
       // Everyone, or only this character (poses that move its own hair / skirt bones start that way).
       this.button('poseowner', pose.only ? `For: ${companion.name} only` : 'For: everyone', 728, y, W - 768, 72, { small: true, selected: !!pose.only });
     }
+  }
+
+  /** ♪ for a ★ pose / ▶ animation: record from the microphone, pick a sound already on this device, or none. */
+  _soundPicker(companion) {
+    const sounds = this.actions.sounds;
+    const pose = companion.pose;
+    this._label(`♪ Sound for "${companion.poseLabel}" (now: ${pose.sound ?? 'none'})`, 224);
+    const recording = sounds?.recording;
+    if (sounds?.canRecord) this.button('record', recording ? `■ Stop (${sounds.recordedFor.toFixed(0)} s)` : '● Record (mic, up to 15 s)', 40, 250, 440, 72, { small: true, selected: recording });
+    this.button('sound:-', 'No sound', 492, 250, 220, 72, { small: true, selected: !pose.sound });
+    this.button('soundpick:close', 'Back', W - 220, 250, 180, 72, { small: true });
+    const list = sounds?.library() ?? [];
+    this._label(list.length ? 'Sounds on this headset:' : 'No sounds on this headset yet: record one, or add files on the 2D page.', 370);
+    list.slice(0, 15).forEach(({ name }, i) => {
+      const x = 40 + (i % 3) * 316, y = 392 + Math.floor(i / 3) * 80;
+      this.button(`sound:${encodeURIComponent(name)}`, name, x, y, 304, 70, { small: true, selected: pose.sound === name });
+    });
   }
 
   /** Keyframes of the animation being made, their times, play / save. */

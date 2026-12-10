@@ -56,6 +56,62 @@ export class PoseSounds {
     if (SoundStore.available) await SoundStore.remove(key);
   }
 
+  /** Sounds already on this device (any pose's), one per file name: [{ name, file }], for the in-headset picker. */
+  library() {
+    const byName = new Map();
+    for (const file of this.files.values()) if (!byName.has(file.name)) byName.set(file.name, file);
+    return [...byName].map(([name, file]) => ({ name, file })).sort((a, b) => a.name.localeCompare(b.name));
+  }
+
+  /** Give a pose a sound already on this device (by file name). */
+  async attachByName(key, name) {
+    const found = this.library().find(sound => sound.name === name);
+    if (found) await this.attach(key, found.file);
+  }
+
+  get canRecord() { return !!navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined'; }
+  get recording() { return !!this._recorder; }
+  /** Seconds recorded so far (0 when not recording). */
+  get recordedFor() { return this._recorder ? (performance.now() - this._recordStart) / 1000 : 0; }
+
+  /**
+   * Record from the headset microphone (asks for permission the first time).
+   * Stops by itself after `limit` seconds; `stopRecording()` stops sooner.
+   * Resolves with the recording as a File, given to pose `key`.
+   */
+  async startRecording(key, limit = 15) {
+    if (this._recorder || !this.canRecord) return null;
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(t => MediaRecorder.isTypeSupported?.(t)) ?? '';
+    const recorder = new MediaRecorder(stream, type ? { mimeType: type } : undefined);
+    const chunks = [];
+    recorder.ondataavailable = event => { if (event.data.size) chunks.push(event.data); };
+    this._recorder = recorder;
+    this._recordStart = performance.now();
+    this._recordTimer = setTimeout(() => this.stopRecording(), limit * 1000);
+    const done = new Promise(resolve => {
+      recorder.onstop = async () => {
+        stream.getTracks().forEach(track => track.stop());
+        clearTimeout(this._recordTimer);
+        this._recorder = null;
+        const mime = recorder.mimeType || 'audio/webm';
+        const stamp = new Date().toTimeString().slice(0, 8).replaceAll(':', '-');
+        const file = new File(chunks, `Recording ${stamp}.${mime.includes('mp4') ? 'm4a' : 'webm'}`, { type: mime });
+        if (file.size) await this.attach(key, file);
+        resolve(file.size ? file : null);
+        this.onRecordingDone?.(file.size ? file : null);
+      };
+    });
+    recorder.start(250);
+    this._done = done;
+    return done;
+  }
+
+  stopRecording() {
+    if (this._recorder?.state === 'recording') this._recorder.stop();
+    return this._done;
+  }
+
   /** Call from a click / Enter MR: browsers only start audio after a user gesture. */
   resume() {
     this._context()?.resume?.().catch(() => {});

@@ -161,7 +161,9 @@ export class XRInput {
     hand.ui = null;
     if (!panels.length) return;
     this.raycaster.set(hand.origin, hand.direction);
-    const hit = this.raycaster.intersectObjects(panels.map(panel => panel.mesh), false)[0];
+    // A panel riding on this controller (menu / wrist panel) can't be clicked by its own ray.
+    const own = panel => { for (let o = panel.mesh.parent; o; o = o.parent) if (o === hand.grip || o === hand.controller) return true; return false; };
+    const hit = this.raycaster.intersectObjects(panels.filter(panel => !own(panel)).map(panel => panel.mesh), false)[0];
     if (!hit) return;
     const panel = hit.object.userData.panel;
     hand.ui = { panel, id: panel.hitTest(hit.uv), distance: hit.distance };
