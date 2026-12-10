@@ -18,6 +18,7 @@ import { CompanionTags } from './ui/CompanionTags.js';
 import { Thumbnails } from './ui/Thumbnails.js';
 import { ItemLibrary, GRIPS } from './items/ItemLibrary.js';
 import { ItemRig } from './items/ItemRig.js';
+import { RoomItems } from './items/RoomItems.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -59,6 +60,9 @@ function report(message) {
 }
 const interaction = new Interaction({ runtime, input, companions, library, hud, report, poses: customPoses });
 const menu = new FloatingMenu({ scene: runtime.scene, companions, accessories, actions: interaction, library });
+const roomItems = new RoomItems(runtime.scene, items, storage); // items put down in the room
+interaction.roomItems = roomItems;
+interaction.menu = menu;
 const tags = new CompanionTags(runtime.scene, companions);
 const sounds = new PoseSounds({ camera: runtime.camera, companions, poses: customPoses });
 const settings = storage.get('settings') ?? {};
@@ -108,7 +112,7 @@ customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, get bonePicker() { return bonePicker; } };
+window.mrHouse = { items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -836,6 +840,7 @@ runtime.onFrame((delta, frame) => {
     applyPoolSettings();
     await loadLocalModels();
     if (!companions.restore(storage.get('layout'))) spawnDefault();
+    roomItems.restore(storage.get('roomItems'));
     refreshUi();
     report(navigator.xr
       ? 'Ready. On Quest, press Enter mixed reality. Here you can preview: click the floor or sofa to place.'

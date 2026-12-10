@@ -90,6 +90,7 @@ export const GRAB_JOINTS = Object.keys(GRAB);
 export const ANCHORABLE = ['hips', 'lHand', 'rHand', 'lFoot', 'rFoot'];
 const DEFAULT_ANCHORS = ['hips'];
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
+const hasLegs = joints => LEG_JOINTS.some(name => joints?.[name]);
 
 export class WireframeHumanoid {
   constructor(pkg, options = {}) {
@@ -342,7 +343,16 @@ export class WireframeHumanoid {
       const { a, b, t } = this._frameBlend(pose, time ?? this._clock);
       const qa = this._frameQuats(a), qb = this._frameQuats(b);
       for (const name in this._target) out[name].slerpQuaternions(qa[name], qb[name], t);
-      if (pose.seated && !pose.fixedLegs) this._solveSeatedLegs(pose, out);
+      if (pose.seated) {
+        // Seated: legs fitted to the seat, except keyframes whose legs were placed by hand
+        // (fixedLegs and leg angles saved). A keyframe without leg angles still sits.
+        const fixed = frame => pose.fixedLegs && hasLegs(frame.joints);
+        if (!fixed(a) || !fixed(b)) {
+          const seat = this._seatLegs ??= Object.fromEntries(LEG_JOINTS.map(name => [name, new THREE.Quaternion()]));
+          this._solveSeatedLegs(pose, seat);
+          for (const name of LEG_JOINTS) out[name].slerpQuaternions(fixed(a) ? qa[name] : seat[name], fixed(b) ? qb[name] : seat[name], t);
+        }
+      }
       if (time !== null && this.breathing) out.spine.multiply(this._breathQ(time));
       return;
     }
@@ -359,7 +369,8 @@ export class WireframeHumanoid {
     }
     if (time !== null && this.breathing) out.spine.multiply(this._breathQ(time));
     // fixedLegs: a saved pose whose legs were placed by hand keeps them as saved.
-    if (pose.seated && !pose.fixedLegs) this._solveSeatedLegs(pose, out);
+    // (A seated pose saved without leg angles still sits, even if marked fixedLegs.)
+    if (pose.seated && !(pose.fixedLegs && hasLegs(pose.joints))) this._solveSeatedLegs(pose, out);
   }
 
   /**
@@ -467,7 +478,8 @@ export class WireframeHumanoid {
     const euler = new THREE.Euler();
     const joints = {};
     for (const [name, q] of Object.entries(quats)) {
-      if (base.seated && !movedLegs && LEG_JOINTS.includes(name)) continue; // re-fitted to each seat
+      // Re-fitted to each seat, unless the legs were placed by hand (now or in the pose being changed).
+      if (base.seated && !movedLegs && !base.fixedLegs && LEG_JOINTS.includes(name)) continue;
       euler.setFromQuaternion(q, EULER_ORDER);
       const angles = [euler.x, euler.y, euler.z].map(v => Math.round(v / DEG * 10) / 10 || 0);
       if (angles.some(v => Math.abs(v) >= 0.1)) joints[name] = angles;
@@ -770,6 +782,27 @@ export class WireframeHumanoid {
     this.hidden = !!hidden;
     this.root.visible = !this.hidden;
     if (this.hidden) { this._drags.clear(); this._pins.clear(); }
+  }
+
+  /** Everything moved by hand (joints, body, fingers, bones, items, anchors, place): for undo. */
+  snapshot() {
+    const state = this.serialize();
+    delete state.style;
+    return { state, preview: this._preview, itemsByHand: this._itemsByHand };
+  }
+
+  /** Put back a snapshot() (and its pose, if a drop changed it, e.g. sat down on a seat). */
+  restoreSnapshot({ state, preview, itemsByHand }) {
+    if (preview !== this._preview) this.previewPose(preview);
+    else if (!preview && state.pose !== this.poseKey) this.setPose(state.pose, true);
+    this._drags.clear();
+    this._pins.clear();
+    this.setHeld(state.held, state.offset, state.fine, state.extra);
+    this.setItems(state.items ?? {}, itemsByHand);
+    this.setAnchors(state.anchors);
+    this.root.position.fromArray(state.position);
+    this.root.rotation.y = state.yaw;
+    return true;
   }
 
   /** Restore limbs left in place (from a saved layout). */

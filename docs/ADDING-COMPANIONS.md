@@ -469,9 +469,14 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
    one controller can't be taken by the other: the second grip picks the next
    joint along (its dot turns yellow), and never carries the whole companion off.
 
-   **Anchors** (for walking, kneeling, a hand on a table…): grip a joint and
-   pull the trigger on the same controller to anchor it; again to free it.
-   Anchored joints get a **blue ring**. Hips, hands and feet can be anchored.
+   **Anchors** (for walking, kneeling, a hand on a table…): with the menu open
+   on Poses / Animate / Hands / Items, move a joint, let go, then pull the
+   **left trigger**: the joint you last moved is anchored (again to free it).
+   Nothing needs gripping, so nothing moves by accident. (Grip a joint + trigger
+   on the same controller still works too.) Anchored joints get a **blue ring**.
+   Hips, hands and feet can be anchored. An anchored hand or foot only shows its
+   effect when something moves the body: the hips, the chest, or a limb pulling
+   the body with the hips free.
    - An anchored **hand or foot** stays where it is in the room while you move
      other joints: anchor the left foot, grab the hips and move them, and the
      left leg bends to keep the foot planted.
@@ -485,6 +490,12 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
      move joints; poses and animations play as recorded. An animation plays in
      place (it loops back to keyframe 1), so a walk is a walk on the spot unless
      you carry the companion.
+   **Edit mode** (menu open on Poses, Animate, Hands or Items): the left
+   controller's buttons change. **X** undoes the last move (joint, item,
+   carry, anchor; up to 30 steps since the pose last changed), **Y** cycles the
+   joint dots on → fine → all → off, **left trigger** anchors the last moved
+   joint. The menu shows this top right. Close the menu and X / Y select
+   companions again.
 4. Wrist menu → **Poses** → **Save pose**. It is added as **★ My pose 1** (2, 3…)
    to *every* companion: wireframes, .glb / .vrm / FBX / MMD / XPS models, and
    models you add later. With a saved pose picked: **Update ★** overwrites it
@@ -611,11 +622,13 @@ head, neck, chest, back, hip, wrists, feet) → pick the item (**Empty** takes
 it away). A hand closes round what it holds; you can still change the
 fingers (Hands tab, fine joints).
 
-- **Grip an item** with a controller to nudge it (move and turn it).
+- **Grip an item** by the **orange dot** in its middle to nudge it (move and
+  turn it). Only the dot counts, and a joint nearer the controller wins, so
+  items don't get in the way when you pose.
 - **Let go next to a bone** to move it there: any body joint, and on rigged
   models every other bone too (hair, tail, ears: the purple and pink dots).
-  Let go next to another companion to hand it over. Too far from any bone,
-  it goes back.
+  Let go next to another companion to hand it over. Away from every bone, it
+  is put down **in the room** where you let go.
 - **Save pose** keeps which items are where and how they were nudged
   (per pose). A pose with no items saved in it (the built-in ones, older
   ★ poses) leaves what is held alone. A pose with an item on the model's
@@ -624,7 +637,11 @@ fingers (Hands tab, fine joints).
   something up, put it down or pass it to the other hand. The change happens
   half way through the move into the keyframe.
 
-Putting items down in the room (a cup on your real table) isn't built yet.
+**In the room** (a cup on your real table): Items → **Room** → pick an item:
+it appears half a metre in front of you. Grip its orange dot to move it
+anywhere; let go next to a companion's hand or any bone to give it to them.
+**Empty** (with Room picked) clears the room. Room items are saved with the
+room (real size, not tied to anyone).
 
 ### Pose files
 
@@ -676,17 +693,18 @@ Sit & wave, Sit back, Lie down.
 | Trigger at a companion | Nothing special: the ray goes through, the trigger places at the surface behind (select with X / Y or ◀ ▶) |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
 | Grip (hold) on a joint | Hand, foot, elbow, knee, head, chest or hips (whole body) (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
-| Grip (hold) on a held item | Nudge it (move / turn). Let go next to any bone (hair, tail…) or another companion to move it there; too far from one, it goes back |
+| Grip (hold) on an item's orange dot | Nudge it (move / turn). Let go next to any bone (hair, tail…) or another companion to move it there; away from all, it goes down in the room |
 | Thumbstick left/right | Turn the selected companion |
 | Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |
 | X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
-| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* below |
+| Edit mode (menu on Poses / Animate / Hands / Items): X / Y / left trigger | **X** undo the last move · **Y** joint dots on → fine → all → off · **left trigger** anchor / un-anchor the last moved joint |
+| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* above |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
 | Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots, a purple dot on every free bone: hair, skirt, tail…, and pink dots on the bones that skips) → off |
 | Left stick click | Hide / show the wrist panel (and the menu) |
 | Right ray + trigger on the wrist panel | **◀ ▶** pick which companion the controls act on (a yellow ▼ floats over it; numbers over each when there are several). **Poses / Animate / Room / Extras / Outfit / Clothes** open the full menu in the wrist panel's place. **Hide** hides the selected companion (it stays in the room, saved as hidden; selection moves on), **Show all** brings everyone back. **Joints** goes on → fine → all → off. **Hands** turns hand-tracking gestures on / off (off: a pinch only clicks menu buttons; controllers are not affected). **Sound** mutes pose sounds. **Exit MR** goes back to the page |
 | Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |
-| Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. With hand tracking (no controller) the menu floats in front of you instead |
+| Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. Put both controllers down and the wrist panel and menu hide; pick a controller up to get them back |
 | Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |
