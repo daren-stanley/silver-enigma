@@ -20,7 +20,7 @@ const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 const server = await preview({ preview: { port: 4174, strictPort: false }, logLevel: 'silent' });
 const url = server.resolvedUrls.local[0];
-const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader'] });
+const browser = await chromium.launch({ args: ['--use-gl=angle', '--use-angle=swiftshader', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
 const page = await browser.newPage({ viewport: { width: 1000, height: 700 } });
 const errors = [];
 page.on('pageerror', error => errors.push(error.message));
@@ -1091,6 +1091,75 @@ try {
       await step('menu closed: X selects companions again', () => tap('left', 'x-button'), async () => assert.notEqual(await sel(), selBefore));
       await page.evaluate(i => window.mrHouse.companions.select(window.mrHouse.companions.items[i]), selBefore);
       console.log('  ✓ edit mode: Y joint dots, left trigger anchor, X undo');
+    }
+
+    // Left trigger anchors the highlighted joint (menu closed too); an anchored hand stays while its elbow is moved.
+    {
+      await page.evaluate(() => { const { interaction } = window.mrHouse; interaction.setPose('stand'); interaction.setAllMode(false); interaction.setFineMode(false); interaction.showJoints = true; window.mrHouse.menu.close(); });
+      await page.evaluate(() => { const c = xrDevice.controllers.left; c.position.set(-0.3, 0.9, 0.3); c.quaternion.set(-0.7071, 0, 0, 0.7071); });
+      await wait(400);
+      const hand = await jointPos('rHand');
+      await gripAt(hand); // right controller next to the hand: its dot is yellow (not gripped)
+      const highlighted = await page.evaluate(() => window.mrHouse.interaction._highlighted()?.joint);
+      assert.equal(highlighted, 'rHand', 'right controller highlights the right hand');
+      const placeBefore = (await state()).position;
+      await step('left trigger (menu closed) anchors the highlighted right hand', () => tap('left', 'trigger'), async s => {
+        assert.match(s.status, /right hand anchored/);
+        assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.isAnchored('rHand')), true);
+        assert.deepEqual(s.position, placeBefore, 'the companion was not placed somewhere else');
+      });
+      const elbow = await jointPos('rForearm');
+      g = await gripAt(elbow);
+      await step('move the elbow of the anchored hand: the hand stays, the elbow swings', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + [-0.08, 0.06, 0.08][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async () => {
+        assert.ok(dist(await jointPos('rHand'), hand) < 0.03, `anchored hand stayed (${dist(await jointPos('rHand'), hand).toFixed(3)})`);
+        assert.ok(dist(await jointPos('rForearm'), elbow) > 0.03, `elbow moved (${dist(await jointPos('rForearm'), elbow).toFixed(3)})`);
+      });
+      await page.evaluate(() => { const c = window.mrHouse.companions.selected; c.toggleAnchor('rHand'); window.mrHouse.interaction.setPose('stand'); });
+      await page.evaluate(() => xrDevice.controllers.right.position.set(0.3, 0.9, 0.3));
+      await wait(300);
+      console.log('  ✓ left trigger anchors the highlighted joint; anchored hand holds while its elbow moves');
+    }
+
+    // ♪ in the headset: pick a sound already on the device, record one from the mic, or none.
+    {
+      const key = await page.evaluate(async () => {
+        const { interaction, sounds, menu } = window.mrHouse;
+        const first = interaction.savePose();
+        const bytes = new Uint8Array(44 + 800);
+        const v = new DataView(bytes.buffer);
+        const str = (o, t) => [...t].forEach((c, i) => bytes[o + i] = c.charCodeAt(0));
+        str(0, 'RIFF'); v.setUint32(4, 36 + 800, true); str(8, 'WAVE'); str(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+        v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); str(36, 'data'); v.setUint32(40, 800, true);
+        for (let i = 0; i < 800; i++) bytes[44 + i] = 128 + 60 * Math.sin(i / 3);
+        await sounds.attach(first, new File([bytes], 'hello.wav', { type: 'audio/wav' }));
+        const second = interaction.savePose();
+        menu.open('poses', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward());
+        return { first, second };
+      });
+      await step('Poses → ♪ → hello.wav (from another pose) gives this pose the sound', async () => {
+        await page.evaluate(async () => { const { menu } = window.mrHouse; menu._handle('soundpick:open'); menu._handle('sound:hello.wav'); await new Promise(r => setTimeout(r, 200)); });
+      }, async s => {
+        assert.match(s.status, /plays hello\.wav/);
+        assert.equal(await page.evaluate(k => window.mrHouse.customPoses.poses[k].sound, key.second), 'hello.wav');
+      });
+      await step('♪ → ● Record, ■ Stop: the mic recording becomes the sound', async () => {
+        await page.evaluate(() => { const { menu } = window.mrHouse; menu._handle('soundpick:open'); menu._handle('record'); });
+        await page.waitForFunction(() => window.mrHouse.sounds.recording, null, { timeout: 5000 });
+        await wait(1200);
+        await page.evaluate(() => window.mrHouse.menu._handle('record'));
+        await page.waitForFunction(k => /^Recording /.test(window.mrHouse.customPoses.poses[k].sound ?? ''), key.second, { timeout: 5000 });
+        await page.waitForFunction(() => !window.mrHouse.sounds.recording, null, { timeout: 5000 });
+        await wait(300);
+      }, async s => assert.match(s.status, /Recorded/));
+      await step('♪ → No sound', async () => {
+        await page.evaluate(async () => { const { menu } = window.mrHouse; menu._handle('soundpick:open'); menu._handle('sound:-'); await new Promise(r => setTimeout(r, 200)); });
+      }, async () => assert.equal(await page.evaluate(k => window.mrHouse.customPoses.poses[k].sound ?? null, key.second), null));
+      await page.evaluate(k => { const { interaction, menu } = window.mrHouse; for (const key of [k.second, k.first]) { interaction.setPose(key); interaction.deletePose(); } menu.close(); interaction.setPose('stand'); }, key);
+      console.log('  ✓ ♪ in the headset: pick an existing sound, record from the mic, none');
     }
 
     // Seated poses: updating one with legs placed by hand keeps the legs; keyframes without leg angles still sit.

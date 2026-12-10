@@ -186,6 +186,15 @@ For a work session (feedback → change → test → PR → deploy) use the
   clears), grab `{ room: index }`, `_dropRoomItem` onto the nearest spot, companion items let go far from bones go to
   the room. WristHud hidden when no controller (`isController`) is tracked. All in test:xr. Not headset-tested.
   Anchors: no logic bug found; likely cause was the trigger pull moving the gripped joint.
+- PR #22 (v0.6.0, feedback): anchors "didn't work" because `_solvePins` ran before limb swings, so moving the elbow / knee
+  of an anchored hand / foot dragged it away. Now `_pinnedLimbOf(mid)` → `_solvePin(end, poleWorld)` (IK to the pin with the
+  elbow / knee bent towards the controller; `_solveLimb(end, target, poleWorld)`). Left trigger anchors `_highlighted()`
+  (yellow dot: a controller next to a joint, or the right ray on one; menu open or not), else in edit mode `lastJoint`;
+  with nothing highlighted outside edit mode it still places. XRInput: a controller's ray ignores panels riding on it.
+  ♪ in the headset: Poses tab `soundpick:open` → `_soundPicker` (● Record = `sounds.startRecording` MediaRecorder
+  ≤15 s → `Recording hh-mm-ss.webm` attached; existing sounds by name `sounds.library()` / `attachByName`; No sound).
+  `interaction.sounds`, `setPoseSound`, `recordPoseSound`. test:xr launches Chromium with a fake mic. Not headset-tested
+  (Quest Browser mic permission inside an immersive session is unverified).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

@@ -58,6 +58,7 @@ export class Interaction {
     this.undoStack = [];    // states before each move by hand (X in edit mode)
     this.lastJoint = null;  // { companion, joint } last gripped: the left trigger anchors it in edit mode
     this.roomItems = null;  // RoomItems (set by the app): items put down in the room
+    this.sounds = null;     // PoseSounds (set by the app): ♪ in the Poses menu
     this.menu = null;       // FloatingMenu (set by the app): edit mode = open on an EDIT_TABS tab
     this._dirty = false;
     this._sinceSave = 0;
@@ -78,7 +79,8 @@ export class Interaction {
     const left = hand.handedness === 'left';
     const editing = left && this.editing;
     switch (button) {
-      case 'trigger': return editing && !this.grabs.get(hand)?.joint ? this.anchorSelected() : this.trigger(hand);
+      // Left trigger: anchor the highlighted joint (yellow dot), else in edit mode the one last moved; else it places.
+      case 'trigger': return left && !this.grabs.get(hand)?.joint && (editing || this._highlighted()) ? this.anchorSelected() : this.trigger(hand);
       case 'grip': return this.startGrab(hand);
       // Left X / Y: next / previous companion (edit mode: undo / joint dots). Right A / B: next / previous pose.
       case 'primary': return editing ? this.undo() : left ? this.selectStep(1) : this.cyclePose(1);
@@ -95,6 +97,45 @@ export class Interaction {
   get editing() { return !!this.menu?.visible && EDIT_TABS.includes(this.menu.tab) && !this.menu.keyboard; }
 
   _redrawMenu() { if (this.menu?.visible) this.menu.redraw(); }
+
+  // --------------------------------------------------------------- sounds --
+  /** In-headset ♪ for the selected companion's ★ / ▶ pose: a sound already on this device, or none. */
+  async setPoseSound(name) {
+    const companion = this.companions.selected;
+    const key = companion?.poseKey;
+    if (!this.sounds || !companion?.pose?.custom) return this.report('Pick one of your ★ poses or ▶ animations first.');
+    if (name) await this.sounds.attachByName(key, name);
+    else await this.sounds.detach(key);
+    this.companions.changed('pose');
+    this._redrawMenu();
+    this.report(name ? `"${companion.poseLabel}" plays ${name}.` : `"${companion.poseLabel}" has no sound now.`);
+  }
+
+  /** ● Record / ■ Stop: the headset microphone, up to 15 s, becomes the selected ★ / ▶ pose's sound. */
+  async recordPoseSound() {
+    const sounds = this.sounds;
+    const companion = this.companions.selected;
+    const key = companion?.poseKey;
+    if (!sounds?.canRecord) return this.report('This browser can\'t record sound.');
+    if (sounds.recording) { this.report('Saving the recording…'); return sounds.stopRecording(); }
+    if (!companion?.pose?.custom) return this.report('Pick one of your ★ poses or ▶ animations first.');
+    const label = companion.poseLabel;
+    sounds.onRecordingDone = file => {
+      this.companions.changed('pose');
+      this._redrawMenu();
+      this.report(file ? `Recorded: "${label}" plays it now.` : 'Nothing was recorded.');
+    };
+    try {
+      const done = sounds.startRecording(key);
+      this.report('Recording… speak now (up to 15 s). ■ Stop when done.');
+      this._redrawMenu();
+      this._recordTick ??= setInterval(() => { if (sounds.recording) this._redrawMenu(); }, 500);
+      await done;
+    } catch (error) {
+      this.report(`Couldn't record: ${error.message}. Allow the microphone for this site in the browser settings.`);
+    }
+    this._redrawMenu();
+  }
 
   // ----------------------------------------------------------------- undo --
   /** Remember how everyone (and the room's items) is now, before a move by hand. */
@@ -357,7 +398,7 @@ export class Interaction {
         for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
         this.companions.changed('pose');
-        return this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'play')} (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
+        return this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'play')} (Poses menu, A/B). Give it a sound with ♪ in the Poses menu.`);
       }
       case 'clear':
         this.anim = { frames: [], index: -1, playing: false };
@@ -422,7 +463,7 @@ export class Interaction {
     const key = this.customPoses.add(this._ownedBy(companion.capturePose(), companion));
     companion.setPose(key, true);
     this.companions.changed('pose');
-    this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'use')} (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
+    this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'use')} (Poses menu, A/B). Give it a sound with ♪ in the Poses menu.`);
     return key;
   }
 
@@ -681,9 +722,24 @@ export class Interaction {
    */
   anchorSelected() {
     const held = [...this.grabs.values()].find(grab => grab.joint && grab.companion === this.companions.selected);
-    const pick = held ?? (this.lastJoint && this.companions.items.includes(this.lastJoint.companion) && !this.lastJoint.companion.hidden ? this.lastJoint : null);
-    if (!pick) return this.report('Grip a hand, foot or the hips first (it becomes the selected joint), then the left trigger anchors it.');
+    const last = this.lastJoint && this.companions.items.includes(this.lastJoint.companion) && !this.lastJoint.companion.hidden ? this.lastJoint : null;
+    const pick = held ?? this._highlighted() ?? last;
+    if (!pick) return this.report('Point at a hand, foot or the hips (yellow dot), or move one first; then the left trigger anchors it.');
     return this.toggleAnchor(pick.companion, pick.joint);
+  }
+
+  /** The joint a controller is highlighting (yellow dot: grip would take it): { companion, joint }, right controller first. */
+  _highlighted() {
+    if (!this.showJoints) return null;
+    const hands = this.input.hands.filter(hand => hand.source && !hand.ui && !this.grabs.has(hand) && this.input.acceptsWorld(hand))
+      .sort((a, b) => (b.handedness === 'right') - (a.handedness === 'right'));
+    for (const hand of hands) {
+      if (this.findItem(hand)) continue; // grip would take an item there
+      const found = this.findGrabJoint(hand);
+      // A dot the controller is next to; a dot the right ray points at counts too (the left ray is for placing).
+      if (found?.companion && !found.companion.hidden && (!found.ray || hand.handedness === 'right')) return { companion: found.companion, joint: found.joint };
+    }
+    return null;
   }
 
   /** Anchor / un-anchor a joint (left trigger in edit mode, or grip it and pull the trigger). */
