@@ -1,5 +1,8 @@
 import * as THREE from 'three';
 import { FINE_LABELS, HAND_SHAPES, FINGERS } from './fineBones.js';
+import { ItemRig, SPOTS } from '../../items/ItemRig.js';
+
+const cloneItems = items => Object.fromEntries(Object.entries(items ?? {}).filter(([, e]) => e?.id).map(([spot, e]) => [spot, structuredClone(e)]));
 
 /**
  * Procedural wireframe humanoid companion.
@@ -149,6 +152,10 @@ export class WireframeHumanoid {
     this._accessoryObjects = {};
     this._buildOutfitZones();
 
+    this.items = {};          // spot -> { id, at, turn }: items held or worn (see ItemRig)
+    this._itemsByHand = false; // items changed by hand since the pose started (beats an animation's keyframes)
+    this.itemRig = new ItemRig(this);
+
     this.poseKey = null;
     this.setPose(options.pose ?? this.manifest.defaultPose ?? this.poseOrder[0], true);
   }
@@ -268,6 +275,7 @@ export class WireframeHumanoid {
     this._preview = null;
     this.poseKey = key;
     this._poseStart = this._clock;
+    this._takeItems(this.poses[key]);
     this._applyPoseTargets(this._clock);
     if (immediate) this._snapToTargets();
     return key;
@@ -283,6 +291,7 @@ export class WireframeHumanoid {
   /** Show a pose that isn't in the library (an animation being made); null goes back. */
   previewPose(pose) {
     this._preview = pose;
+    this._takeItems(pose);
     this._held = {};
     this._heldOffset = null;
     this._heldFine = {};
@@ -478,6 +487,7 @@ export class WireframeHumanoid {
     if (Object.keys(fine).length) pose.fine = fine;
     const extra = this._captureExtra?.();
     if (extra) pose.extra = extra;
+    pose.items = cloneItems(this.currentItems()); // empty too: the pose then puts its items down
     return pose;
   }
 
@@ -498,6 +508,13 @@ export class WireframeHumanoid {
         values[key] = Array.from({ length: n }, (_, i) => (va?.[i] ?? 0) + ((vb?.[i] ?? 0) - (va?.[i] ?? 0)) * t);
       }
     } else values = { ...pose.fine };
+    // A hand holding something closes round it (unless the pose or you set those fingers).
+    const items = this.currentItems();
+    for (const spot of ['lHand', 'rHand']) {
+      const grip = items[spot]?.id && ItemRig.library?.grip(items[spot].id);
+      if (!grip) continue;
+      for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
+    }
     return Object.assign(values, this._heldFine);
   }
 
@@ -884,6 +901,7 @@ export class WireframeHumanoid {
     if (viewerPosition && this.lookAtUser && !this._held.neck) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
     this._updateAccessories(this._clock);
+    this.itemRig.sync(this.currentItems());
     if (this.selected) {
       const pulse = 0.55 + 0.45 * Math.sin(this._clock * 5);
       this.lineMaterial.color.copy(this.color).lerp(this.highlightColor, pulse * 0.6);
@@ -1052,6 +1070,74 @@ export class WireframeHumanoid {
     for (const [id, worn] of Object.entries(style?.garments ?? {})) this.setGarment(id, worn);
   }
 
+  // ---------------------------------------------------------------- items --
+  /** The node items at a body joint ride on (GlbHumanoid: an anchor on the model's bone). */
+  itemAnchor(joint) { return this.joints[joint] ?? null; }
+
+  /** A pose that lists items brings them; one that doesn't leaves what is held. */
+  _takeItems(pose) {
+    this._itemsByHand = false;
+    if (pose?.items) this.items = cloneItems(pose.items);
+  }
+
+  /**
+   * What is held now: the animation's keyframe (an item can change hands or
+   * be put down part way through), unless changed by hand since it started.
+   */
+  currentItems() {
+    const pose = this.pose;
+    if (this._itemsByHand || !pose?.frames?.some(frame => frame.items)) return this.items;
+    const { a, b, t } = this._frameBlend(pose, this._clock);
+    return (t >= 0.5 ? b : a).items ?? this.items;
+  }
+
+  /** Change items by hand (kept until a pose with its own items is taken). */
+  _editItems() {
+    if (!this._itemsByHand) this.items = cloneItems(this.currentItems());
+    this._itemsByHand = true;
+    return this.items;
+  }
+
+  /** Put an item (id) at a spot, or take it away (null). */
+  setItem(spot, id) {
+    const items = this._editItems();
+    if (id) items[spot] = { id };
+    else delete items[spot];
+    // A hand starts from the item's grip again (fingers you'd set stay with the old item).
+    const side = SPOTS[spot]?.hand;
+    if (side) for (const finger of FINGERS) delete this._heldFine[`${side}${finger}`];
+  }
+
+  /** Nudge (at / turn) an item where it is. */
+  setItemPlace(spot, entry) {
+    const items = this._editItems();
+    if (!items[spot] || !entry) return;
+    items[spot] = { id: items[spot].id, ...entry };
+  }
+
+  /** Move an item to another spot (one swaps with what was there), placed as entry says. */
+  moveItem(from, to, entry) {
+    const items = this._editItems();
+    const moving = items[from];
+    if (!moving) return;
+    const there = items[to];
+    delete items[from];
+    if (there && from !== to) items[from] = { id: there.id };
+    items[to] = { id: moving.id, ...entry };
+    for (const spot of [from, to]) {
+      const side = SPOTS[spot]?.hand;
+      if (side) for (const finger of FINGERS) delete this._heldFine[`${side}${finger}`];
+    }
+  }
+
+  clearItems() { this._editItems(); this.items = {}; }
+
+  /** Restore from a saved layout. */
+  setItems(items, byHand = false) {
+    this.items = cloneItems(items);
+    this._itemsByHand = !!byHand;
+  }
+
   serialize() {
     return {
       packageId: this.packageId,
@@ -1063,12 +1149,15 @@ export class WireframeHumanoid {
       ...(this._anchorsChanged ? { anchors: [...this.anchors] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(Object.keys(this._heldExtra).length ? { extra: structuredClone(this._heldExtra) } : {}),
+      ...(Object.keys(this.items).length ? { items: cloneItems(this.items) } : {}),
+      ...(this._itemsByHand ? { itemsHand: true } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),
       style: structuredClone(this.style)
     };
   }
 
   dispose() {
+    this.itemRig.dispose(); // item meshes are shared with the item library: not disposed
     disposeObject(this.root);
   }
 }

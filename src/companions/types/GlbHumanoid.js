@@ -358,6 +358,26 @@ export class GlbHumanoid extends WireframeHumanoid {
     return this._tuneSlot(slot, { parent: this._anchors[slot], center: new THREE.Vector3(...base.center), radius: base.radius });
   }
 
+  /** Items at a body joint ride on an anchor at the model's bone (oriented like the figure, no scale). */
+  itemAnchor(joint) {
+    if (!this.bones[joint]) return null;
+    const key = `item:${joint}`;
+    if (!this._anchors[key]) {
+      const anchor = new THREE.Group();
+      anchor.name = key;
+      anchor.matrixAutoUpdate = false;
+      anchor.userData.joint = joint;
+      this.root.add(anchor);
+      this._anchors[key] = anchor;
+      this._updateAnchors();
+    }
+    return this._anchors[key];
+  }
+
+  /** The model's other bones (hair, tail, helpers: the purple and pink dots) for items: by name. */
+  boneNode(name) { return this._extraBones?.get(name)?.bone ?? null; }
+  itemBoneNames() { return [...(this._extraBones?.keys() ?? [])]; }
+
   _updateAnchors() {
     const q = new THREE.Quaternion();
     const p = new THREE.Vector3();

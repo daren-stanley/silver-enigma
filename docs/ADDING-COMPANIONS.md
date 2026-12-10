@@ -595,6 +595,37 @@ in the Poses tab.
 In a pose file an animation is a pose with `"frames"`: a list of
 `{ "joints": {...}, "offset": [x, y, z], "blend": seconds, "hold": seconds }`.
 
+### Items to hold or wear (Items tab, My items)
+
+A shared shelf of items every companion can use. Built in: phone, mug,
+coffee cup, book, umbrella. Add your own on the 2D page under **My items**:
+the same files as characters (.glb, .vrm, .fbx, .pmx/.pmd, .xps, or a
+.zip / .7z / .rar with one; from an archive with several models the biggest
+is used). They stay in this browser on the headset, never in the repo. Files
+in centimetres or millimetres are scaled to metres; items are real size and
+scale with each companion's height. Pick how a hand grips each one (wrap,
+hook, flat, fist, pinch).
+
+In the headset: wrist menu → **Items** → pick where (left / right hand,
+head, neck, chest, back, hip, wrists, feet) → pick the item (**Empty** takes
+it away). A hand closes round what it holds; you can still change the
+fingers (Hands tab, fine joints).
+
+- **Grip an item** with a controller to nudge it (move and turn it).
+- **Let go next to a bone** to move it there: any body joint, and on rigged
+  models every other bone too (hair, tail, ears: the purple and pink dots).
+  Let go next to another companion to hand it over. Too far from any bone,
+  it goes back.
+- **Save pose** keeps which items are where and how they were nudged
+  (per pose). A pose with no items saved in it (the built-in ones, older
+  ★ poses) leaves what is held alone. A pose with an item on the model's
+  own bone is kept for that character only, like moved hair.
+- **Animations**: each keyframe keeps its items, so a companion can pick
+  something up, put it down or pass it to the other hand. The change happens
+  half way through the move into the keyframe.
+
+Putting items down in the room (a cup on your real table) isn't built yet.
+
 ### Pose files
 
 A pose lists joint angles in degrees as `[x, y, z]`:
@@ -621,6 +652,9 @@ A pose lists joint angles in degrees as `[x, y, z]`:
   - `"animate"` loops a joint movement (`axis`, `amplitude` in degrees, `speed`)
   - `"fixedLegs": true` (seated poses) keeps the leg angles as written instead of fitting them to the seat
   - `"offset": [x, y, z]` shifts the whole body from its anchor (in body heights / 1.75 m; x = its left, z = forward)
+  - `"items": { "rHand": { "id": "mug", "at": [0, 0.02, 0], "turn": [0, 90, 0] } }` puts items on spots
+    (`lHand`, `rHand`, `head`, `neck`, `chest`, `back`, `hips`, `lUpperArm`, `lForearm` (wrist), `lThigh`, `lShin` (ankle), `lFoot`, and the `r…` ones,
+    or `x:<bone name>` for a model's own bone); `at` metres for a 1.65 m person, `turn` degrees; `{}` = empty hands
 
 Put a pose in a companion's manifest to give it to that companion only. To give it
 to every companion, add it to `public/companions/poses/humanoid.json` and add its
@@ -642,6 +676,7 @@ Sit & wave, Sit back, Lie down.
 | Trigger at a companion | Nothing special: the ray goes through, the trigger places at the surface behind (select with X / Y or ◀ ▶) |
 | Grip (hold) at a companion | Carry it. Stick up/down pushes/pulls, left/right turns. Release to drop |
 | Grip (hold) on a joint | Hand, foot, elbow, knee, head, chest or hips (whole body) (controller next to it, or the ray on it; dots show them; stick pushes/pulls when using the ray). Moves it like a person; turning the controller turns a hand, foot or head. It stays when you let go and is saved with the room; a pose change resets it. Poses menu → Save pose keeps it for every companion |
+| Grip (hold) on a held item | Nudge it (move / turn). Let go next to any bone (hair, tail…) or another companion to move it there; too far from one, it goes back |
 | Thumbstick left/right | Turn the selected companion |
 | Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |

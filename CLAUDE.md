@@ -163,6 +163,18 @@ For a work session (feedback → change → test → PR → deploy) use the
   Lazy My models: `library.pending` (addPending / loadPending / unload); start loads only layout + `autoload`
   (storage) ids; `pkg.loadMs` → storage `loadTimes`; greyed `.card.unloaded`, Room tab lists pending, edit
   dialog: Load when the app opens / Unload. All in test:xr. Not headset-tested.
+- PR #20 (v0.4.0, items): `src/items/ItemLibrary.js` (built-ins phone/mug/cup/book/umbrella built in code; uploads in IndexedDB
+  store `items` (DB v3, `ItemStore`) loaded with `loadModelFile`, so every character format; `normalise` = metres (cm/mm ÷), centred;
+  `GRIPS` finger shapes per item) and `src/items/ItemRig.js` (`SPOTS` = body joints, hands palm-framed (item +Y along the thumb, +Z out of
+  the palm), others figure-framed; `x:<bone>` = GLB purple/pink bones via `boneNode`/`itemBoneNames`; GLB anchors `itemAnchor(joint)` =
+  `_anchors['item:joint']`). Companion `items` {spot: {id, at, turn}} (at = metres for 1.65 m person, turn = YXZ deg), `_itemsByHand`;
+  `currentItems()` = animation keyframe's items (switch at t ≥ 0.5) unless changed by hand; a pose/frame with `items` sets them, one
+  without keeps them; capturePose always writes `items`. Hands holding an item default their fingers to its grip (`fineValues`).
+  Interaction: `setItem`, `clearItems`, grip on an item (`startItemGrab`, box within 4 cm, beats joints unless a joint is nearer) nudges
+  it; release `_dropItem` → nearest spot/bone on any companion within 15 cm (must beat its own spot by 5 cm) moves / swaps / hands over,
+  too far (> 30 cm from its spot) reverts. Poses with an `x:` item are `only` this character. Menu tab Items (8 tabs now, `TAB_W`);
+  2D "My items" (#my-items: rename, grip, delete). Layout `items` + `itemsHand`; swap carries items. All in test:xr. Not headset-tested.
+  Not built: putting items down in the room.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

@@ -879,6 +879,149 @@ try {
     console.log('  ✓ My poses: sound added / removed, renamed');
   }
 
+  // Items: on hands and any other bone; nudge by grip; let go by a bone to move it; saved per pose and in keyframes.
+  {
+    await page.click('#enter-ar');
+    await page.waitForFunction(() => window.mrHouse.runtime.presenting);
+    await wait(500);
+    await page.evaluate(() => {
+      const { companions, interaction } = window.mrHouse;
+      companions.select(companions.items.find(c => c.packageId === 'local-clothes-test'));
+      interaction.setAllMode?.(false); interaction.setFineMode?.(false);
+      interaction.setPose('stand');
+    });
+    const items = () => page.evaluate(() => structuredClone(window.mrHouse.companions.selected.currentItems()));
+    const itemWorld = spot => page.evaluate(sp => {
+      const g = window.mrHouse.companions.selected.itemRig.objectAt(sp);
+      return g ? g.getWorldPosition(g.position.clone()).toArray() : null;
+    }, spot);
+    const loaded = spot => page.waitForFunction(sp => window.mrHouse.companions.selected.itemRig.objectAt(sp), spot, { timeout: 10000 });
+    const boneWorld = name => page.evaluate(n => window.mrHouse.companions.selected.model.getObjectByName(n).getWorldPosition(new (window.mrHouse.runtime.scene.position.constructor)()).toArray(), name);
+
+    await step('Items tab: mug in the right hand', async () => {
+      await page.evaluate(() => { const { menu } = window.mrHouse; menu.open('items', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward()); menu._handle('spot:rHand'); menu._handle('item:mug'); });
+      await loaded('rHand');
+    }, async s => {
+      assert.match(s.status, /Mug on the right hand/);
+      assert.deepEqual(await items(), { rHand: { id: 'mug' } });
+      const hand = await page.evaluate(() => window.mrHouse.companions.selected.bones.rHand.getWorldPosition(window.mrHouse.runtime.scene.position.clone()).toArray());
+      const at = await itemWorld('rHand');
+      assert.ok(dist(at, hand) < 0.15, `mug in the hand (${dist(at, hand).toFixed(3)} m from the wrist)`);
+      const fine = await page.evaluate(() => window.mrHouse.companions.selected.fineValues());
+      assert.ok(fine.rIndex?.[0] > 0.8 && !fine.lIndex, 'right fingers hook round the handle, left hand untouched');
+    });
+    await step('Items tab: coffee cup on the head (any body spot)', async () => {
+      await page.evaluate(() => { const { menu } = window.mrHouse; menu._handle('spot:head'); menu._handle('item:cup'); });
+      await loaded('head');
+    }, async () => {
+      const head = await jointPos('head');
+      assert.ok(dist(await itemWorld('head'), head) < 0.2, 'cup sits on the head');
+    });
+
+    // Nudge: grip the mug and move it a little; it stays in the hand, shifted.
+    const mugCentre = () => page.evaluate(() => {
+      const g = window.mrHouse.companions.selected.itemRig.objectAt('rHand');
+      const box = new (window.mrHouse.runtime.scene.position.constructor)();
+      g.updateWorldMatrix(true, true);
+      return g.children[0].getWorldPosition(box).toArray();
+    });
+    {
+      const before = await itemWorld('rHand');
+      const g = await gripAt(await mugCentre());
+      await step('grip the mug and nudge it 4 cm', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        assert.match((await state()).status, /Moving .*Mug/);
+        await moveTo(g.map((v, i) => v + [0, 0.04, 0][i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /Mug stays there/);
+        const now = await items();
+        assert.ok(now.rHand?.at, 'nudge kept as "at"');
+        const after = await itemWorld('rHand');
+        assert.ok(Math.abs(after[1] - before[1] - 0.04) < 0.015, `moved up with the controller (${(after[1] - before[1]).toFixed(3)} m)`);
+      });
+    }
+    // Let go next to a hair bone: it moves there (any bone).
+    {
+      const origin = await itemWorld('rHand');
+      const hair = await boneWorld('J_Sec_Hair1_01');
+      const g = await gripAt(await mugCentre());
+      await step('carry the mug to the ponytail and let go: it hangs on that bone', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g.map((v, i) => v + hair[i] - origin[i]));
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /Mug now on "J_Sec_Hair1_01" bone/);
+        const now = await items();
+        assert.ok(!now.rHand && now['x:J_Sec_Hair1_01']?.id === 'mug', `moved: ${JSON.stringify(now)}`);
+        assert.ok(dist(await itemWorld('x:J_Sec_Hair1_01'), hair) < 0.05, 'it stayed where it was let go');
+      });
+      const fine = await page.evaluate(() => window.mrHouse.companions.selected.fineValues());
+      assert.ok(!fine.rIndex, 'the empty hand lets go');
+    }
+    // Saved per pose; poses without items keep what is held; a pose with an own-bone item is this character's only.
+    const key = await page.evaluate(() => window.mrHouse.interaction.savePose());
+    const pose = await page.evaluate(k => window.mrHouse.customPoses.poses[k], key);
+    assert.deepEqual(Object.keys(pose.items).sort(), ['head', 'x:J_Sec_Hair1_01'], 'pose keeps its items and where');
+    assert.ok(pose.items['x:J_Sec_Hair1_01'].at, 'and the nudge (per pose)');
+    assert.equal(pose.only, 'local-clothes-test', 'an item on the model\'s own bone keeps the pose for this character');
+    await page.evaluate(() => { window.mrHouse.interaction.clearItems(); window.mrHouse.interaction.setPose('stand'); });
+    assert.deepEqual(await items(), {}, 'put all down; a pose without items keeps empty hands');
+    await page.evaluate(k => window.mrHouse.interaction.setPose(k), key);
+    assert.deepEqual(Object.keys(await items()).sort(), ['head', 'x:J_Sec_Hair1_01'], 'the saved pose brings its items back');
+    let layout = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+    assert.ok(layout.companions[layout.selected].items?.head, 'items saved with the room');
+    console.log('  ✓ items saved per pose (with the nudge), own-bone pose for this character only, saved with the room');
+
+    // Keyframes: the phone passes from the right hand to the left.
+    await page.evaluate(async () => {
+      const { interaction } = window.mrHouse;
+      interaction.clearItems();
+      interaction.setItem('rHand', 'phone');
+      interaction.animation('add');
+      interaction.setItem('rHand', null);
+      interaction.setItem('lHand', 'phone');
+      interaction.animation('add');
+      interaction.animation('save');
+    });
+    const anim = await page.evaluate(() => { const c = window.mrHouse.companions.selected; return { key: c.poseKey, frames: c.pose.frames.map(f => f.items) }; });
+    assert.deepEqual(anim.frames, [{ rHand: { id: 'phone' } }, { lHand: { id: 'phone' } }], 'each keyframe keeps its items');
+    await page.evaluate(k => {
+      const { customPoses, interaction } = window.mrHouse;
+      const p = customPoses.poses[k];
+      customPoses.update(k, { ...p, frames: p.frames.map(f => ({ ...f, blend: 0.3, hold: 0.4 })) });
+      interaction.setPose(k);
+    }, anim.key);
+    const seen = new Set();
+    for (let i = 0; i < 16; i++) { seen.add(Object.keys(await items()).join()); await wait(100); }
+    assert.ok(seen.has('rHand') && seen.has('lHand'), `the phone changes hands as it plays (${[...seen]})`);
+    console.log('  ✓ keyframes: an item passes from hand to hand');
+
+    // My items: add a file on the 2D page, then hold it; the wireframe companion holds things too.
+    await page.evaluate(() => window.mrHouse.runtime.exitAR());
+    await page.waitForFunction(() => !window.mrHouse.runtime.presenting);
+    await page.evaluate(() => { document.querySelector('#my-items-section').open = true; });
+    await page.setInputFiles('#item-file', { name: 'prop_lamp.glb', mimeType: 'application/octet-stream', buffer: Buffer.from(glb) });
+    await page.evaluate(() => { document.querySelector('#status').textContent = ''; });
+    await page.click('#add-item');
+    await page.waitForFunction(() => /^Added "|^Couldn't/.test(document.querySelector('#status').textContent), null, { timeout: 20000 });
+    assert.match((await state()).status, /^Added "prop_lamp"/);
+    assert.equal(await page.locator('#my-items .my-item').count(), 1, 'listed under My items');
+    const upId = await page.evaluate(() => window.mrHouse.items.uploads[0].id);
+    await page.evaluate(id => { window.mrHouse.interaction.setPose('stand'); window.mrHouse.interaction.setItem('rHand', id); }, upId);
+    await loaded('rHand');
+    const size = await page.evaluate(() => {
+      const g = window.mrHouse.companions.selected.itemRig.objectAt('rHand');
+      return g.children[0].userData.size;
+    });
+    assert.ok(size && size[1] > 0.5 && size[1] < 3, `uploaded item kept in metres (${size?.map(v => v.toFixed(2))})`);
+    await page.selectOption('#my-items .my-item .item-grip', 'fist');
+    await page.waitForFunction(() => window.mrHouse.items.uploads[0].grip === 'fist');
+    await page.evaluate(() => { const { companions, interaction } = window.mrHouse; companions.select(companions.items.find(c => !c.model)); interaction.setItem('rHand', 'umbrella'); });
+    await loaded('rHand');
+    console.log('  ✓ My items: uploaded file held (metres kept), grip picked; wireframe companion holds the umbrella');
+  }
+
   // My models with the Name left blank: the name inside the file (VRM meta), else the file name.
   {
     const withVrmName = (bytes, name) => {
