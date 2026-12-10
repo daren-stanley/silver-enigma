@@ -470,15 +470,23 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
    joint along (its dot turns yellow), and never carries the whole companion off.
 
    **Anchors** (for walking, kneeling, a hand on a table…): hold the right
-   controller next to a hand, foot or the hips (its dot turns yellow) and pull
+   controller next to any joint dot (it turns yellow) and pull
    the **left trigger** to anchor it; again to free it. Nothing needs gripping,
    so nothing moves by accident. With no dot highlighted and the menu open on
    Poses / Animate / Hands / Items, the left trigger anchors the joint you last
    moved. (Grip a joint + trigger on the same controller still works too.)
-   Anchored joints get a **blue ring**. Hips, hands and feet can be anchored.
+   With joints shown, the dot a controller is next to (or holding) gets a
+   **name tag** (on rigged models with the model's own bone name too).
+   Anchored joints get a **blue ring**. Every white (body) dot can be anchored:
+   hips, chest, head, elbows, knees, hands and feet (not fingers or extra bones).
    - Move the **elbow or knee** of an anchored hand / foot and the hand / foot
      stays put while the elbow / knee swings round it (a hand on a table, a
-     foot on the floor).
+     foot on the floor). The knee keeps the bend you gave it while you move
+     other joints (it no longer snaps back to straight ahead).
+   - An anchored **elbow or knee** stays where it is: the upper arm / thigh turns
+     to keep it there, and dragging its hand / foot swings the forearm / shin
+     round it. An anchored **head** or **chest** stays put (neck / spine bend)
+     while you move the hips.
    - An anchored **hand or foot** stays where it is in the room while you move
      other joints: anchor the left foot, grab the hips and move them, and the
      left leg bends to keep the foot planted.
@@ -605,7 +613,7 @@ audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). A still pose plays it once
 when a companion takes the pose; an animation plays it each time it loops back
 to keyframe 1. The sound comes from the companion's head. **✕♪** removes it.
 Sound files stay in this browser on this device (IndexedDB), like My models.
-Wrist panel → **Sound: off** mutes all pose sounds. Poses with a sound show ♪
+Pose sounds only play in mixed reality (the 2D page stays quiet). Wrist panel → **Sound: off** mutes all pose sounds. Poses with a sound show ♪
 in the Poses tab.
 
 In a pose file an animation is a pose with `"frames"`: a list of
@@ -703,9 +711,9 @@ Sit & wave, Sit back, Lie down.
 | Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |
 | X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
-| Left trigger with a yellow (highlighted) dot | Anchor / un-anchor that joint (hips, hands, feet). No dot highlighted: places as usual |
+| Left trigger with a yellow (highlighted) dot | Anchor / un-anchor that joint (any body joint). No dot highlighted: places as usual |
 | Edit mode (menu on Poses / Animate / Hands / Items): X / Y / left trigger | **X** undo the last move · **Y** joint dots on → fine → all → off · **left trigger** anchor / un-anchor the highlighted joint, else the last moved one |
-| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **hips, hands and feet**. Anchored joints have a blue ring. See *Anchors* above |
+| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **any body joint**. Anchored joints have a blue ring. See *Anchors* above |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
 | Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots, a purple dot on every free bone: hair, skirt, tail…, and pink dots on the bones that skips) → off |

@@ -724,7 +724,7 @@ export class Interaction {
     const held = [...this.grabs.values()].find(grab => grab.joint && grab.companion === this.companions.selected);
     const last = this.lastJoint && this.companions.items.includes(this.lastJoint.companion) && !this.lastJoint.companion.hidden ? this.lastJoint : null;
     const pick = held ?? this._highlighted() ?? last;
-    if (!pick) return this.report('Point at a hand, foot or the hips (yellow dot), or move one first; then the left trigger anchors it.');
+    if (!pick) return this.report('Point at a joint (yellow dot), or move one first; then the left trigger anchors it.');
     return this.toggleAnchor(pick.companion, pick.joint);
   }
 
@@ -745,10 +745,10 @@ export class Interaction {
   /** Anchor / un-anchor a joint (left trigger in edit mode, or grip it and pull the trigger). */
   toggleAnchor(companion, joint) {
     const label = companion.constructor.limbLabel(joint);
-    if (!companion.constructor.canAnchor?.(joint)) return this.report(`Only the hips, hands and feet can be anchored. The selected joint is the ${label}: grip a hand, foot or the hips first.`);
+    if (!companion.constructor.canAnchor?.(joint)) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
     this._remember();
     const on = companion.toggleAnchor?.(joint);
-    if (on === null || on === undefined) return this.report(`Only the hips, hands and feet can be anchored (not the ${label}).`);
+    if (on === null || on === undefined) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
     this.companions.changed('anchor');
     this._redrawMenu();
     const what = joint === 'hips' ? 'hips' : label;
@@ -989,8 +989,86 @@ export class Interaction {
     this._haloMaterial = new THREE.MeshBasicMaterial({ color: '#3b82f6', transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
     this._halos = [];
     this._dots = [];
+    this._labels = [];          // name tags over the yellow (hovered / held) dots, one per controller
+    this._labelTextures = new Map();
     this.markers.renderOrder = 999;
   }
+
+  /** What a hovered dot is called: "left knee · LeftLeg" (model bone name on rigged models), "(anchored)" if so. */
+  jointLabel(companion, joint) {
+    let text = companion.constructor.limbLabel(joint);
+    const bone = !joint.startsWith('x:') && companion.bones?.[joint === 'chest' ? 'spine' : joint]?.name;
+    if (bone && bone.toLowerCase() !== text.toLowerCase()) text += ` · ${bone}`;
+    if (companion.isAnchored?.(joint)) text += ' (anchored)';
+    return text;
+  }
+
+  _labelTexture(text) {
+    let texture = this._labelTextures.get(text);
+    if (texture) return texture;
+    if (this._labelTextures.size > 64) { for (const t of this._labelTextures.values()) t.dispose(); this._labelTextures.clear(); }
+    const canvas = document.createElement('canvas');
+    canvas.width = 768;
+    canvas.height = 96;
+    const ctx = canvas.getContext('2d');
+    ctx.font = '600 52px system-ui, sans-serif';
+    const width = Math.min(760, ctx.measureText(text).width + 40);
+    ctx.fillStyle = 'rgba(11,16,32,0.82)';
+    ctx.beginPath();
+    ctx.roundRect?.((768 - width) / 2, 8, width, 80, 24);
+    if (!ctx.roundRect) ctx.rect((768 - width) / 2, 8, width, 80);
+    ctx.fill();
+    ctx.fillStyle = '#fde047';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(text, 384, 50, 740);
+    texture = new THREE.CanvasTexture(canvas);
+    texture.colorSpace = THREE.SRGBColorSpace;
+    this._labelTextures.set(text, texture);
+    return texture;
+  }
+
+  /** Name tags over the joints the controllers are next to / pointing at / holding. */
+  _drawLabels(entries) {
+    const p = new THREE.Vector3();
+    const seen = new Set();
+    let n = 0;
+    for (const { companion, joint } of entries) {
+      const key = `${companion.instanceId}|${joint}`;
+      if (!companion || companion.hidden || seen.has(key)) continue;
+      seen.add(key);
+      let sprite = this._labels[n];
+      if (!sprite) {
+        sprite = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
+        sprite.renderOrder = 1000;
+        sprite.scale.set(0.32, 0.04, 1);
+        this.markers.add(sprite);
+        this._labels[n] = sprite;
+      }
+      const text = this.jointLabel(companion, joint);
+      sprite.material.map = this._labelTexture(text);
+      sprite.userData.text = text;
+      sprite.position.copy(companion.grabJointWorld(joint, p)).y += 0.045;
+      sprite.visible = true;
+      n++;
+    }
+    for (; n < this._labels.length; n++) this._labels[n].visible = false;
+  }
+
+  /** The joints the controllers highlight (yellow) or hold: [{ companion, joint }]. */
+  _hoveredJoints() {
+    const out = [];
+    for (const hand of this.input.hands) {
+      if (!hand.source || hand.ui || !this.input.acceptsWorld(hand)) continue;
+      const grab = this.grabs.get(hand);
+      const found = grab ? (grab.joint ? grab : null) : this.findGrabJoint(hand);
+      if (found?.companion && found.joint) out.push({ companion: found.companion, joint: found.joint });
+    }
+    return out;
+  }
+
+  /** Text of the name tags shown now (tests). */
+  get jointLabels() { return (this._labels ?? []).filter(sprite => sprite.visible).map(sprite => sprite.userData.text); }
 
   /** Blue ring (a see-through ball) round an anchored joint. */
   _halo(i) {
@@ -1016,7 +1094,8 @@ export class Interaction {
   _updateJointMarkers() {
     if (!this.markers) return;
     if (!this.showJoints || this.fine) for (const halo of this._halos) halo.visible = false;
-    if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; return; }
+    if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; this._drawLabels([]); return; }
+    this._drawLabels(this._hoveredJoints());
     const shown = new Map(); // companion -> joints to highlight (held or about to be gripped, one per controller)
     const p = new THREE.Vector3();
     if (this.fine) return this._updateFineMarkers(p);

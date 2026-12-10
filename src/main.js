@@ -70,6 +70,7 @@ const settings = storage.get('settings') ?? {};
 interaction.showJoints = settings.joints !== false;
 input.handGestures = settings.hands !== false;
 sounds.muted = settings.sound === false;
+sounds.active = () => runtime.presenting; // pose sounds only in MR
 const saveSetting = (key, value) => storage.set('settings', { ...storage.get('settings'), [key]: value });
 function openMenu(tab) {
   menu.open(tab, runtime.getViewerPosition().clone(), runtime.getViewerForward());
@@ -809,6 +810,7 @@ runtime.onSessionStart(session => {
 });
 runtime.onSessionEnd(() => {
   menu.close();
+  for (const item of companions.items) sounds.stop(item);
   input.detachSession();
   preview.setActive(true);
   ui.enter.disabled = false;

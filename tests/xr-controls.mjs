@@ -868,10 +868,18 @@ try {
       window.mrHouse.sounds.plays = 0;
       interaction.setPose(k);
     }, animKey);
+    await wait(1300);
+    assert.equal(await page.evaluate(() => window.mrHouse.sounds.plays), 0, 'pose sounds stay quiet outside MR');
+    console.log('  ✓ pose sounds muted on the 2D page (not in MR)');
+    await page.click('#enter-ar');
+    await page.waitForFunction(() => window.mrHouse.runtime.presenting);
+    await page.evaluate(k => { const { interaction, sounds } = window.mrHouse; interaction.setPose('stand'); sounds.plays = 0; interaction.setPose(k); }, animKey);
     await wait(2300);
     const plays = await page.evaluate(() => window.mrHouse.sounds.plays);
     assert.ok(plays >= 2 && plays <= 4, `sound played at the start and each loop (${plays}×)`);
     console.log(`  ✓ pose sound plays once per loop (${plays}× in 2.3 s of a 1 s loop)`);
+    await page.evaluate(() => window.mrHouse.runtime.exitAR());
+    await page.waitForFunction(() => !window.mrHouse.runtime.presenting);
     await page.click(`#my-poses .my-pose[data-key="${animKey}"] .pose-sound-off`);
     await page.waitForFunction(k => !window.mrHouse.customPoses.poses[k].sound, animKey);
     // Rename on the 2D page.
@@ -883,7 +891,7 @@ try {
 
   // Items: on hands and any other bone; nudge by grip; let go by a bone to move it; saved per pose and in keyframes.
   {
-    await page.click('#enter-ar');
+    if (!await page.evaluate(() => window.mrHouse.runtime.presenting)) await page.click('#enter-ar');
     await page.waitForFunction(() => window.mrHouse.runtime.presenting);
     await wait(500);
     await page.evaluate(() => {
@@ -1122,6 +1130,64 @@ try {
       await page.evaluate(() => xrDevice.controllers.right.position.set(0.3, 0.9, 0.3));
       await wait(300);
       console.log('  ✓ left trigger anchors the highlighted joint; anchored hand holds while its elbow moves');
+
+      // Any body joint anchors (knee here); the yellow dot gets a name tag.
+      const knee = await jointPos('rShin');
+      await gripAt(knee);
+      assert.equal(await page.evaluate(() => window.mrHouse.interaction._highlighted()?.joint), 'rShin', 'right controller highlights the right knee');
+      assert.ok((await page.evaluate(() => window.mrHouse.interaction.jointLabels)).some(t => /right knee/.test(t)), 'name tag over the highlighted knee');
+      await step('left trigger anchors the highlighted knee', () => tap('left', 'trigger'), async s => {
+        assert.match(s.status, /right knee anchored/);
+        assert.match((await page.evaluate(() => window.mrHouse.interaction.jointLabels)).join(), /right knee.*\(anchored\)/);
+      });
+      await page.evaluate(() => xrDevice.controllers.right.position.set(0.3, 0.9, 0.3));
+      await page.evaluate(() => { window.mrHouse.interaction.showJoints = false; });
+      await wait(200);
+      assert.deepEqual(await page.evaluate(() => window.mrHouse.interaction.jointLabels), [], 'no name tags with joints hidden');
+      await page.evaluate(() => { window.mrHouse.interaction.showJoints = true; });
+      const r = await page.evaluate(async () => {
+        const c = window.mrHouse.companions.selected, w = ms => new Promise(r => setTimeout(r, ms)), out = {};
+        // Anchored knee + head stay while the hips move; the foot swings round the anchored knee.
+        c.setAnchors(['hips', 'rShin', 'head']);
+        const k = c.grabJointWorld('rShin').clone(), h = c.grabJointWorld('head').clone(), hip = c.grabJointWorld('hips').clone();
+        c.startLimbDrag('hips', null);
+        for (let i = 0; i < 30; i++) { c.dragLimb(hip.clone().add({ x: 0.06, y: -0.05, z: 0.04 }), null, 'hips'); await w(16); }
+        out.knee = k.distanceTo(c.grabJointWorld('rShin')); out.head = h.distanceTo(c.grabJointWorld('head'));
+        out.hips = hip.distanceTo(c.grabJointWorld('hips'));
+        c.endLimbDrag();
+        const k2 = c.grabJointWorld('rShin').clone(), f = c.grabJointWorld('rFoot').clone();
+        c.startLimbDrag('rFoot', null);
+        for (let i = 0; i < 30; i++) { c.dragLimb(f.clone().add({ x: 0, y: 0.15, z: -0.15 }), null, 'rFoot'); await w(16); }
+        out.kneeWhileFoot = k2.distanceTo(c.grabJointWorld('rShin')); out.foot = f.distanceTo(c.grabJointWorld('rFoot'));
+        c.endLimbDrag();
+        // Anchored feet: a knee moved while the other controller holds a hand keeps its bend after release.
+        window.mrHouse.interaction.setPose('stand'); await w(700);
+        c.setAnchors(['hips', 'lFoot', 'rFoot']);
+        const hand = c.grabJointWorld('rHand').clone(), knee0 = c.grabJointWorld('lShin').clone();
+        c.startLimbDrag('rHand', null); c.startLimbDrag('lShin', null);
+        for (let i = 0; i < 20; i++) { c.dragLimb(knee0.clone().add({ x: 0.15, y: 0, z: 0.1 }), null, 'lShin'); c.dragLimb(hand, null, 'rHand'); await w(16); }
+        const kneeMoved = c.grabJointWorld('lShin').clone();
+        c.endLimbDrag('lShin'); await w(400);
+        out.kneeBent = knee0.distanceTo(kneeMoved); out.kneeBack = kneeMoved.distanceTo(c.grabJointWorld('lShin'));
+        c.endLimbDrag();
+        // Hips free: dragging the knee of an anchored foot down kneels (the body follows).
+        window.mrHouse.interaction.setPose('stand'); await w(700);
+        c.setAnchors(['lFoot']);
+        const kn = c.grabJointWorld('lShin').clone(), ft = c.grabJointWorld('lFoot').clone(), hp = c.grabJointWorld('hips').clone();
+        c.startLimbDrag('lShin', null);
+        for (let i = 0; i < 40; i++) { c.dragLimb(kn.clone().add({ x: 0, y: -0.25, z: 0.15 }), null, 'lShin'); await w(16); }
+        out.hipsDrop = hp.y - c.grabJointWorld('hips').y; out.plantedFoot = ft.distanceTo(c.grabJointWorld('lFoot'));
+        c.endLimbDrag();
+        c.setAnchors(['hips']); window.mrHouse.interaction.setPose('stand');
+        return out;
+      });
+      assert.ok(r.hips > 0.05, `hips moved (${r.hips.toFixed(3)})`);
+      assert.ok(r.knee < 0.06 && r.head < 0.09, `anchored knee / head held (${r.knee.toFixed(3)}, ${r.head.toFixed(3)}; free they move ${r.hips.toFixed(3)})`);
+      assert.ok(r.foot > 0.1 && r.kneeWhileFoot < 0.005, `foot swings round the anchored knee (${r.foot.toFixed(3)}, knee ${r.kneeWhileFoot.toFixed(3)})`);
+      assert.ok(r.kneeBent > 0.01 && r.kneeBack < 0.005, `knee keeps its bend after release (${r.kneeBent.toFixed(3)} moved, ${r.kneeBack.toFixed(3)} back)`);
+      assert.ok(r.hipsDrop > 0.05 && r.plantedFoot < 0.01, `hips free: knee drag kneels over the planted foot (hips ${r.hipsDrop.toFixed(3)} lower, foot ${r.plantedFoot.toFixed(3)})`);
+      await wait(400);
+      console.log('  ✓ any joint anchors (knee, head); name tags; knees keep their bend; knee drag kneels with hips free');
     }
 
     // ♪ in the headset: pick a sound already on the device, record one from the mic, or none.

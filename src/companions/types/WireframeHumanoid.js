@@ -82,12 +82,16 @@ const GRAB = {
 };
 export const GRAB_JOINTS = Object.keys(GRAB);
 /**
- * Joints that can be anchored (grip + trigger toggles). An anchored hand or
- * foot stays where it is in the room while you move other joints (IK keeps it
- * there). Anchored hips (the default) stay put unless grabbed; un-anchored hips
- * are pulled along when a hand or foot is dragged further than the limb reaches.
+ * Joints that can be anchored (every body grab point). An anchored joint stays
+ * where it is in the room while you move other joints: hands / feet by IK,
+ * elbows / knees by turning the upper arm / thigh towards their spot, head and
+ * chest by bending the neck / spine. Anchored hips (the default) stay put unless
+ * grabbed; un-anchored hips are pulled along when a hand or foot is dragged
+ * further than the limb reaches.
  */
-export const ANCHORABLE = ['hips', 'lHand', 'rHand', 'lFoot', 'rFoot'];
+export const ANCHORABLE = Object.keys(GRAB);
+/** Elbow / knee grab point (and the joint it swings) for each hand / foot. */
+const MID_OF = end => LIMBS[end]?.mid;
 const DEFAULT_ANCHORS = ['hips'];
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
 const hasLegs = joints => LEG_JOINTS.some(name => joints?.[name]);
@@ -684,7 +688,7 @@ export class WireframeHumanoid {
     if (end) this._drags.delete(end);
     else this._drags.clear();
     if (!this._drags.size) this._pins.clear();
-    else if (end && this.isAnchored(end) && LIMBS[end]) this._pins.set(end, this._pinHere(end)); // stays where it was let go
+    else if (end && this.isAnchored(end) && end !== 'hips') this._pins.set(end, this._pinHere(end)); // stays where it was let go
   }
 
   // -------------------------------------------------------------- anchors --
@@ -699,7 +703,7 @@ export class WireframeHumanoid {
     if (on) this.anchors.add(joint);
     else { this.anchors.delete(joint); this._pins.delete(joint); }
     // Anchored while something else is being moved: it stops here from now on.
-    if (on && LIMBS[joint] && this._drags.size && !this._drags.has(joint)) this._pins.set(joint, this._pinHere(joint));
+    if (on && joint !== 'hips' && this._drags.size && !this._drags.has(joint)) this._pins.set(joint, this._pinHere(joint));
     return on;
   }
 
@@ -709,7 +713,8 @@ export class WireframeHumanoid {
   }
 
   _pinHere(end) {
-    return { point: this.grabJointWorld(end), quaternion: this._jointWorldQuaternion(end) };
+    const joint = end === 'chest' ? 'spine' : end;
+    return { point: this.grabJointWorld(end), quaternion: this._jointWorldQuaternion(joint) };
   }
 
   _jointWorldQuaternion(name) { return this.joints[name].getWorldQuaternion(new THREE.Quaternion()); }
@@ -718,7 +723,7 @@ export class WireframeHumanoid {
   _pinAnchored(end) {
     this._pins.delete(end);
     for (const joint of this.anchors) {
-      if (!LIMBS[joint] || joint === end || this._drags.has(joint) || this._pins.has(joint)) continue;
+      if (joint === 'hips' || joint === end || this._drags.has(joint) || this._pins.has(joint)) continue;
       this._pins.set(joint, this._pinHere(joint));
     }
   }
@@ -745,15 +750,40 @@ export class WireframeHumanoid {
     const shift = this._overReach(end, worldTarget);
     if (!shift) return;
     this._shiftBody(shift);
+    this._pinsPullBack();
+  }
+
+  /** After the body moved: anchored hands / feet pull it back until they reach their spots again. */
+  _pinsPullBack(skip = null) {
     for (let i = 0; i < 4; i++) {
       let moved = false;
       for (const [pin, { point }] of this._pins) {
+        if (!LIMBS[pin] || pin === skip) continue;
         const back = this._overReach(pin, point);
         if (back && back.length() > 0.002) { this._shiftBody(back); moved = true; }
       }
       if (!moved) break;
     }
     this._heldOffset = this._offset.clone();
+  }
+
+  /**
+   * Hips free, knee / elbow of an anchored foot / hand dragged: the knee goes
+   * where it can round the planted foot (shin length) and the body follows it,
+   * so dragging a knee down kneels instead of fighting a straight leg.
+   */
+  _pullBodyByMid(end, worldTarget) {
+    const foot = this._pins.get(end).point;
+    const knee = this._jointWorld(LIMBS[end].mid, new THREE.Vector3());
+    const shin = knee.distanceTo(this.grabJointWorld(end, new THREE.Vector3()));
+    const dir = worldTarget.clone().sub(foot);
+    if (dir.lengthSq() < 1e-8 || shin < 1e-4) return;
+    const want = foot.clone().addScaledVector(dir.normalize(), shin);
+    const shift = want.sub(knee).multiplyScalar(0.5);
+    if (shift.length() < 0.001) return;
+    this._shiftBody(shift);
+    this._pinsPullBack();
+    this._solvePins();
   }
 
   /** Move the body (hips and everything on them) by a world-space vector. */
@@ -764,21 +794,64 @@ export class WireframeHumanoid {
     this._writeJoints();
   }
 
-  /** Keep pinned hands / feet where they were (place and turn). */
+  /** Anchored joint held at its spot (not while that joint itself is being moved). */
+  _pinned(joint) { return this._pins.has(joint) && !this._drags.has(joint); }
+
+  /** Keep anchored joints where they were: chest, head, then elbows / knees and hands / feet. */
   _solvePins() {
-    for (const end of this._pins.keys()) if (!this._drags.has(end)) this._solvePin(end);
-    if (this._pins.size) this._writeJoints();
+    if (!this._pins.size) return;
+    if (this._pinned('chest')) this._swingNow('spine', 'chest', this._pins.get('chest').point);
+    if (this._pinned('head')) {
+      const { point, quaternion } = this._pins.get('head');
+      this._swingNow('neck', 'head', point);
+      this._holdWorld('head', quaternion);
+    }
+    for (const end of Object.keys(LIMBS)) {
+      const mid = MID_OF(end);
+      if (this._drags.has(end) || this._drags.has(mid)) continue; // solved with that drag
+      if (this._pinned(mid)) {
+        this._swingNow(LIMBS[end].root, mid, this._pins.get(mid).point);
+        if (this._pinned(end)) this._swingNow(mid, end, this._pins.get(end).point);
+        if (this._pinned(end)) this._holdWorld(end, this._pins.get(end).quaternion);
+      } else if (this._pinned(end)) this._solvePin(end);
+    }
+    this._writeJoints();
   }
-  /** Hold an anchored hand / foot at its pin; the elbow / knee bends towards poleWorld if given. */
+  /**
+   * Hold an anchored hand / foot at its pin. The elbow / knee bends towards
+   * poleWorld if given, else keeps bending the way it does now (so a knee you
+   * moved doesn't snap back to straight ahead while another joint is moved).
+   */
   _solvePin(end, poleWorld = null) {
     const { point, quaternion } = this._pins.get(end);
-    this._solveLimb(end, point, poleWorld);
-    const parentQ = this.joints[end].parent.getWorldQuaternion(new THREE.Quaternion());
-    this._hold(end, parentQ.invert().multiply(quaternion));
+    this._solveLimb(end, point, poleWorld ?? this._currentPole(end));
+    this._holdWorld(end, quaternion);
+  }
+  _swingNow(pivot, end, target) { this._solveSwing(pivot, end, target); this._writeJoints(); }
+  /** Turn a joint to a world orientation (kept like a hand-placed joint). */
+  _holdWorld(name, quaternion) {
+    this.joints[name].parent.updateWorldMatrix(true, false);
+    const parentQ = this.joints[name].parent.getWorldQuaternion(new THREE.Quaternion());
+    this._hold(name, parentQ.invert().multiply(quaternion));
+    this._writeJoints();
+  }
+  /** Where the elbow / knee is now, as a pole for IK; null (default bend) when the limb is nearly straight. */
+  _currentPole(end) {
+    const { root, mid } = LIMBS[end];
+    const a = this._jointWorld(root, new THREE.Vector3()), m = this._jointWorld(mid, new THREE.Vector3());
+    const e = this._jointWorld(end, new THREE.Vector3());
+    const axis = e.clone().sub(a);
+    const length = axis.length();
+    if (length < 1e-4) return null;
+    axis.divideScalar(length);
+    const off = m.clone().sub(a);
+    off.addScaledVector(axis, -off.dot(axis));
+    if (off.length() < 0.02 * length) return null;
+    return m;
   }
   /** The anchored (pinned) hand / foot whose elbow / knee this is, if any. */
   _pinnedLimbOf(mid) {
-    return Object.keys(LIMBS).find(end => LIMBS[end].mid === mid && this._pins.has(end) && !this._drags.has(end)) ?? null;
+    return Object.keys(LIMBS).find(end => LIMBS[end].mid === mid && this._pinned(end)) ?? null;
   }
 
   get dragging() { return [...this._drags.keys()]; }
@@ -849,8 +922,22 @@ export class WireframeHumanoid {
     for (const drag of limbs) {
       // Elbow / knee of an anchored hand / foot: the hand stays, the elbow / knee swings round towards the controller.
       const pinned = this._pinnedLimbOf(drag.end);
-      if (pinned) { this._solvePin(pinned, drag.target); this._writeJoints(); }
-      else this._solveDrag(drag);
+      if (pinned) {
+        if (!this.anchors.has('hips') && !this._drags.has('hips')) this._pullBodyByMid(pinned, drag.target);
+        this._solvePin(pinned, drag.target);
+        this._writeJoints();
+        continue;
+      }
+      // Hand / foot whose elbow / knee is anchored: the forearm / shin swings round the elbow / knee.
+      const mid = !drag.fine && !drag.extra && GRAB[drag.end]?.ik ? MID_OF(drag.end) : null;
+      if (mid && this._pinned(mid)) {
+        this._swingNow(LIMBS[drag.end].root, mid, this._pins.get(mid).point);
+        this._swingNow(mid, drag.end, drag.target);
+        if (drag.turn) this._holdWorld(drag.turn.joint, drag.turn.now.clone().multiply(drag.turn.start.clone().invert()).multiply(drag.turn.world));
+        this._writeJoints();
+        continue;
+      }
+      this._solveDrag(drag);
     }
   }
 
