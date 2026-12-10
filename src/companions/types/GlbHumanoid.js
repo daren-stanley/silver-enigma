@@ -129,35 +129,56 @@ export class GlbHumanoid extends WireframeHumanoid {
    */
   _setupExtraBones(pkg) {
     pkg.extraBones ??= findExtraBones(this.model, this.bones, pkg.fine);
-    this._extraDots = new Map(); // 'x:<bone>' -> { child, parent }: the dot sits on the child, the bone (parent) swings
-    this._extraBones = new Map(); // parent bone name -> { bone, rest }
+    pkg.skippedBones ??= findSkippedBones(this.model, this.bones, pkg.extraBones);
+    // 'x:<bone>' -> { bone, point, skipped }: the dot sits at `point` (in the bone's own space:
+    // its child for purple dots, halfway along it / just past a tip for pink ones); gripping it swings the bone.
+    this._extraDots = new Map();
+    this._extraBones = new Map(); // bone name -> { bone, rest }
+    const add = (name, point, skipped) => {
+      const bone = this.model.getObjectByName(name);
+      if (!bone || this._extraDots.has(`x:${name}`)) return;
+      this._extraDots.set(`x:${name}`, { bone, point: new THREE.Vector3().fromArray(point), skipped });
+      this._extraBones.set(name, { bone, rest: bone.quaternion.clone() });
+    };
     for (const { child, parent } of pkg.extraBones) {
-      const c = this.model.getObjectByName(child), p = this.model.getObjectByName(parent);
-      if (!c || !p) continue;
-      this._extraDots.set(`x:${parent}`, { child: c, parent: p });
-      if (!this._extraBones.has(parent)) this._extraBones.set(parent, { bone: p, rest: p.quaternion.clone() });
+      const c = this.model.getObjectByName(child);
+      if (c) add(parent, c.position.toArray(), false);
     }
+    for (const { bone, point } of pkg.skippedBones) add(bone, point, true);
     this._extraApplied = new Set();
   }
 
-  get extraGrabJoints() { return [...this._extraDots.keys()]; }
+  /** Purple dots: bones nothing else moves (hair, skirt, tail…). */
+  get extraGrabJoints() { return [...this._extraDots].filter(([, d]) => !d.skipped).map(([key]) => key); }
+  /** Pink dots: every other bone (helpers, finger segments, shoulders…): may do little, or fight the body rig. */
+  get skippedGrabJoints() { return [...this._extraDots].filter(([, d]) => d.skipped).map(([key]) => key); }
   hasExtraJoint(key) { return this._extraDots.has(key); }
+  isSkippedJoint(key) { return !!this._extraDots.get(key)?.skipped; }
+
+  _extraDotWorld(dot, target = new THREE.Vector3()) {
+    return dot.bone.localToWorld(target.copy(dot.point));
+  }
 
   grabJointWorld(joint, target = new THREE.Vector3()) {
     const dot = this._extraDots?.get(joint);
-    if (dot) return dot.child.getWorldPosition(target);
+    if (dot) return this._extraDotWorld(dot, target);
     return super.grabJointWorld(joint, target);
   }
 
-  nearestExtraJoint(point, maxDistance) {
-    let best = null;
+  /** Every extra / pink dot within maxDistance of point, nearest first. */
+  nearbyExtraJoints(point, maxDistance) {
+    const out = [];
     const p = new THREE.Vector3();
-    for (const [key, { child }] of this._extraDots) {
+    for (const [key, dot] of this._extraDots) {
       if (this._drags.has(key)) continue;
-      const distance = child.getWorldPosition(p).distanceTo(point);
-      if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint: key, distance };
+      const distance = this._extraDotWorld(dot, p).distanceTo(point);
+      if (distance <= maxDistance) out.push({ joint: key, distance });
     }
-    return best;
+    return out.sort((a, b) => a.distance - b.distance);
+  }
+
+  nearestExtraJoint(point, maxDistance) {
+    return this.nearbyExtraJoints(point, maxDistance)[0] ?? null;
   }
 
   /** Extra bone rotations now: the pose's (slerped between keyframes), then any set by hand. */
@@ -191,20 +212,21 @@ export class GlbHumanoid extends WireframeHumanoid {
     }
   }
 
-  /** Swing the extra bone so its child (the dot) heads for the controller. */
+  /** Swing the bone so its dot heads for the controller. */
   _solveExtra(drag) {
-    const { child, parent } = this._extraDots.get(drag.end);
-    parent.updateWorldMatrix(true, true);
-    const from = parent.getWorldPosition(new THREE.Vector3());
-    const now = child.getWorldPosition(new THREE.Vector3()).sub(from);
+    const dot = this._extraDots.get(drag.end);
+    const bone = dot.bone;
+    bone.updateWorldMatrix(true, false);
+    const from = bone.getWorldPosition(new THREE.Vector3());
+    const now = this._extraDotWorld(dot).sub(from);
     const want = drag.target.clone().sub(from);
     if (now.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return;
     const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
-    const up = parent.parent.getWorldQuaternion(new THREE.Quaternion());
-    const q = up.clone().invert().multiply(delta).multiply(up).multiply(parent.quaternion).normalize();
-    parent.quaternion.copy(q);
-    parent.updateMatrixWorld(true);
-    this._heldExtra[parent.name] = q.toArray().map(v => +v.toFixed(5));
+    const up = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+    const q = up.clone().invert().multiply(delta).multiply(up).multiply(bone.quaternion).normalize();
+    bone.quaternion.copy(q);
+    bone.updateMatrixWorld(true);
+    this._heldExtra[bone.name] = q.toArray().map(v => +v.toFixed(5));
   }
 
   _captureExtra() {
@@ -852,5 +874,34 @@ export function findExtraBones(model, bones, fine) {
       break; // one dot per bone (its first child)
     }
   }
+  return out;
+}
+
+/**
+ * Pink dots: the bones findExtraBones leaves out (and that aren't the main
+ * body bones, which have white dots): spine / shoulder bones between body
+ * joints, finger segments, the root, bones that move no skin, tips with no
+ * child. Same-named bones are left out (poses keep bones by name).
+ * Returns [{ bone, point }], point in the bone's own space.
+ */
+export function findSkippedBones(model, bones, extra) {
+  const body = new Set(Object.values(bones).filter(Boolean));
+  const purple = new Set(extra.map(e => e.parent));
+  const counts = new Map();
+  model.traverse(node => { if (node.isBone) counts.set(node.name, (counts.get(node.name) ?? 0) + 1); });
+  const out = [];
+  model.traverse(node => {
+    if (!node.isBone || !node.name || body.has(node) || purple.has(node.name) || counts.get(node.name) > 1) return;
+    const children = node.children.filter(c => c.isBone && c.position.lengthSq() > 1e-12);
+    if (children.length) {
+      // Halfway along the bone (towards a child that isn't a body joint if it has one), so it doesn't sit on that joint's dot.
+      const child = children.find(c => !body.has(c)) ?? children[0];
+      out.push({ bone: node.name, point: child.position.clone().multiplyScalar(0.5).toArray() });
+    } else {
+      // A tip: just past its end, along the way it points.
+      const dir = node.position.clone().applyQuaternion(node.quaternion.clone().invert());
+      out.push({ bone: node.name, point: dir.lengthSq() > 1e-12 ? dir.multiplyScalar(0.3).toArray() : [0, 0, 0] });
+    }
+  });
   return out;
 }

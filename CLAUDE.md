@@ -38,6 +38,8 @@ For a work session (feedback → change → test → PR → deploy) use the
 - **Never commit the user's character models** (e.g. the Chizuru .glb, CC-BY-NC-SA + character IP).
   They load privately on the headset via "My models" (IndexedDB). Only original/procedural assets in repo.
 - Run `npm run test:xr` before every PR; extend it for new controls.
+- **Bump `version` in package.json every PR** (shown with build time + commit on the page and wrist HUD
+  via `__APP_VERSION__` / `__APP_BUILD__` defined in vite.config.js) so the user can spot a cached build.
 
 ## State (2026-12)
 - Done: wireframe companions (wire-friend, wire-scout), fixed controls, GLB retargeting,
@@ -149,6 +151,18 @@ For a work session (feedback → change → test → PR → deploy) use the
   the bone (`_solveExtra`) → `_heldExtra` {name: quat} (layout/pose `extra`, frames slerped in `extraValues`,
   `_applyExtra` after FineRig, rest restored). Selected companion only, small purple dots within 30 cm. Fixture has a
   3-bone ponytail. In test:xr. Not tested on a real model.
+- PR #19 (v0.3.0, feedback round): version + build time on the page (`#version`) and HUD top right.
+  Animations kept `extra` out of keyframes (`_animationPose` / edit): fixed. Poses/animations with `extra`
+  are saved `only: <packageId>` (`Interaction._ownedBy`); `CustomPoses.fits/applyTo` filter per package,
+  `setOnly`; menu Poses "For: …" (`togglePoseOwner`), 2D My poses `.pose-owner` select (`setPoseOwner`), ● marks them.
+  Pink dots: `findSkippedBones` (GlbHumanoid; `pkg.skippedBones`) = every named, uniquely named bone that isn't
+  a body bone or a purple one; dot = `{ bone, point }` in bone space (purple: child position; pink: half way to a
+  child, or 0.3× past a tip); `skippedGrabJoints`, `isSkippedJoint`, `_solveExtra` aims any point on the bone.
+  Clusters: `Interaction.clusterAt(hand)` (fine/all dots within reach, nearest first, + nearest body joint in All),
+  stick up/down edge (`hand.stickY`) → `stepCluster` sets `hand.pickJoint`; stick turning ignores mostly-vertical.
+  Lazy My models: `library.pending` (addPending / loadPending / unload); start loads only layout + `autoload`
+  (storage) ids; `pkg.loadMs` → storage `loadTimes`; greyed `.card.unloaded`, Room tab lists pending, edit
+  dialog: Load when the app opens / Unload. All in test:xr. Not headset-tested.
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,

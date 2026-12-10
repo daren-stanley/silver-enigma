@@ -142,6 +142,7 @@ export class FloatingMenu extends CanvasPanel {
       return this.type(`Name for "${companion.poseLabel}"`, companion.poseLabel, name => this.actions.renamePose(key, name));
     }
     if (kind === 'updatepose') this.actions.updatePose();
+    if (kind === 'poseowner') this.actions.togglePoseOwner(companion.poseKey);
     if (kind === 'handside') this.handSide = a;
     if (kind === 'shape') this.actions.handShape(this.handSide, a);
     if (kind === 'mouth') this.actions.setFine('mouth', [+a], +a ? `mouth ${+a < 1 ? 'a little ' : ''}open` : 'mouth closed');
@@ -210,7 +211,7 @@ export class FloatingMenu extends CanvasPanel {
       const x = 40 + (i % cols) * (w + 12);
       const y = 204 + Math.floor(i / cols) * (h + 10);
       const pose = companion.poses[key];
-      const label = `${pose.frames ? '▶ ' : pose.custom ? '★ ' : ''}${pose.label ?? key}${pose.sound ? ' ♪' : ''}`;
+      const label = `${pose.frames ? '▶ ' : pose.custom ? '★ ' : ''}${pose.label ?? key}${pose.sound ? ' ♪' : ''}${pose.only ? ' ●' : ''}`;
       this.button(`pose:${key}`, label, x, y, w, h, { selected: key === companion.poseKey, small: true });
     });
     const py = 204 + 4 * (h + 10) + 8;
@@ -223,16 +224,18 @@ export class FloatingMenu extends CanvasPanel {
     }
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText('Grip a joint to move it, then Save pose: ★ poses work for every companion.', 40, H - 150, W - 80);
+    this.ctx.fillText('Grip a joint to move it, then Save pose. "For" picks who gets a ★/▶ pose: everyone or just this character.', 40, H - 150, W - 80);
     this.ctx.fillText('♪ Sound: Exit MR → "My poses, animations & sounds" → ♪ Sound… on a ★/▶ pose.', 40, H - 120, W - 80);
     const y = H - 104;
     const pose = companion.pose;
-    this.button('savepose', 'Save pose', 40, y, 210, 72, { small: true });
+    this.button('savepose', 'Save pose', 40, y, 180, 72, { small: true });
     if (pose?.custom) {
-      if (pose.frames) this.button('editanim', 'Edit ▶', 262, y, 200, 72, { small: true });
-      else this.button('updatepose', 'Update ★', 262, y, 200, 72, { small: true });
-      this.button('renamepose', 'Rename', 474, y, 200, 72, { small: true });
-      this.button('deletepose', 'Delete', 686, y, 180, 72, { small: true });
+      if (pose.frames) this.button('editanim', 'Edit ▶', 232, y, 160, 72, { small: true });
+      else this.button('updatepose', 'Update ★', 232, y, 160, 72, { small: true });
+      this.button('renamepose', 'Rename', 404, y, 160, 72, { small: true });
+      this.button('deletepose', 'Delete', 576, y, 140, 72, { small: true });
+      // Everyone, or only this character (poses that move its own hair / skirt bones start that way).
+      this.button('poseowner', pose.only ? `For: ${companion.name} only` : 'For: everyone', 728, y, W - 768, 72, { small: true, selected: !!pose.only });
     }
   }
 
@@ -332,11 +335,15 @@ export class FloatingMenu extends CanvasPanel {
     }
     y += 100;
     this._label('Add to the room', y);
-    const packages = this.library?.packages ?? [];
+    // Loaded characters, then My models not loaded yet (they load first: "load 4.2 s" = last time).
+    const entries = [
+      ...(this.library?.packages ?? []).map(pkg => [pkg.id, `+ ${pkg.manifest.name ?? pkg.id}`]),
+      ...[...(this.library?.pending?.values() ?? [])].map(p => [p.id, p.loading ? `${p.name}: loading…` : `+ ${p.name} (load${this.loadNote?.(p.id) ? ` ${this.loadNote(p.id)}` : ''})`])
+    ];
     const cols2 = 4;
     const w2 = (W - 80 - 12 * (cols2 - 1)) / cols2;
-    packages.slice(0, 12).forEach((pkg, i) => {
-      this.button(`addpkg:${pkg.id}`, `+ ${pkg.manifest.name ?? pkg.id}`, 40 + (i % cols2) * (w2 + 12), y + 18 + Math.floor(i / cols2) * 74, w2, 64, { small: true });
+    entries.slice(0, 12).forEach(([id, label], i) => {
+      this.button(`addpkg:${id}`, label, 40 + (i % cols2) * (w2 + 12), y + 18 + Math.floor(i / cols2) * 74, w2, 64, { small: true });
     });
   }
 

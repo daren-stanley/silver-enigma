@@ -24,6 +24,7 @@ const EXTRA_SHOW = 0.3;      // metres: "All" mode shows the small dots this clo
  *                     Anywhere else on a companion: carry it;
  *                     thumbstick up/down pushes/pulls, left/right turns it
  *   Thumbstick L/R    turn the selected companion
+ *   Thumbstick U/D    (fine / All joints) step through dots close together
  *   A / B             next / previous pose (right controller)
  *   X                 add another companion (left controller)
  *   Y                 swap the selected companion's package (left controller)
@@ -106,7 +107,11 @@ export class Interaction {
 
   addCompanion(packageId) {
     if (this.companions.items.length >= MAX_COMPANIONS) return this.report(`That's the maximum of ${MAX_COMPANIONS} companions.`);
-    if (packageId && !this.library.get(packageId)) return;
+    if (packageId && !this.library.get(packageId)) {
+      // A My model listed but not loaded this session: load it first, then add.
+      if (this.library.pending?.has(packageId)) this.loadCharacter?.(packageId, { add: true });
+      return;
+    }
     const viewer = this.runtime.getViewerPosition().clone();
     const forward = this.runtime.getViewerForward();
     const side = new THREE.Vector3(-forward.z, 0, forward.x).multiplyScalar((this.companions.items.length % 3 - 1) * 0.7);
@@ -190,8 +195,9 @@ export class Interaction {
     if (!this.all) return this.report('All joints off.');
     const companion = this.companions.selected;
     const extra = companion?.extraGrabJoints?.length ?? 0;
-    if (!extra && !companion?.fineGrabJoints?.length) return this.report(`All joints on, but ${companion?.name ?? 'this companion'} has no bones beyond arms, legs, head and body (rigged models only).`);
-    this.report(`All joints: ${extra} more bone${extra === 1 ? '' : 's'} on ${companion.name} (purple dots near your controller). Grip one to swing it; the rest of the body works as usual.`);
+    const pink = companion?.skippedGrabJoints?.length ?? 0;
+    if (!extra && !pink && !companion?.fineGrabJoints?.length) return this.report(`All joints on, but ${companion?.name ?? 'this companion'} has no bones beyond arms, legs, head and body (rigged models only).`);
+    this.report(`All joints: ${extra} purple + ${pink} pink bone${pink === 1 ? '' : 's'} on ${companion.name} (pink = skipped by the auto-detection: helpers, shoulders, finger segments; may do little). Several close together: stick up/down picks.`);
   }
 
   setFineMode(on) {
@@ -288,7 +294,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })));
         this.anim = { frames, index: 0, playing: false, editing: key };
         companion.previewPose(this._framePose(frames[0]));
         return this.report(`Editing "${saved.label}": pick a keyframe, move joints, Update; then Save changes.`);
@@ -299,12 +305,12 @@ export class Interaction {
         if (!this.customPoses) return;
         let key = command === 'save' && this.customPoses.has(anim.editing) ? anim.editing : null;
         if (key) this.customPoses.update(key, this._animationPose());
-        else key = this.customPoses.add(this._animationPose());
+        else key = this.customPoses.add(this._ownedBy(this._animationPose(), companion));
         this.anim = { frames: [], index: -1, playing: false };
         for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
         this.companions.changed('pose');
-        return this.report(`Saved "${companion.poseLabel}". Every companion can play it (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
+        return this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'play')} (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
       }
       case 'clear':
         this.anim = { frames: [], index: -1, playing: false };
@@ -321,7 +327,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), blend, hold })) };
+    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, extra, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })) };
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
@@ -364,11 +370,46 @@ export class Interaction {
     const companion = this.companions.selected;
     if (!companion) return this.report('Select a companion first.');
     if (!this.customPoses) return;
-    const key = this.customPoses.add(companion.capturePose());
+    const key = this.customPoses.add(this._ownedBy(companion.capturePose(), companion));
     companion.setPose(key, true);
     this.companions.changed('pose');
-    this.report(`Saved "${companion.poseLabel}". Every companion can use it (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
+    this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'use')} (Poses menu, A/B). To give it a sound: Exit MR → My poses, animations & sounds.`);
     return key;
+  }
+
+  /**
+   * A pose that moves the model's own bones (hair, skirt, tail… set in "All"
+   * joints mode) is kept for that character only: those bones mean nothing on
+   * another model. "For: …" in the Poses menu shares it with everyone.
+   */
+  _ownedBy(pose, companion) {
+    const own = pose.extra || pose.frames?.some(frame => frame.extra);
+    return own ? { ...pose, only: companion.packageId } : pose;
+  }
+
+  _whoText(key, companion, verb) {
+    return this.customPoses.poses[key]?.only
+      ? `It moves ${companion.name}'s own bones, so it's kept for ${companion.name} only (Poses → "For" shares it)`
+      : `Every companion can ${verb} it`;
+  }
+
+  /** Poses menu "For": the selected ★ / ▶ pose for this character only, or for everyone. */
+  togglePoseOwner(key = this.companions.selected?.poseKey) {
+    const companion = this.companions.selected;
+    const pose = this.customPoses?.poses[key];
+    if (!companion || !pose) return this.report('Pick one of your saved (★ / ▶) poses first.');
+    this.setPoseOwner(key, pose.only ? null : companion.packageId);
+  }
+
+  /** Who a saved pose is for: a package id (that character only) or null (everyone). */
+  setPoseOwner(key, packageId) {
+    const pose = this.customPoses?.poses[key];
+    if (!pose) return;
+    this.customPoses.setOnly(key, packageId);
+    for (const item of this.companions.items) if (item.poseKey === key && !item.poses[key]) item.setPose(item.poseOrder[0]);
+    this.companions.changed('pose');
+    const name = packageId && (this.library.get(packageId)?.manifest.name ?? this.library.pending?.get(packageId)?.name ?? packageId);
+    this.report(packageId ? `"${pose.label}" is now for ${name} only.` : `"${pose.label}" is now for every companion.`);
   }
 
   /** Overwrite the selected companion's saved (★) still pose with how it stands now. */
@@ -487,21 +528,15 @@ export class Interaction {
    * the one the ray hits next to. Null when neither is close enough.
    */
   findGrabJoint(hand) {
-    if (this.all) {
-      // Small dots win when the controller is right on one; else the usual limbs.
-      const companion = this.companions.selected;
-      if (companion && !companion.hidden) {
-        const fine = companion.nearestFineJoint(hand.origin, FINE_REACH);
-        const extra = companion.nearestExtraJoint?.(hand.origin, EXTRA_REACH);
-        const near = [fine, extra].filter(Boolean).sort((a, b) => a.distance - b.distance)[0];
-        if (near) return { companion, joint: near.joint, distance: near.distance, ray: false };
+    if (this.all || this.fine) {
+      // Small dots win when the controller is right on one; else (All mode) the usual limbs.
+      // Several close together: stick up/down steps through them (hand.pickJoint keeps the choice).
+      const list = this.clusterAt(hand);
+      if (list.length) {
+        const picked = list.find(c => c.joint === hand.pickJoint) ?? list[0];
+        return { ...picked, ray: false, cluster: list };
       }
-    }
-    if (this.fine) {
-      const companion = this.companions.selected;
-      if (!companion || companion.hidden) return null;
-      const near = companion.nearestFineJoint(hand.origin, FINE_REACH);
-      return near ? { companion, joint: near.joint, distance: near.distance, ray: false } : null;
+      if (this.fine) return null;
     }
     let found = null;
     for (const companion of this.companions.items) {
@@ -514,6 +549,39 @@ export class Interaction {
       if (near) found = { companion: hand.companion, joint: near.joint, distance: near.distance, ray: true };
     }
     return found;
+  }
+
+  /**
+   * Fine / All mode: the small dots of the selected companion within reach of
+   * this controller, nearest first. In All mode, if there are any, the
+   * nearest body joint (white dot) goes last so stepping can reach it too.
+   */
+  clusterAt(hand) {
+    const companion = this.companions.selected;
+    if (!companion || companion.hidden) return [];
+    const list = companion.nearbyFineJoints(hand.origin, FINE_REACH);
+    if (this.all) {
+      list.push(...(companion.nearbyExtraJoints?.(hand.origin, EXTRA_REACH) ?? []));
+      list.sort((a, b) => a.distance - b.distance);
+      if (list.length) {
+        const body = companion.nearestGrabJoint(hand.origin, LIMB_REACH);
+        if (body) list.push(body);
+      }
+    }
+    return list.map(c => ({ ...c, companion }));
+  }
+
+  /** Stick up/down near a cluster of dots: step the one a grip would take (up: nearer, down: further). */
+  stepCluster(hand, step) {
+    const found = this.findGrabJoint(hand);
+    if (!found?.cluster || found.cluster.length < 2) return false;
+    const list = found.cluster;
+    const index = (list.findIndex(c => c.joint === found.joint) + step + list.length) % list.length;
+    hand.pickJoint = list[index].joint;
+    const companion = list[index].companion;
+    const pink = companion.isSkippedJoint?.(hand.pickJoint) ? ' (pink: may do little)' : '';
+    this.report(`${index + 1}/${list.length}: ${companion.constructor.limbLabel(hand.pickJoint)}${pink}. Grip to move it; stick up/down for the next.`);
+    return true;
   }
 
   /** Grab a joint and move it (see findGrabJoint). Returns false when none is close enough. */
@@ -590,11 +658,21 @@ export class Interaction {
       grab.companion.root.position.copy(point);
       grab.companion.root.rotation.y -= hand.axes.x * 2.4 * delta;
     }
+    // Stick up/down (not carrying anything): step through dots that sit close together.
+    for (const hand of this.input.hands) {
+      if (!hand.source || this.grabs.has(hand) || hand.ui) { hand.stickY = 0; continue; }
+      const y = hand.axes.y;
+      if (Math.abs(y) < 0.3) hand.stickY = 0;
+      else if (Math.abs(y) > 0.6 && !hand.stickY) {
+        hand.stickY = Math.sign(y);
+        if (this.all || this.fine) this.stepCluster(hand, y < 0 ? -1 : 1);
+      }
+    }
     this._updateJointMarkers();
     const selected = this.companions.selected;
     if (selected) {
       for (const hand of this.input.hands) {
-        if (!hand.source || this.grabs.has(hand) || !hand.axes.x) continue;
+        if (!hand.source || this.grabs.has(hand) || !hand.axes.x || Math.abs(hand.axes.x) < Math.abs(hand.axes.y)) continue;
         selected.root.rotation.y -= hand.axes.x * 2.2 * delta;
         this._dirty = true;
       }
@@ -622,6 +700,7 @@ export class Interaction {
     this._dotMaterial = material('#ffffff');
     this._hotMaterial = material('#fde047');
     this._extraMaterial = material('#c084fc');
+    this._skippedMaterial = material('#f472b6'); // pink: bones the auto-detection skipped
     this._haloGeometry = new THREE.SphereGeometry(1, 16, 12);
     this._haloMaterial = new THREE.MeshBasicMaterial({ color: '#3b82f6', transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
     this._halos = [];
@@ -715,6 +794,7 @@ export class Interaction {
     };
     draw(companion.fineGrabJoints ?? [], this._dotMaterial, 0.4);
     draw(companion.extraGrabJoints ?? [], this._extraMaterial, 0.35);
+    draw(companion.skippedGrabJoints ?? [], this._skippedMaterial, 0.3);
     return i;
   }
 

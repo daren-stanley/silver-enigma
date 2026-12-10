@@ -4,7 +4,9 @@
  * They are stored on this device (localStorage "mr-house:poses") and added to
  * every companion package, including ones loaded later from My models. Poses
  * are angles of the shared driver skeleton, so a pose made on one companion
- * fits all of them.
+ * fits all of them, except a pose with `only: <package id>`: that one belongs
+ * to a single character (poses that move its own bones, hair, skirt… start
+ * out that way, since those bones mean nothing on another model).
  */
 export class CustomPoses {
   constructor(storage, library) {
@@ -19,10 +21,22 @@ export class CustomPoses {
 
   has(key) { return !!this.poses[key]; }
 
+  /** Does this saved pose show for that package? */
+  fits(key, pkg) {
+    const pose = this.poses[key];
+    return !!pose && (!pose.only || pose.only === pkg.id);
+  }
+
   applyTo(pkg) {
     for (const key of this.order) {
-      pkg.poses[key] = this.poses[key];
-      if (!pkg.poseOrder.includes(key)) pkg.poseOrder.push(key);
+      if (this.fits(key, pkg)) {
+        pkg.poses[key] = this.poses[key];
+        if (!pkg.poseOrder.includes(key)) pkg.poseOrder.push(key);
+      } else if (pkg.poses[key]) {
+        delete pkg.poses[key];
+        const index = pkg.poseOrder.indexOf(key);
+        if (index >= 0) pkg.poseOrder.splice(index, 1); // in place: companions share this array
+      }
     }
   }
 
@@ -37,6 +51,7 @@ export class CustomPoses {
     this.order.push(key);
     this._save();
     for (const pkg of this.library.packages) this.applyTo(pkg);
+    this.onChange?.(key);
     return key;
   }
 
@@ -44,8 +59,8 @@ export class CustomPoses {
   update(key, pose) {
     const old = this.poses[key];
     if (!old) return;
-    const { label, sound } = old;
-    this._replace(key, { ...pose, label, ...(sound ? { sound } : {}) });
+    const { label, sound, only } = old;
+    this._replace(key, { ...pose, label, ...(sound ? { sound } : {}), ...(only ? { only } : {}) });
   }
 
   rename(key, label) {
@@ -63,10 +78,18 @@ export class CustomPoses {
     this._replace(key, name ? { ...rest, sound: name } : rest);
   }
 
+  /** Keep a pose for one character (package id), or null: every character. */
+  setOnly(key, packageId) {
+    const old = this.poses[key];
+    if (!old) return;
+    const { only, ...rest } = old;
+    this._replace(key, packageId ? { ...rest, only: packageId } : rest);
+  }
+
   _replace(key, pose) {
     this.poses[key] = pose;
     this._save();
-    for (const pkg of this.library.packages) if (pkg.poses[key]) pkg.poses[key] = pose;
+    for (const pkg of this.library.packages) this.applyTo(pkg);
     this.onChange?.(key);
   }
 

@@ -519,14 +519,19 @@ export class WireframeHumanoid {
   }
 
   nearestFineJoint(point, maxDistance) {
-    let best = null;
+    return this.nearbyFineJoints(point, maxDistance)[0] ?? null;
+  }
+
+  /** Every fingertip / chin / eye dot within maxDistance, nearest first (stick up/down steps through them). */
+  nearbyFineJoints(point, maxDistance) {
+    const out = [];
     const p = new THREE.Vector3();
     for (const joint of this.fineGrabJoints) {
       if (this._drags.has(joint)) continue; // already in the other hand
       const distance = this.grabJointWorld(joint, p).distanceTo(point);
-      if (distance <= maxDistance && (!best || distance < best.distance)) best = { joint, distance };
+      if (distance <= maxDistance) out.push({ joint, distance });
     }
-    return best;
+    return out.sort((a, b) => a.distance - b.distance);
   }
 
   /** Two-bone IK in the sagittal plane: hips on the seat, feet on the floor. */

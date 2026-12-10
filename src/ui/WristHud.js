@@ -33,7 +33,13 @@ export class WristHud extends CanvasPanel {
     this.background();
     ctx.fillStyle = '#38e8ff';
     ctx.font = '700 44px system-ui, sans-serif';
-    ctx.fillText(this.state.title, 34, 66, 700);
+    ctx.fillText(this.state.title, 34, 66, 560);
+    // Version: shows at a glance whether the headset has the latest build.
+    ctx.fillStyle = '#64748b';
+    ctx.font = '22px system-ui, sans-serif';
+    ctx.textAlign = 'right';
+    ctx.fillText(`v${__APP_VERSION__}`, 734, 46);
+    ctx.textAlign = 'left';
     ctx.fillStyle = '#e2e8f0';
     ctx.font = '600 32px system-ui, sans-serif';
     ctx.fillText(this.state.subtitle, 34, 114, 700);
