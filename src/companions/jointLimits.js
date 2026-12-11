@@ -62,6 +62,37 @@ export const JOINT_PARENT = {
   lThigh: 'hips', lShin: 'lThigh', lFoot: 'lShin',
   rThigh: 'hips', rShin: 'rThigh', rFoot: 'rShin'
 };
+/**
+ * Minor bones (every other bone of a rigged model: fingers, eyes, hair, skirt…), keyed 'x:<bone name>'.
+ * Measured from the bone's rest rotation in its own frame (+Y along the bone, to its child), so
+ * x / z swing it and y twists it. Defaults by bone group (Bones tab); wide, as these are guesses.
+ */
+export const isMinor = joint => typeof joint === 'string' && joint.startsWith('x:');
+const MINOR_DEFAULTS = {
+  Fingers: L([-90, 90], [-20, 20], [-30, 30]),
+  Face: L([-30, 30], [-15, 15], [-30, 30]),
+  other: L([-90, 90], [-60, 60], [-90, 90])
+};
+export const minorDefault = group => MINOR_DEFAULTS[group] ?? MINOR_DEFAULTS.other;
+export const MINOR_AXES = { x: { name: 'Swing front / back', min: '−', max: '+' }, z: { name: 'Swing sideways', min: '−', max: '+' }, y: { name: 'Twist', min: '−', max: '+' } };
+
+/** The same bone on the other side (Left↔Right, _L↔_R, L_↔R_, .l↔.r, 左↔右), if `has(name)`. */
+export function otherBoneName(name, has) {
+  const swaps = [
+    [/Left/g, 'Right'], [/Right/g, 'Left'], [/left/g, 'right'], [/right/g, 'left'], [/LEFT/g, 'RIGHT'], [/RIGHT/g, 'LEFT'],
+    [/左/g, '右'], [/右/g, '左'],
+    [/(^|[^A-Za-z])L(?=[^a-z]|$)/g, '$1R'], [/(^|[^A-Za-z])R(?=[^a-z]|$)/g, '$1L'],
+    [/(^|[^A-Za-z])l(?=[^a-z]|$)/g, '$1r'], [/(^|[^A-Za-z])r(?=[^a-z]|$)/g, '$1l']
+  ];
+  for (const [from, to] of swaps) {
+    from.lastIndex = 0;
+    if (!from.test(name)) continue;
+    const other = name.replace(from, to);
+    if (other !== name && has(other)) return other;
+  }
+  return null;
+}
+
 export const otherSide = joint => (/^l[A-Z]/.test(joint) ? `r${joint.slice(1)}` : /^r[A-Z]/.test(joint) ? `l${joint.slice(1)}` : null);
 
 /** What an axis does for a joint: { name, min, max } (words for the min and max ends). */
@@ -243,14 +274,22 @@ export class JointLimits {
     return limits;
   }
 
+  /** One joint's limits: a body joint, or a minor bone ('x:<name>', defaults by its group). */
+  of(pkg, joint, group = null) {
+    if (!isMinor(joint)) return this.for(pkg)[joint];
+    const manifest = pkg?.manifest?.limits?.[joint];
+    const mine = this.overrides[pkg?.id]?.[joint];
+    return { ...minorDefault(group), ...cleanJoint(manifest), ...cleanJoint(mine) };
+  }
+
   /** Is this axis changed from the default (by the manifest or the Rig view)? */
-  isChanged(pkg, joint, axis) {
-    const v = this.for(pkg)[joint]?.[axis], d = DEFAULT_LIMITS[joint]?.[axis];
+  isChanged(pkg, joint, axis, group = null) {
+    const v = this.of(pkg, joint, group)?.[axis], d = (isMinor(joint) ? minorDefault(group) : DEFAULT_LIMITS[joint])?.[axis];
     return !!v && !!d && (v[0] !== d[0] || v[1] !== d[1]);
   }
 
   set(packageId, joint, axis, range) {
-    if (!LIMITED.includes(joint) || !AXES.includes(axis)) return;
+    if ((!LIMITED.includes(joint) && !isMinor(joint)) || !AXES.includes(axis)) return;
     const r = [Math.round(range[0]), Math.round(range[1])];
     if (r[0] > r[1]) r.reverse();
     (this.overrides[packageId] ??= {})[joint] = { ...this.overrides[packageId][joint], [axis]: r };
@@ -266,10 +305,9 @@ export class JointLimits {
   }
 
   /** Copy one side's joint to the other side, mirrored. */
-  mirrorJoint(pkg, joint) {
-    const other = otherSide(joint);
+  mirrorJoint(pkg, joint, other = otherSide(joint), group = null) {
     if (!other) return null;
-    const m = mirror(this.for(pkg)[joint]);
+    const m = mirror(this.of(pkg, joint, group));
     for (const axis of AXES) this.set(pkg.id, other, axis, m[axis]);
     return other;
   }
@@ -284,7 +322,7 @@ export class JointLimits {
     if (data?.type !== 'mr-house-limits' || typeof data.limits !== 'object') throw new Error('not an MR House limits file');
     const limits = {};
     for (const [joint, value] of Object.entries(data.limits)) {
-      if (!LIMITED.includes(joint)) continue;
+      if (!LIMITED.includes(joint) && !isMinor(joint)) continue;
       const clean = cleanJoint(value);
       if (Object.keys(clean).length) limits[joint] = clean;
     }

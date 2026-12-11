@@ -113,6 +113,10 @@ body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
 .rig-node.selected { background: #a16207; color: #fff; }
 .rig-node.changed { color: #fbbf24; } .rig-node.selected.changed { color: #fff; }
 .rig-node:disabled { opacity: .5; }
+.rig-row { display: flex; gap: 4px; align-items: stretch; }
+.rig-row .rig-node { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rig-node.minor { font-size: 13px; padding: 6px 8px; background: #0b1220; }
+.rig-toggle { flex: none; min-width: 44px; padding: 4px 6px; font-size: 13px; background: #1f2937; border-radius: 8px; }
 .rig-joint-title { margin: 0 0 6px; font-size: 18px; font-weight: 700; color: #fde047; }
 .rig-axis { margin: 8px 0; padding: 8px 10px; border-left: 4px solid var(--axis); border-radius: 8px; background: #111827; }
 .rig-axis-head { display: flex; justify-content: space-between; gap: 8px; font-size: 14px; }

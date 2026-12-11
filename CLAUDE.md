@@ -247,6 +247,14 @@ For a work session (feedback → change → test → PR → deploy) use the
   hands from `FineRig.palms` (forward + palm normal per hand) else forearm→hand; eyes `eyes` pointer). GLB `sampleJoints` applies
   the keyframe's fine/extra values only (held ones and mouth morphs put back). Menu Animate tab **Bones filter** (`menu.animBones`,
   `animbones:open/close`) shows `_bones(companion, true)` in the tab. In test:xr. Not headset-tested.
+- PR #29 (v0.9.2, every bone in the Rig view): jointLimits `isMinor` ('x:<bone>' keys), `minorDefault(group)` (Fingers / Face /
+  other), `MINOR_AXES`, `otherBoneName`; JointLimits `of(pkg, joint, group)`, `isChanged(…, group)`, `set`/`import` take minor keys,
+  `mirrorJoint(pkg, joint, other, group)`. GlbHumanoid `_minor` Map (built in `_setupGhostBones`: bone, rest, frame = +Y along the bone
+  to its first child, group, length), `minorAngles` / `minorRotation` / `minorLimits`, `_limitMinor` in `_solveExtra` (`drag.raw` =
+  unlimited aim, so soft give / BREAK work), `limitState('x:…')`. RigView `_entries()` = whole model bone tree (body bones under
+  joint names, minor 'x:' entries, bones above hips no limits), collapsible minor branches (`expanded`, `.rig-toggle`, dots only for
+  visible rows), minor Try applied after update (`_applyMinorTries`), arcs in the bone's rest frame. FineRig curl/spread not limited.
+  In test:xr (fixture hair / fingers). Not headset-tested.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D

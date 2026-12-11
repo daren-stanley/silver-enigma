@@ -626,6 +626,18 @@ limits…*), made for the phone:
 - **Default** puts the joint back; **Copy to right …** mirrors it onto the
   other side; **All defaults** resets the character. Changed joints are
   marked • in amber.
+- **Every bone** of a rigged model is in the tree and on the stage, not just the
+  body joints: fingers, eyes, jaw, hair, skirt, ribbons… (smaller dots, under
+  their real bone names). A branch with bones below shows **▸ n**: tap it to
+  open it (tapping a dot opens the branch down to it). These minor bones have
+  the same three ranges, measured in the bone's own frame from its rest pose
+  (+Y along the bone): swing front / back, swing sideways, twist. Defaults are
+  wide guesses by group (fingers, face, everything else). They hold when you
+  drag the bone by its purple / pink dot in the headset ("All" joints), with
+  the same soft give and break-through as body joints. Fingers moved by
+  fingertip curl / spread (Fine joints) and hand shapes aren't limited.
+  **Copy to …** finds the other side's bone by name (L/R, Left/Right, 左/右).
+  Bones above the hips (a root bone) move the whole body: listed, no limits.
 - Limits are kept in the browser you set them in. To use the phone's limits in
   the headset: **Export** (the phone's share sheet, or a download), send the
   file to yourself, then in the headset's Rig view **Import…** and pick it.
