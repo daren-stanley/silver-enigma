@@ -293,6 +293,40 @@ export class WireframeHumanoid {
     this._writeJoints();
   }
 
+  /**
+   * Where the body grab points would be in a still pose (a keyframe), in root
+   * space, without changing what is shown: for keyframe ghosts. The pose is
+   * applied for a moment (no hand-moved joints, no look-at) and put back.
+   */
+  sampleJoints(pose) {
+    // Exactly what is shown now (look-at, fingers, extra bones...) goes back afterwards.
+    const nodes = [];
+    this.root.traverse(node => nodes.push([node, node.position.clone(), node.quaternion.clone()]));
+    const saved = { preview: this._preview, hipsY: this._hipsY, offset: this._offset.clone(), current: {} };
+    const quats = {};
+    for (const name in this._current) { saved.current[name] = this._current[name].clone(); quats[name] = new THREE.Quaternion(); }
+    this._preview = pose;
+    this._poseTargets(quats, null);
+    for (const name in quats) this._current[name].copy(quats[name]);
+    this._hipsY = this._targetHipsY();
+    this._offset.fromArray(pose.offset ?? [0, 0, 0]);
+    this._writeJoints();
+    this._afterSample();
+    this.root.updateWorldMatrix(true, true);
+    const points = {};
+    for (const joint of GRAB_JOINTS) points[joint] = this.root.worldToLocal(this.grabJointWorld(joint, new THREE.Vector3()));
+    this._preview = saved.preview;
+    for (const name in saved.current) this._current[name].copy(saved.current[name]);
+    this._hipsY = saved.hipsY;
+    this._offset.copy(saved.offset);
+    for (const [node, position, quaternion] of nodes) { node.position.copy(position); node.quaternion.copy(quaternion); }
+    this.root.updateWorldMatrix(true, true);
+    return points;
+  }
+
+  /** GlbHumanoid: move the model's bones after the driver changed (sampleJoints). */
+  _afterSample() {}
+
   /** Show a pose that isn't in the library (an animation being made); null goes back. */
   previewPose(pose) {
     this._preview = pose;

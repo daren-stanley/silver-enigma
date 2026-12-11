@@ -318,6 +318,8 @@ export class GlbHumanoid extends WireframeHumanoid {
     return world(driver[0]).add(worldTarget.clone().sub(world(model[0])).multiplyScalar(ratio));
   }
 
+  _afterSample() { this._retarget(); }
+
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);
     this._retarget();

@@ -202,6 +202,20 @@ For a work session (feedback → change → test → PR → deploy) use the
   `_pinsPullBack`), so knee-down kneels. Pose sounds only in MR (`sounds.active = () => runtime.presenting`, stopped on
   session end). Name tags over yellow / held dots (`Interaction._drawLabels`, `jointLabel` = label · model bone name,
   "(anchored)"; `interaction.jointLabels` for tests). All in test:xr. Not headset-tested.
+- PR #25 (v0.8.0, keyframe ghosts): `src/ui/GhostSkeletons.js` (scene child, not in `markers`) draws stick figures
+  (dots + thin cylinders, GRAB points hips/chest/head/elbows/hands/knees/feet) for `Interaction.ghostFrames()`: after `add`
+  (`anim.adding`) the frame just added (pink, 'prev'); with a frame picked (`sel`/`edit`/`del` clear `adding`) the one before
+  (pink) and after (green). `interaction.ghosts` 'both'/'prev'/'off' (`animation('ghosts')`, Animate-tab button next to Delete
+  keyframe). Points from `companion.sampleJoints(pose)` (root space; applies the pose for a moment, then restores every node's
+  position/quaternion under root; GlbHumanoid `_afterSample` = `_retarget`), cached per frame object (`_ghostCache`, new object
+  on Update). Hidden while playing. MR only (interaction.update). In test:xr (wireframe + GLB). Not headset-tested.
+- Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits:
+  per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
+  toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D
+  page (bone tree, tap a joint, sliders, preview arcs; touch orbit / pinch); (3) **standard MR companion rig**: one skeleton
+  definition (names, roles, limits) with an **A-pose** rest (arms ~45° down); each model mapped once and rest pose corrected by
+  bone rotations (no adding/removing bones, so skin weights stay), optional export of a renamed .glb. Skin weights not edited.
+  Roboticela/Animator rejected as a base (AGPL, archived, React/R3F/three 0.185, no touch input).
 - Waiting on: user's headset test of Chizuru via My models (skirt recolour coverage,
   ribbon fit, sofa sitting, file picker accepting .glb).
 - Ideas not started: male characters + wider wardrobe zones, more accessory types,
