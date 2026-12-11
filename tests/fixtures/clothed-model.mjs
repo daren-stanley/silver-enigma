@@ -40,6 +40,8 @@ for (const [side, x] of [['L', 1], ['R', -1]]) {
 // A ponytail: three bones behind the head that nothing else drives ("All" joints mode).
 BONES.push(['J_Sec_Hair1_01', 'Head', [0, 0.12, -0.1]], ['J_Sec_Hair2_01', 'J_Sec_Hair1_01', [0, -0.1, -0.03]],
   ['J_Sec_Hair3_01', 'J_Sec_Hair2_01', [0, -0.1, 0]]);
+// A skirt flap on its own bones, moving only the Bottoms (its dots hide when the bottoms are off).
+BONES.push(['J_Sec_Skirt1_01', 'Hips', [0, -0.05, 0.14]], ['J_Sec_Skirt2_01', 'J_Sec_Skirt1_01', [0, -0.15, 0.02]]);
 
 function box(w, h, d, y, color, name, boneIndex) {
   const geometry = new THREE.BoxGeometry(w, h, d).translate(0, y, 0);
@@ -67,8 +69,10 @@ export async function clothedModel() {
     box(0.3, 1.6, 0.2, 0.8, 0xf2c9a8, 'N00_000_00_Body_00_SKIN', at('Hips')),
     box(0.36, 0.45, 0.26, 1.3, 0x2244aa, 'N00_002_01_Tops_01_CLOTH', at('Chest')),
     box(0.38, 0.3, 0.28, 0.85, 0x111111, 'N00_003_01_Bottoms_01_CLOTH', at('Hips')),
-    box(0.34, 0.1, 0.3, 0.05, 0x553322, 'N00_007_03_Shoes_01_CLOTH', at('Hips'))
+    box(0.34, 0.1, 0.3, 0.05, 0x553322, 'N00_007_03_Shoes_01_CLOTH', at('Hips')),
+    box(0.2, 0.15, 0.03, 0.8, 0x111111, 'N00_003_01_Bottoms_02_CLOTH', at('J_Sec_Skirt1_01'))
   ];
+  meshes.at(-1).geometry.translate(0, 0, 0.15);
   // A face with a VRoid-style blink morph (eye-close shape: the box squashes).
   const face = box(0.18, 0.22, 0.2, 1.62, 0xf2c9a8, 'N00_000_00_Face_00_SKIN', at('Head'));
   const closed = face.geometry.attributes.position.clone();
