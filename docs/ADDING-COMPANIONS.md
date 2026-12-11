@@ -656,6 +656,14 @@ keyframe**, a **pink** ghost shows the keyframe you just added (you're posing
 the next one). With a keyframe number picked, pink is the keyframe before it and
 **green** the one after. The **Ghosts** button (next to Delete keyframe) cycles
 before + after → before only → off. They hide while the animation plays.
+Each ghost also has **pointers** (a stick with a cone) for which way the head
+faces, the fingers point (with a short stub for the palm), the toes point and,
+on rigged models with eye bones, where the eyes look. On rigged models every
+other bone a keyframe moved (fingers, jaw, eyes, hair, skirt…), however
+little, is drawn as thin sticks; a bone moved in either ghost shows in both, so
+you can compare. **Bones filter** (top right of the Animate tab) shows the bone
+groups without leaving the animation: hiding a group hides its dots *and* its
+ghost bones (Face also hides the eye pointer). **◀ Keyframes** goes back.
 
 To change a saved animation: pick it in the Poses tab and press **Edit ▶**
 (or, with no keyframes in progress, pick it under "Or change a saved one" in

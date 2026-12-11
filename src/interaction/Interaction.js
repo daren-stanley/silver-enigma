@@ -449,7 +449,38 @@ export class Interaction {
       }
       return { kind, points: cached.points };
     });
+    // Other bones (fingers, eyes, hair…): any that moved in one of the ghosts is drawn in each, so they compare.
+    const moved = new Set();
+    for (const { points } of ghosts) for (const bone of points.bones?.moved ?? []) moved.add(bone);
+    const list = moved.size && companion.ghostBoneList ? companion.ghostBoneList(moved) : [];
+    for (const ghost of ghosts) ghost.extra = this._ghostSegments(ghost.points.bones, list);
+    // The eye pointer goes with the Face group; head / hand / foot pointers always show.
+    const faceHidden = !companion.ghostGroupShown('Face');
+    for (const ghost of ghosts) ghost.pointers = (ghost.points.pointers ?? []).filter(p => p.key !== 'eyes' || !faceHidden);
     this._ghosts.show(ghosts, companion.root);
+  }
+
+  /** Sticks and dots (root space) for a ghost's other bones. */
+  _ghostSegments(sample, list) {
+    const out = { segments: [], dots: [] };
+    if (!sample || !list.length) return out;
+    const seen = new Set();
+    const add = (a, b) => {
+      const pa = sample.pos.get(a), pb = b.isVector3 ? b : sample.pos.get(b);
+      const key = b.isVector3 ? `${a.uuid}>tip` : a.uuid < b.uuid ? `${a.uuid}|${b.uuid}` : `${b.uuid}|${a.uuid}`;
+      if (!pa || !pb || seen.has(key)) return;
+      seen.add(key);
+      out.segments.push([pa, pb]);
+    };
+    for (const g of list) {
+      if (g.parent) add(g.parent, g.bone);
+      for (const child of g.children) add(g.bone, child);
+      const tip = sample.tips.get(g.bone);
+      if (tip) add(g.bone, tip);
+      const p = sample.pos.get(g.bone);
+      if (p) out.dots.push(p);
+    }
+    return out;
   }
 
   /** A keyframe as a still pose, to keep editing from it. */

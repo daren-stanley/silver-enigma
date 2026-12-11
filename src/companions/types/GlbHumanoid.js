@@ -6,6 +6,8 @@ import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
 import { FineRig, findFineBones, MOUTH_NAMES } from './fineBones.js';
 
+const GHOST_MOVED = 1.5 * Math.PI / 180; // a bone turned more than this from rest shows on keyframe ghosts
+
 const DOWN = new THREE.Vector3(0, -1, 0);
 const LIMB_CHILD = {
   lUpperArm: 'lForearm', lForearm: 'lHand', rUpperArm: 'rForearm', rForearm: 'rHand',
@@ -118,6 +120,105 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._setupGarments(pkg.garments ?? []);
     this._setupLife(pkg);
     this._setupExtraBones(pkg);
+    this._setupGhostBones();
+  }
+
+  // ---------------------------------------------------- keyframe ghosts --
+  /**
+   * Keyframe ghosts show, beside the body sticks, every other bone that a
+   * keyframe moved (fingers, eyes, jaw, hair, skirt…) and pointers for which
+   * way the head, hands, feet and eyes face. Rest data is read here, while
+   * the model is still at rest.
+   */
+  _setupGhostBones() {
+    this.root.updateMatrixWorld(true);
+    const body = new Set(Object.values(this.bones).filter(Boolean));
+    const fingers = Object.values(this.fineRig?.fingers ?? {});
+    const eyes = new Set((this.fineRig?.eyes ?? []).map(e => e.bone));
+    const groupOf = new Map();
+    for (const f of fingers) for (const b of f.bones) groupOf.set(b, 'Fingers');
+    for (const b of eyes) groupOf.set(b, 'Face');
+    if (this.fineRig?.jaw) groupOf.set(this.fineRig.jaw, 'Face');
+    for (const [key, group] of this._dotGroups ?? []) {
+      const bone = this._extraDots.get(key)?.bone;
+      if (bone && !groupOf.has(bone)) groupOf.set(bone, group);
+    }
+    this._ghostBones = [];
+    this.model.traverse(node => {
+      if (!node.isBone || body.has(node)) return;
+      const children = node.children.filter(c => c.isBone);
+      // A last bone gets a stub the way it points (a finger: up to its tip); eyes have their own pointer.
+      let tip = null;
+      if (!children.length && !eyes.has(node)) {
+        const finger = fingers.find(f => f.bones.at(-1) === node);
+        tip = finger ? finger.tipLocal.clone() : node.position.clone().multiplyScalar(0.5);
+        if (tip.lengthSq() < 1e-10) tip = null;
+      }
+      this._ghostBones.push({ bone: node, parent: node.parent?.isBone ? node.parent : null, children, tip, rest: node.quaternion.clone(), group: groupOf.get(node) ?? null, key: `x:${node.name}` });
+    });
+    // Pointers, as directions in each bone's own frame (the model faces +Z in root space at rest).
+    const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
+    const inBone = (bone, dirRoot) => dirRoot.clone().applyQuaternion(rootQ).applyQuaternion(bone.getWorldQuaternion(new THREE.Quaternion()).invert()).normalize();
+    const at = bone => this.root.worldToLocal(bone.getWorldPosition(new THREE.Vector3()));
+    const forward = new THREE.Vector3(0, 0, 1);
+    const hand = s => {
+      const bone = this.bones[`${s}Hand`];
+      const palm = this.fineRig?.palms?.[s];
+      if (palm) return [`${s}Hand`, bone, palm.forward.clone(), 0.1, palm.normal.clone()];
+      return [`${s}Hand`, bone, inBone(bone, at(bone).sub(at(this.bones[`${s}Forearm`]))), 0.1, null];
+    };
+    this._pointerSpec = [
+      ['head', this.bones.head, inBone(this.bones.head, forward), 0.14, null],
+      hand('l'), hand('r'),
+      ['lFoot', this.bones.lFoot, inBone(this.bones.lFoot, forward), 0.14, null],
+      ['rFoot', this.bones.rFoot, inBone(this.bones.rFoot, forward), 0.14, null]
+    ];
+  }
+
+  _ghostPointers() { return this._pointerSpec ?? []; }
+
+  _samplePointers() {
+    const out = super._samplePointers();
+    const rig = this.fineRig;
+    if (rig?.eyes.length) {
+      const from = rig._eyeCenter(new THREE.Vector3());
+      const look = rig.pointWorld('eyes', this.fineValues(), new THREE.Vector3());
+      const to = from.clone().lerp(look, 1.6);
+      out.push({ key: 'eyes', from: this.root.worldToLocal(from), to: this.root.worldToLocal(to), palm: null });
+    }
+    return out;
+  }
+
+  /** { pos, tips: Map(bone -> root-space point), moved: Set(bone) } for the pose applied now. */
+  _sampleBones() {
+    const pos = new Map(), tips = new Map(), moved = new Set();
+    const at = (bone, local) => this.root.worldToLocal(local ? bone.localToWorld(local.clone()) : bone.getWorldPosition(new THREE.Vector3()));
+    for (const b of Object.values(this.bones)) if (b) pos.set(b, at(b));
+    for (const g of this._ghostBones) {
+      pos.set(g.bone, at(g.bone));
+      if (g.tip) tips.set(g.bone, at(g.bone, g.tip));
+      if (g.bone.quaternion.angleTo(g.rest) > GHOST_MOVED) moved.add(g.bone);
+    }
+    return { pos, tips, moved };
+  }
+
+  /** The ghost bones to draw for these moved bones: hidden groups and taken-off clothes left out. */
+  ghostBoneList(moved) {
+    return this._ghostBones.filter(g => moved.has(g.bone) && this.ghostGroupShown(g.group) && (!this._extraDots.has(g.key) || this._dotShown(g.key)));
+  }
+
+  /** Keyframe values only (nothing set by hand); mouth morphs and extra-bone bookkeeping put back. */
+  sampleJoints(pose) {
+    const saved = { fine: this._heldFine, extra: this._heldExtra, applied: new Set(this._extraApplied) };
+    const morphs = (this.fineRig?.mouthMorphs ?? []).map(m => [m, m.mesh.morphTargetInfluences[m.index]]);
+    this._heldFine = {};
+    this._heldExtra = {};
+    try { return super.sampleJoints(pose); } finally {
+      this._heldFine = saved.fine;
+      this._heldExtra = saved.extra;
+      this._extraApplied = saved.applied;
+      for (const [m, value] of morphs) m.mesh.morphTargetInfluences[m.index] = value;
+    }
   }
 
   // -------------------------------------------------- extra bones ("All") --
@@ -399,7 +500,11 @@ export class GlbHumanoid extends WireframeHumanoid {
     return world(driver[0]).add(worldTarget.clone().sub(world(model[0])).multiplyScalar(ratio));
   }
 
-  _afterSample() { this._retarget(); }
+  _afterSample() {
+    this._retarget();
+    this.fineRig?.apply(this.fineValues());
+    this._applyExtra();
+  }
 
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);

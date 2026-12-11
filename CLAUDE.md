@@ -240,6 +240,13 @@ For a work session (feedback → change → test → PR → deploy) use the
   in the joint's parent frame + needle, Default / Copy to other side / All defaults / Stand again, Export (share sheet or download) /
   Import… (file). Opened from the selected bar **Rig…** and edit dialog. `mrHouse.jointLimits`, `mrHouse.rigView`. All in test:xr
   (wireframe + GLB rig view). Not headset-tested; limits only live in the browser they were set in (export/import to move them).
+- PR #28 (v0.9.1, ghost bones): ghosts draw every other bone a keyframe moved (> 1.5° from rest; GlbHumanoid `_setupGhostBones`
+  → `_ghostBones` {bone, parent, children, tip, rest, group}; `_sampleBones` → `points.bones` {pos, tips, moved}; union of moved
+  across shown ghosts, `ghostBoneList(moved)` filters hidden groups / garments; `Interaction._ghostSegments`) as thin sticks, plus
+  pointers (`_ghostPointers` = [joint, node, dir in node frame, length, palm dir]; wireframe: driver axes; GLB: rest directions,
+  hands from `FineRig.palms` (forward + palm normal per hand) else forearm→hand; eyes `eyes` pointer). GLB `sampleJoints` applies
+  the keyframe's fine/extra values only (held ones and mouth morphs put back). Menu Animate tab **Bones filter** (`menu.animBones`,
+  `animbones:open/close`) shows `_bones(companion, true)` in the tab. In test:xr. Not headset-tested.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D

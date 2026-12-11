@@ -32,6 +32,7 @@ export class FloatingMenu extends CanvasPanel {
     this.actions = actions;
     this.library = library;
     this.tab = 'poses';
+    this.animBones = false; // Animate tab showing the Bones filter
     this.zone = null;
     this.posePage = 0;
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
@@ -87,7 +88,7 @@ export class FloatingMenu extends CanvasPanel {
    * stays put while a ray is on the menu, so buttons don't move under it.
    */
   _refreshBones() {
-    if (!this.mesh.visible || this.tab !== 'bones' || this.keyboard) return;
+    if (!this.mesh.visible || !(this.tab === 'bones' || (this.tab === 'animate' && this.animBones)) || this.keyboard) return;
     const now = performance.now() / 1000;
     if (now - (this._bonesAt ?? 0) < BONES_REFRESH) return;
     this._bonesAt = now;
@@ -166,7 +167,8 @@ export class FloatingMenu extends CanvasPanel {
     const companion = this.companions.selected;
     if (kind === 'close') return this.close();
     if (kind === 'key') return this.keyboard && this._key(a);
-    if (kind === 'tab') { this.tab = a; return this.redraw(); }
+    if (kind === 'tab') { this.tab = a; this.animBones = false; return this.redraw(); }
+    if (kind === 'animbones') { this.animBones = a === 'open'; this._bonesAt = 0; return this.redraw(); }
     if (kind === 'select') { this.companions.select(this.companions.items[+a]); return this.redraw(); }
     if (kind === 'addpkg') { this.actions.addCompanion(a); return this.redraw(); }
     if (kind === 'anim') { this.actions.animation(a, b); return this.redraw(); }
@@ -251,10 +253,10 @@ export class FloatingMenu extends CanvasPanel {
     this.ctx.fillText(text, 40, y, W - 80);
   }
 
-  _label(text, y) {
+  _label(text, y, width = W - 80) {
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '600 28px system-ui, sans-serif';
-    this.ctx.fillText(text, 40, y, W - 80);
+    this.ctx.fillText(text, 40, y, width);
   }
 
   /** Pose buttons (saved poses last, marked ★), then Save pose / Delete. */
@@ -321,8 +323,11 @@ export class FloatingMenu extends CanvasPanel {
 
   /** Keyframes of the animation being made, their times, play / save. */
   _animate(companion) {
+    // The Bones filter, without leaving the animation (Bones filter / ◀ Keyframes, top right).
+    if (this.animBones) return this._bones(companion, true);
     const anim = this.actions.anim;
     const { ctx } = this;
+    this.button('animbones:open', 'Bones filter', W - 236, 188, 196, 50, { small: true });
     if (!anim.frames.length) {
       // Saved animations to change.
       const mine = companion.poseOrder.filter(key => companion.poses[key].custom && companion.poses[key].frames);
@@ -332,7 +337,7 @@ export class FloatingMenu extends CanvasPanel {
       }
     }
     const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
-    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224);
+    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224, W - 300);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
@@ -522,14 +527,15 @@ export class FloatingMenu extends CanvasPanel {
    * Groups come from the first word of the bone names; ordered by how many of
    * their dots are near a controller now, then by size.
    */
-  _bones(companion) {
+  _bones(companion, inAnimate = false) {
+    if (inAnimate) this.button('animbones:close', '◀ Keyframes', W - 236, 188, 196, 50, { small: true, selected: true });
     const groups = this._boneGroups();
     if (!groups.length) {
       this._note('No bone groups: rigged models with hair, skirt, face or finger bones have them.');
       this._limitsButton();
       return;
     }
-    this._label('Lit = dots shown. Nearest your controllers first (near / all).', 224);
+    this._label(inAnimate ? 'Lit = dots and ghost bones shown. Nearest first.' : 'Lit = dots shown. Nearest your controllers first (near / all).', 224, inAnimate ? W - 300 : W - 80);
     this._limitsButton();
     const cols = 4;
     const w = (W - 80 - 12 * (cols - 1)) / cols;

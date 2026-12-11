@@ -679,9 +679,10 @@ try {
       const { interaction, companions } = window.mrHouse;
       const c = companions.selected;
       const ghost = interaction._ghostCache.get(interaction.anim.frames[1]).points.rHand.clone();
-      return { shown: interaction._ghosts.shown, apart: c.root.localToWorld(ghost).distanceTo(c.grabJointWorld('rHand')) };
+      return { shown: interaction._ghosts.shown, apart: c.root.localToWorld(ghost).distanceTo(c.grabJointWorld('rHand')), counts: interaction._ghosts.counts };
     });
     assert.deepEqual(g.shown, ['next']);
+    assert.equal(g.counts.next.pointers, 5, 'pointers: head, hands, feet');
     assert.ok(g.apart > 0.15, `the pointing hand ghost is away from the standing hand (${g.apart.toFixed(2)} m)`);
   });
   await step('Ghosts button cycles before-only / off / both', async () => {
@@ -691,6 +692,13 @@ try {
     assert.deepEqual(await page.evaluate(() => window.mrHouse.interaction._ghosts.shown), []);
     await aimAtButton('menu', 'anim:ghosts'); await tap('right', 'trigger');
     assert.equal(await page.evaluate(() => window.mrHouse.interaction.ghosts), 'both');
+  });
+  await step('Animate: Bones filter opens in the tab and goes back to the keyframes', async () => {
+    await aimAtButton('menu', 'animbones:open'); await tap('right', 'trigger');
+  }, async () => {
+    assert.deepEqual(await page.evaluate(() => [window.mrHouse.menu.tab, window.mrHouse.menu.animBones, window.mrHouse.interaction.editing]), ['animate', true, true]);
+    await aimAtButton('menu', 'animbones:close'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.menu.animBones), false);
   });
   const arm = () => page.evaluate(() => window.mrHouse.companions.selected.joints.rUpperArm.quaternion.toArray());
   await step('▶ Play loops between the keyframes', async () => { await aimAtButton('menu', 'anim:play'); await tap('right', 'trigger'); }, async () => {
@@ -932,6 +940,36 @@ try {
       assert.equal(saved.companions[saved.selected].boneGroupsOff, undefined, 'nothing hidden in the layout');
       await page.evaluate(() => window.mrHouse.menu.close());
       console.log('  ✓ bone groups hide / show, nearest first');
+      // Keyframe ghosts of a rigged model: moved fingers / hair show as thin sticks, pointers for head, hands, feet, eyes.
+      const gb = await page.evaluate(() => {
+        const { companions, interaction } = window.mrHouse;
+        const c = companions.selected;
+        c.setPose('stand', true);
+        const finger = c.fineRig.fingers.lIndex.bones[0];
+        const before = finger.quaternion.clone();
+        const points = c.sampleJoints({ ...c.poses.stand, fine: { lIndex: [1, 0] }, extra: {}, label: 'Keyframe' });
+        const moved = points.bones.moved;
+        const list = c.ghostBoneList(moved);
+        interaction.toggleBoneGroup('Fingers');
+        const hidden = c.ghostBoneList(moved).filter(g => g.group === 'Fingers').length;
+        interaction.toggleBoneGroup('Fingers');
+        const segs = interaction._ghostSegments(points.bones, list);
+        return {
+          finger: moved.has(finger), list: list.length, fingers: list.filter(g => g.group === 'Fingers').length, hidden,
+          segments: segs.segments.length, put: before.angleTo(finger.quaternion),
+          pointers: points.pointers.map(p => p.key + (p.palm ? '+palm' : '')),
+          dirs: Object.fromEntries(points.pointers.map(p => [p.key, p.to.clone().sub(p.from).normalize().toArray()]))
+        };
+      });
+      assert.ok(gb.finger, 'the curled finger counts as moved');
+      assert.ok(gb.fingers >= 2 && gb.segments >= gb.fingers, `finger bones drawn (${gb.fingers} bones, ${gb.segments} sticks)`);
+      assert.equal(gb.hidden, 0, 'hidden Fingers group leaves the ghost too');
+      assert.ok(gb.put < 1e-6, 'finger put back after sampling');
+      for (const k of ['head', 'lHand+palm', 'rHand+palm', 'lFoot', 'rFoot', 'eyes']) assert.ok(gb.pointers.includes(k), `pointer ${k} in ${gb.pointers}`);
+      // Standing: head, feet and eyes point forward (+Z), hands down.
+      for (const k of ['head', 'lFoot', 'rFoot', 'eyes']) assert.ok(gb.dirs[k][2] > 0.6, `${k} points forward: ${gb.dirs[k].map(v => v.toFixed(2))}`);
+      for (const k of ['lHand', 'rHand']) assert.ok(gb.dirs[k][1] < -0.5, `${k} points down: ${gb.dirs[k].map(v => v.toFixed(2))}`);
+      console.log('  ✓ ghosts show moved fingers and which way head / hands / feet / eyes point');
       // Rig view on a rigged model: its own copy of the model, dots on the model's bones, arcs, Try bends that copy only.
       const rig = await page.evaluate(() => {
         const { rigView, companions } = window.mrHouse;
