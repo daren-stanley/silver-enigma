@@ -202,6 +202,10 @@ For a work session (feedback → change → test → PR → deploy) use the
   `_pinsPullBack`), so knee-down kneels. Pose sounds only in MR (`sounds.active = () => runtime.presenting`, stopped on
   session end). Name tags over yellow / held dots (`Interaction._drawLabels`, `jointLabel` = label · model bone name,
   "(anchored)"; `interaction.jointLabels` for tests). All in test:xr. Not headset-tested.
+- PR #24 (v0.7.1): purple / pink dots hide when everything their bone (and bones below) skins is hidden: `_boneParts()`
+  (per skinned mesh, or per material group on many-material meshes) + `_dotShown(key)` (cache cleared in `_applyGarment`;
+  tips with no skin go with the nearest skinning ancestor). Filters extra/skippedGrabJoints and nearbyExtraJoints. Fixture has a
+  skirt flap (J_Sec_Skirt1/2_01, Bottoms_02 mesh). In test:xr. Not headset-tested.
 - PR #25 (v0.8.0, keyframe ghosts): `src/ui/GhostSkeletons.js` (scene child, not in `markers`) draws stick figures
   (dots + thin cylinders, GRAB points hips/chest/head/elbows/hands/knees/feet) for `Interaction.ghostFrames()`: after `add`
   (`anim.adding`) the frame just added (pink, 'prev'); with a frame picked (`sel`/`edit`/`del` clear `adding`) the one before

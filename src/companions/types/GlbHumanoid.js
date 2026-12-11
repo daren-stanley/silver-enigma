@@ -148,10 +148,76 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._extraApplied = new Set();
   }
 
-  /** Purple dots: bones nothing else moves (hair, skirt, tail…). */
-  get extraGrabJoints() { return [...this._extraDots].filter(([, d]) => !d.skipped).map(([key]) => key); }
+  /** Purple dots: bones nothing else moves (hair, skirt, tail…). Not for clothes taken off. */
+  get extraGrabJoints() { return [...this._extraDots].filter(([key, d]) => !d.skipped && this._dotShown(key)).map(([key]) => key); }
   /** Pink dots: every other bone (helpers, finger segments, shoulders…): may do little, or fight the body rig. */
-  get skippedGrabJoints() { return [...this._extraDots].filter(([, d]) => d.skipped).map(([key]) => key); }
+  get skippedGrabJoints() { return [...this._extraDots].filter(([key, d]) => d.skipped && this._dotShown(key)).map(([key]) => key); }
+
+  /**
+   * Which visible parts each bone (with the bones below it) moves: { mesh, slot }
+   * per skinned mesh, or per material of a many-material mesh (MMD). Lets a
+   * purple / pink dot hide when everything it moves is hidden (clothes off,
+   * XPS alternate parts).
+   */
+  _boneParts() {
+    if (this._bonePartsMap) return this._bonePartsMap;
+    const own = new Map(); // bone -> Set of part keys
+    const parts = new Map(); // key -> { mesh, slot }
+    this.model.traverse(mesh => {
+      if (!mesh.isSkinnedMesh) return;
+      const geometry = mesh.geometry, index = geometry.attributes.skinIndex, weight = geometry.attributes.skinWeight;
+      if (!index || !weight) return;
+      const groups = Array.isArray(mesh.material) && geometry.groups.length ? geometry.groups : [{ start: 0, count: Infinity, materialIndex: undefined }];
+      for (const group of groups) {
+        const key = `${mesh.uuid}#${group.materialIndex ?? ''}`;
+        parts.set(key, { mesh, slot: group.materialIndex });
+        const vertices = new Set();
+        const end = Math.min(group.start + group.count, geometry.index ? geometry.index.count : index.count);
+        for (let i = group.start; i < end; i++) vertices.add(geometry.index ? geometry.index.getX(i) : i);
+        for (const v of vertices) for (let k = 0; k < 4; k++) {
+          if (weight.getComponent(v, k) <= 0.01) continue;
+          const bone = mesh.skeleton.bones[index.getComponent(v, k)];
+          if (!bone) continue;
+          if (!own.has(bone)) own.set(bone, new Set());
+          own.get(bone).add(key);
+        }
+      }
+    });
+    const all = new Map();
+    const collect = node => {
+      const set = new Set(own.get(node) ?? []);
+      for (const child of node.children) for (const key of collect(child)) set.add(key);
+      all.set(node, set);
+      return set;
+    };
+    collect(this.model);
+    this._bonePartsMap = { all, parts };
+    return this._bonePartsMap;
+  }
+
+  /** A dot is shown unless every part its bone moves is hidden (clothes taken off, hidden alternate parts). */
+  _dotShown(key) {
+    this._dotShownCache ??= new Map();
+    if (this._dotShownCache.has(key)) return this._dotShownCache.get(key);
+    const dot = this._extraDots.get(key);
+    let shown = true;
+    if (dot) {
+      const { all, parts } = this._boneParts();
+      // A bone that moves nothing itself (a tip) goes with the nearest bone above it that does.
+      let node = dot.bone, keys = all.get(node);
+      while (!keys?.size && node.parent && node !== this.model) { node = node.parent; keys = all.get(node); }
+      if (keys?.size) {
+        shown = [...keys].some(k => {
+          const { mesh, slot } = parts.get(k);
+          let visible = true;
+          for (let n = mesh; n && n !== this.root; n = n.parent) if (!n.visible) { visible = false; break; }
+          return visible && (slot === undefined || mesh.material[slot]?.visible !== false);
+        });
+      }
+    }
+    this._dotShownCache.set(key, shown);
+    return shown;
+  }
   hasExtraJoint(key) { return this._extraDots.has(key); }
   isSkippedJoint(key) { return !!this._extraDots.get(key)?.skipped; }
 
@@ -170,7 +236,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     const out = [];
     const p = new THREE.Vector3();
     for (const [key, dot] of this._extraDots) {
-      if (this._drags.has(key)) continue;
+      if (this._drags.has(key) || !this._dotShown(key)) continue;
       const distance = this._extraDotWorld(dot, p).distanceTo(point);
       if (distance <= maxDistance) out.push({ joint: key, distance });
     }
@@ -459,6 +525,7 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   _applyGarment(id, worn) {
+    this._dotShownCache?.clear(); // dots of bones that only move this garment hide / show with it
     for (const { mesh, slot } of this._garmentParts?.[id] ?? []) {
       if (slot === undefined) mesh.visible = worn;
       else mesh.material[slot].visible = worn;

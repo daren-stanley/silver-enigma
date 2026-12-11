@@ -564,6 +564,9 @@ fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
   dot sits halfway along its bone (or just past a tip). They can be gripped like
   purple ones but may do little, or be partly overridden by the body rig.
   Same-named bones get no dot (poses keep bones by name).
+- **Clothes taken off** (Clothes tab): purple and pink dots on bones that only
+  move those clothes (a skirt's bones, a jacket's tails) disappear, and come back
+  when you put them on again. Same for hidden alternate parts (XPS).
 - **Dots close together** (a hand and its finger segments, a ponytail tip):
   hold the controller there and push the **stick up / down** to step through
   them, nearest first (the wrist panel names the bone: "2/5: …"). The yellow dot

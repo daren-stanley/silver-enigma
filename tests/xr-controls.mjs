@@ -736,10 +736,22 @@ try {
     assert.deepEqual(await fine(), {}, 'a pose change resets them');
     // "All": every bone nothing else drives (the fixture's ponytail) gets a purple dot to swing.
     await step('wrist "Joints": fine → all', async () => { await aimAtButton('hud', 'joints'); await tap('right', 'trigger'); }, async s => {
-      assert.match(s.status, /All joints: 2 purple \+ \d+ pink bones/);
-      assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.extraGrabJoints.sort()), ['x:J_Sec_Hair1_01', 'x:J_Sec_Hair2_01'],
-        'the ponytail bones only: not the body, fingers or eyes');
+      assert.match(s.status, /All joints: 3 purple \+ \d+ pink bones/);
+      assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.extraGrabJoints.sort()), ['x:J_Sec_Hair1_01', 'x:J_Sec_Hair2_01', 'x:J_Sec_Skirt1_01'],
+        'the ponytail and skirt bones only: not the body, fingers or eyes');
     });
+    {
+      // Bottoms off: the skirt bones' dots (purple and pink) go; on again: back.
+      const skirtDots = () => page.evaluate(() => { const c = window.mrHouse.companions.selected; return [...c.extraGrabJoints, ...c.skippedGrabJoints].filter(k => /Skirt/.test(k)).sort(); });
+      assert.deepEqual(await skirtDots(), ['x:J_Sec_Skirt1_01', 'x:J_Sec_Skirt2_01'], 'skirt dots while worn');
+      await page.evaluate(() => window.mrHouse.interaction.toggleGarment('bottoms'));
+      assert.deepEqual(await skirtDots(), [], 'bottoms off: their bones have no dots');
+      assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.nearbyExtraJoints(window.mrHouse.companions.selected.grabJointWorld('x:J_Sec_Skirt1_01'), 0.02).length), 0, 'and can\'t be gripped');
+      assert.ok(await page.evaluate(() => window.mrHouse.companions.selected.extraGrabJoints.includes('x:J_Sec_Hair1_01')), 'hair dots stay');
+      await page.evaluate(() => window.mrHouse.interaction.toggleGarment('bottoms'));
+      assert.deepEqual(await skirtDots(), ['x:J_Sec_Skirt1_01', 'x:J_Sec_Skirt2_01'], 'bottoms on: dots back');
+      console.log('  ✓ bones of clothes taken off lose their dots');
+    }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
       const q0 = await hairQ();
