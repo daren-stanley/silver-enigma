@@ -638,6 +638,16 @@ limits…*), made for the phone:
   fingertip curl / spread (Fine joints) and hand shapes aren't limited.
   **Copy to …** finds the other side's bone by name (L/R, Left/Right, 左/右).
   Bones above the hips (a root bone) move the whole body: listed, no limits.
+- **Limits: on / off** (top bar) is the same switch as the headset's Bones tab.
+  On: **Try** stops each joint at its range (as posing by hand does in the
+  headset), and narrowing a range pulls a Try back inside. Off: joints turn
+  freely and a Try past its range shows red.
+- **Controls**: the chin (mouth open, by jaw bone or face shape) and eye
+  direction, the purple dots of the headset's Fine joints, are listed under
+  the head with sliders to try them. They are values, not bones, so they have
+  no ranges to set.
+- Branches that lead to body joints (a root / centre bone above the hips)
+  start open, so every bone on the way is listed.
 - **Clothes** (models with separate clothes): a button per garment, starting
   as the character is dressed in the room. Tap one to take it off in the Rig
   view and its bones (skirt flaps, ribbons, coat tails…) leave the tree and the

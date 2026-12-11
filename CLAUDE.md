@@ -261,6 +261,12 @@ For a work session (feedback → change → test → PR → deploy) use the
   copy, starts from the room companion's `style.garments` via `garmentsOf`; room untouched), All on. `_clothesShown(key)` hides
   minor entries (tree rows, ▸ counts, dots, select) whose bone moves only hidden parts: GlbHumanoid `boneShown(bone)` (split
   out of `_dotShown`). Picked bone hidden → nearest shown limited ancestor. In test:xr (fixture skirt flap). Not headset-tested.
+- PR #33 (v0.9.4, Rig view feedback): Limits button now also limits Try (`clampAngles` in `_slide`; `_clampTries` on limits on /
+  range narrowed). Controls `f:mouth` / `f:eyes` entries under head (from `fineRig`; `control: true`; purple dots via
+  `fineRig.pointWorld`; `_controlPanel` sliders → `tries['f:…']` → `setHeld(…, fine)`). Minor branches with body joints below start
+  expanded. In test:xr. Not headset-tested.
+- Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
+  named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D
