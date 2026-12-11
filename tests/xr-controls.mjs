@@ -1056,6 +1056,42 @@ try {
       assert.ok(clothes.roomWorn, 'the companion in the room keeps its clothes');
       assert.equal(clothes.restored, clothes.total, 'All on brings the skirt bones back');
       console.log('  ✓ Rig view clothes filter hides bones of clothes taken off');
+      // Limits button: on = Try stops at the range; off = free. Chin / eye controls listed and tried.
+      const lim = await page.evaluate(() => {
+        const { rigView, jointLimits } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        const on = rigView.limitsOn();
+        if (!on) document.querySelector('#rig-limits').click();
+        rigView.select('lShin');
+        const max = jointLimits.of(rigView.pkg, 'lShin').x[1];
+        const tryX = v => { const i = document.querySelector('.rig-axis[data-axis=x] input[data-kind=try]'); i.value = v; i.dispatchEvent(new Event('input')); return rigView.tries.lShin.x; };
+        const limited = tryX(Math.min(180, max + 60));
+        document.querySelector('#rig-limits').click(); // off
+        const free = tryX(Math.min(180, max + 60));
+        document.querySelector('#rig-limits').click(); // on again: clamps the Try back
+        const reclamped = rigView.tries.lShin.x;
+        const rows = [...document.querySelectorAll('#rig-tree .rig-node')].map(b => b.dataset.joint);
+        rigView.select('f:mouth');
+        const m = document.querySelector('#rig-joint input[data-control="0"]');
+        m.value = 80; m.dispatchEvent(new Event('input'));
+        const mouth = rigView.companion.fineValues().mouth?.[0];
+        rigView.select('f:eyes');
+        const e = document.querySelector('#rig-joint input[data-control="0"]');
+        e.value = 20; e.dispatchEvent(new Event('input'));
+        const eyes = rigView.companion.fineValues().eyes?.[0];
+        const hips = rows.includes('lThigh');
+        if (!on) document.querySelector('#rig-limits').click();
+        rigView.close();
+        return { max, limited, free, reclamped, mouthRow: rows.includes('f:mouth'), eyesRow: rows.includes('f:eyes'), mouth, eyes, hips };
+      });
+      assert.ok(Math.abs(lim.limited - lim.max) < 1, `limits on: Try stops at the knee's range (${lim.limited} vs ${lim.max})`);
+      assert.ok(lim.free > lim.max + 20, `limits off: Try goes past (${lim.free})`);
+      assert.ok(Math.abs(lim.reclamped - lim.max) < 1, 'limits back on pulls the Try inside');
+      assert.ok(lim.mouthRow && lim.eyesRow, 'chin and eye controls listed under the head');
+      assert.ok(Math.abs(lim.mouth - 0.8) < 0.01, `chin control opens the mouth (${lim.mouth})`);
+      assert.ok(Math.abs(lim.eyes - 20) < 0.5, `eye control turns the eyes (${lim.eyes})`);
+      assert.ok(lim.hips, 'leg joints listed');
+      console.log('  ✓ Rig view: Limits button limits Try; chin / eye controls');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());

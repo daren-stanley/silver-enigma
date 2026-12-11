@@ -44,7 +44,14 @@ export class RigView {
     this._onLimits = () => { if (this.pkg) this._refresh(); };
 
     this.$('#rig-close').addEventListener('click', () => this.close());
-    this.$('#rig-limits').addEventListener('click', () => { this.setLimitsOn(!this.limitsOn()); this._header(); });
+    this.$('#rig-limits').addEventListener('click', () => {
+      this.setLimitsOn(!this.limitsOn());
+      this._header();
+      if (this.limitsOn()) this._clampTries();
+      this._pose();
+      this._refresh();
+      this.report(this.limitsOn() ? 'Limits on: Try stops each joint at its range, here and when posing in the headset.' : 'Limits off: joints turn freely (Try shows red past a range).');
+    });
     this.$('#rig-reset-all').addEventListener('click', () => {
       if (!this.pkg || !confirm(`Put every joint of "${this.name}" back to the default limits?`)) return;
       this.limits.reset(this.pkg.id);
@@ -81,6 +88,8 @@ export class RigView {
     this._frame();
     this.entries = this._entries();
     this.expanded = new Set();
+    // Branches with body joints below them (a root / centre bone above the hips, a lower-body bone) start open.
+    for (const e of this.entries) if (!e.minor && !e.control) this._reveal(e.key);
     this._buildDots();
     this.limits.onChange = this._onLimits;
     this.select(this.selected && this._entry(this.selected)?.limited ? this.selected : 'lUpperArm');
@@ -203,6 +212,17 @@ export class RigView {
     const roots = [];
     c.model.traverse(node => { if (node.isBone && !node.parent?.isBone) roots.push(node); });
     for (const root of roots) walk(root, 0, null);
+    // Controls (the chin / eye dots of the headset's Fine joints): values, not bones, listed under the head.
+    const rig = c.fineRig;
+    const head = out.findIndex(e => e.key === 'head');
+    if (rig && head >= 0) {
+      const controls = [];
+      if (rig.hasMouth) controls.push({ key: 'f:mouth', label: `Chin · mouth open${rig.jaw ? ` · ${rig.jaw.name}` : ' (face shape)'}` });
+      if (rig.eyes?.length) controls.push({ key: 'f:eyes', label: `Eyes · look${rig.eyes.length ? ` · ${rig.eyes.map(e => e.bone.name).join(', ')}` : ''}` });
+      const list = controls.map(e => ({ ...e, depth: out[head].depth + 1, parent: 'head', children: [], limited: true, minor: false, control: true }));
+      out.splice(head + 1, 0, ...list);
+      for (const e of list) { this._entryMap.set(e.key, e); out[head].children.push(e.key); }
+    }
     return out;
   }
 
@@ -210,7 +230,7 @@ export class RigView {
   _name(key) { return isMinor(key) ? key.slice(2) : JOINT_NAMES[key]; }
   _group(key) { return isMinor(key) ? this.companion.minorBone?.(key)?.group ?? null : null; }
   _lim(key) { return this.limits.of(this.pkg, key, this._group(key)); }
-  _isChanged(key, axis) { return this._entry(key)?.limited && this.limits.isChanged(this.pkg, key, axis, this._group(key)); }
+  _isChanged(key, axis) { const e = this._entry(key); return !!e?.limited && !e.control && this.limits.isChanged(this.pkg, key, axis, this._group(key)); }
   _axisInfo(key, axis) { return isMinor(key) ? MINOR_AXES[axis] : axisInfo(key, axis); }
   _otherSide(key) {
     if (!isMinor(key)) return otherSide(key);
@@ -274,12 +294,14 @@ export class RigView {
       const selected = joint === this.selected;
       dot.visible = this._visible(joint) || (selected && this._clothesShown(joint));
       if (!dot.visible) continue;
-      if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
+      if (entry.control) this.companion.fineRig.pointWorld(joint.slice(2), this.companion.fineValues(), dot.position);
+      else if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
       else this.companion._jointWorld(joint, dot.position);
       const changed = AXES.some(axis => this._isChanged(joint, axis));
       dot.material.color.setHex(selected ? 0xfde047 : changed ? 0xfbbf24 : sideColor(joint));
       dot.material.opacity = !entry.limited ? 0.45 : 0.9;
-      const size = entry.minor ? r * 0.55 : r;
+      if (entry.control && !selected) dot.material.color.setHex(0xc084fc);
+      const size = entry.minor ? r * 0.55 : entry.control ? r * 0.8 : r;
       dot.scale.setScalar(selected ? size * 1.7 : size);
     }
   }
@@ -301,7 +323,9 @@ export class RigView {
   /** The preview pose: the standing pose with every "Try" value on top. */
   _pose() {
     const c = this.companion;
-    c.setHeld(Object.fromEntries(Object.entries(this.tries).filter(([joint]) => !isMinor(joint)).map(([joint, a]) => [joint, compose(a).toArray()])));
+    const body = Object.entries(this.tries).filter(([joint]) => !isMinor(joint) && !joint.startsWith('f:'));
+    const fine = Object.fromEntries(Object.entries(this.tries).filter(([joint]) => joint.startsWith('f:')).map(([joint, v]) => [joint.slice(2), v]));
+    c.setHeld(Object.fromEntries(body.map(([joint, a]) => [joint, compose(a).toArray()])), undefined, fine);
     c._applyPoseTargets(c._clock);
     c._snapToTargets();
     c.update(0);
@@ -316,6 +340,16 @@ export class RigView {
       if (m) m.bone.quaternion.copy(c.minorRotation(key, a));
     }
     c.root.updateMatrixWorld(true);
+  }
+
+  /** With limits on, every Try value is kept inside its joint's range. */
+  _clampTries() {
+    for (const [key, a] of Object.entries(this.tries)) {
+      const e = this._entry(key);
+      if (!e?.limited || e.control) continue;
+      const { x, z, y } = clampAngles(a, this._lim(key));
+      this.tries[key] = { x, z, y };
+    }
   }
 
   /** Where a joint is now ({ x, z, y } degrees): its Try values, else the standing pose's. */
@@ -336,7 +370,7 @@ export class RigView {
   _drawArcs() {
     this._clearArcs();
     const joint = this.selected;
-    if (!this._entry(joint)?.limited) return;
+    if (!this._entry(joint)?.limited || this._entry(joint).control) return;
     const c = this.companion;
     const frame = new THREE.Group();
     let rest, radius;
@@ -425,6 +459,7 @@ export class RigView {
     this.render();
     const caption = this.$('#rig-caption');
     const j = this.selected;
+    if (this._entry(j)?.control) { caption.textContent = `${this._entry(j).label.split(' · ')[0]}: a control (the purple dot), not a bone limit. Slide to try it. Tap a dot to pick a joint; drag to turn, pinch to zoom.`; return; }
     caption.textContent = `${this._name(j)}: red = ${this._axisInfo(j, 'x').name.toLowerCase()}, blue = ${this._axisInfo(j, 'z').name.toLowerCase()}, green = twist. Tap a dot to pick a joint (▸ opens a branch); drag to turn, pinch to zoom.`;
   }
 
@@ -527,6 +562,7 @@ export class RigView {
   _panel() {
     const joint = this.selected;
     const panel = this.$('#rig-joint');
+    if (this._entry(joint)?.control) return this._controlPanel(joint, panel);
     const limits = this._lim(joint);
     const now = this.angles(joint);
     const title = document.createElement('p');
@@ -586,10 +622,61 @@ export class RigView {
     panel.replaceChildren(title, ...blocks, actions);
   }
 
+  /** Chin / eyes: Try sliders for the control's values (what the headset's purple dot sets). */
+  _controlPanel(key, panel) {
+    const c = this.companion;
+    const values = this.tries[key] ?? c.fineValues()[key.slice(2)] ?? (key === 'f:eyes' ? [0, 0] : [0]);
+    const title = document.createElement('p');
+    title.className = 'rig-joint-title';
+    title.textContent = key === 'f:mouth' ? 'Chin (mouth)' : 'Eyes';
+    const note = document.createElement('p');
+    note.className = 'rig-clothes-note';
+    note.textContent = key === 'f:mouth'
+      ? `Opens the mouth with ${c.fineRig.jaw ? `the jaw bone ${c.fineRig.jaw.name}` : 'the face shape (morph)'}. In the headset: Fine joints, grab the chin dot.`
+      : 'Turns the eyes together (±30° sideways, ±20° up / down). In the headset: Fine joints, grab the eye dot.';
+    const sliders = (key === 'f:mouth' ? [['Open', 0, 100, 100, '%']] : [['Left / right', -30, 30, 1, '°'], ['Up / down', -20, 20, 1, '°']]).map(([label, min, max, scale, unit], i) => {
+      const row = document.createElement('label');
+      row.className = 'rig-slider try';
+      row.style.setProperty('--axis', '#c084fc');
+      const text = document.createElement('span');
+      text.textContent = label;
+      const input = Object.assign(document.createElement('input'), { type: 'range', min, max, step: 1, value: Math.round(values[i] * scale) });
+      input.dataset.control = String(i);
+      const out = document.createElement('output');
+      out.textContent = `${input.value}${unit}`;
+      input.addEventListener('input', () => {
+        const next = [...(this.tries[key] ?? values)];
+        next[i] = +input.value / scale;
+        this.tries[key] = next;
+        out.textContent = `${input.value}${unit}`;
+        this._pose();
+        this.render();
+      });
+      row.append(text, input, out);
+      return row;
+    });
+    const block = document.createElement('div');
+    block.className = 'rig-axis';
+    block.style.setProperty('--axis', '#c084fc');
+    block.append(...sliders);
+    panel.replaceChildren(title, note, block);
+  }
+
   /** A slider moved: Try turns the joint in the preview; from / to change the limit (saved straight away). */
   _slide(joint, axis, kind, value, block) {
     if (kind === 'try') {
-      this.tries[joint] = { ...this.angles(joint), [axis]: value };
+      let a = { ...this.angles(joint), [axis]: value };
+      if (this.limitsOn()) {
+        // Limits on: the joint stops at its range, as when posing by hand in the headset.
+        const { x, z, y } = clampAngles(a, this._lim(joint));
+        a = { x, z, y };
+        for (const other of block.parentNode.querySelectorAll('input[data-kind=try]')) {
+          other.value = Math.round(a[other.dataset.axis]);
+          other.nextSibling.textContent = `${other.value}°`;
+        }
+        value = Math.round(a[axis]);
+      }
+      this.tries[joint] = a;
       this._pose();
     } else {
       const range = [...this._lim(joint)[axis]];
@@ -600,6 +687,13 @@ export class RigView {
       this.limits.onChange = () => {}; // no full redraw mid-drag (it would replace the slider under the finger)
       this.limits.set(this.pkg.id, joint, axis, range);
       this.limits.onChange = onChange;
+      if (this.limitsOn() && this.tries[joint]) {
+        this._clampTries();
+        this._pose();
+        const t = block.querySelector('input[data-kind=try]');
+        t.value = Math.round(this.tries[joint][axis]);
+        t.nextSibling.textContent = `${t.value}°`;
+      }
       const other = block.querySelector(`input[data-kind=${kind === 'min' ? 'max' : 'min'}]`);
       other.value = range[kind === 'min' ? 1 : 0];
       other.nextSibling.textContent = `${other.value}°`;
