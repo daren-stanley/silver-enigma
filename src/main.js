@@ -79,7 +79,8 @@ interaction.onLimits = on => saveSetting('limits', on);
 const rigView = new RigView({
   root: $('#rig-view'), library, limits: jointLimits, report,
   limitsOn: () => WireframeHumanoid.limitsOn,
-  setLimitsOn: on => interaction.setLimits(on)
+  setLimitsOn: on => interaction.setLimits(on),
+  garmentsOf: id => companions.items.find(c => c.packageId === id)?.style?.garments
 });
 /** Open the Rig view (joint limits) for a character. */
 function openRig(id) {

@@ -29,13 +29,14 @@ const sideColor = joint => {
  * another device (the phone's limits to the headset).
  */
 export class RigView {
-  constructor({ root, library, limits, report = () => {}, limitsOn = () => true, setLimitsOn = () => {} }) {
+  constructor({ root, library, limits, report = () => {}, limitsOn = () => true, setLimitsOn = () => {}, garmentsOf = () => null }) {
     this.root = root;
     this.library = library;
     this.limits = limits;
     this.report = report;
     this.limitsOn = limitsOn;
     this.setLimitsOn = setLimitsOn;
+    this.garmentsOf = garmentsOf; // package id -> { garment: worn } of that character in the room
     this.$ = selector => root.querySelector(selector);
     this.tries = {};      // joint -> { x, z, y } shown in the preview
     this.selected = null;
@@ -72,6 +73,9 @@ export class RigView {
     const companion = this.companion = this.library.create(id, { pose: pkg.poses.stand ? 'stand' : undefined });
     companion.lookAtUser = false;
     companion.breathing = false;
+    // Clothes as the character wears them in the room (changed here: this view only).
+    for (const [garment, worn] of Object.entries(this.garmentsOf(id) ?? {})) companion.setGarment(garment, worn);
+    this._clothesCache = new Map();
     companion.update(0);
     this.scene.add(companion.root);
     this._frame();
@@ -214,8 +218,20 @@ export class RigView {
     return other ? `x:${other}` : null;
   }
 
-  /** Shown in the tree: every ancestor that is a minor bone is opened (body joints always are). */
+  /**
+   * Clothes filter: false for a minor bone when everything it (and the bones below it) moves is
+   * hidden, i.e. the clothes it belongs to are taken off. Body joints always show.
+   */
+  _clothesShown(key) {
+    const entry = this._entry(key);
+    if (!entry?.minor || !entry.bone || !this.companion.boneShown) return true;
+    if (!this._clothesCache.has(key)) this._clothesCache.set(key, this.companion.boneShown(entry.bone));
+    return this._clothesCache.get(key);
+  }
+
+  /** Shown in the tree: not filtered out by the clothes, and every ancestor that is a minor bone is opened (body joints always are). */
   _visible(key) {
+    if (!this._clothesShown(key)) return false;
     for (let e = this._entry(key); e?.parent; e = this._entry(e.parent)) {
       const p = this._entry(e.parent);
       if (p.minor && !this.expanded.has(p.key)) return false;
@@ -256,7 +272,7 @@ export class RigView {
       const joint = dot.userData.joint;
       const entry = this._entry(joint);
       const selected = joint === this.selected;
-      dot.visible = selected || this._visible(joint);
+      dot.visible = this._visible(joint) || (selected && this._clothesShown(joint));
       if (!dot.visible) continue;
       if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
       else this.companion._jointWorld(joint, dot.position);
@@ -386,7 +402,7 @@ export class RigView {
   // ------------------------------------------------------------------ DOM --
   select(joint) {
     const entry = this._entry(joint);
-    if (!entry?.limited) return;
+    if (!entry?.limited || !this._clothesShown(joint)) return;
     this.selected = joint;
     this._reveal(joint);
     if (entry.minor && entry.children.length) this.expanded.add(joint); // show what's below it too
@@ -402,6 +418,7 @@ export class RigView {
   }
 
   _refresh() {
+    this._clothes();
     this._tree();
     this._panel();
     this._drawArcs();
@@ -413,12 +430,12 @@ export class RigView {
 
   _tree() {
     const tree = this.$('#rig-tree');
-    const count = key => { const e = this._entry(key); return e.children.reduce((n, k) => n + 1 + count(k), 0); };
+    const count = key => { const e = this._entry(key); return e.children.reduce((n, k) => n + (this._clothesShown(k) ? 1 + count(k) : 0), 0); };
     const rows = this.entries.filter(e => this._visible(e.key)).map(({ key: joint, depth, label, minor, children, limited }) => {
       const row = document.createElement('div');
       row.className = 'rig-row';
       row.style.paddingLeft = `${Math.min(depth, 10) * 12}px`;
-      if (minor && children.length) {
+      if (minor && children.some(k => this._clothesShown(k))) {
         const open = this.expanded.has(joint);
         const toggle = document.createElement('button');
         toggle.type = 'button';
@@ -450,6 +467,61 @@ export class RigView {
       return row;
     });
     tree.replaceChildren(...rows);
+  }
+
+  /** Clothes filter: a button per garment (on = worn); taking one off hides the bones that only move it. */
+  _clothes() {
+    const box = this.$('#rig-clothes');
+    const head = this.$('#rig-clothes-head');
+    const garments = this.companion.garments ?? [];
+    box.hidden = head.hidden = !garments.length;
+    if (!garments.length) return box.replaceChildren();
+    const chips = garments.map(garment => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'rig-garment';
+      button.dataset.garment = garment.id;
+      const worn = this.companion.isWorn(garment.id);
+      button.classList.toggle('on', worn);
+      button.setAttribute('aria-pressed', worn);
+      button.textContent = `${worn ? '✓ ' : ''}${garment.label}`;
+      button.addEventListener('click', () => this.setGarment(garment.id, !this.companion.isWorn(garment.id)));
+      return button;
+    });
+    const off = garments.filter(g => !this.companion.isWorn(g.id)).length;
+    if (off) {
+      const all = document.createElement('button');
+      all.type = 'button';
+      all.className = 'rig-garment quiet';
+      all.id = 'rig-clothes-all';
+      all.textContent = 'All on';
+      all.addEventListener('click', () => { for (const g of garments) this.setGarment(g.id, true, false); this._afterClothes(); });
+      chips.push(all);
+    }
+    const hidden = this.entries.filter(e => !this._clothesShown(e.key)).length;
+    const note = document.createElement('p');
+    note.className = 'rig-clothes-note';
+    note.id = 'rig-clothes-note';
+    note.textContent = hidden ? `${hidden} bone${hidden === 1 ? '' : 's'} of clothes taken off hidden. (Only in this view.)` : 'Take clothes off to hide their bones. (Only in this view.)';
+    box.replaceChildren(...chips, note);
+  }
+
+  /** Put a garment on / take it off in this view (the character in the room keeps its clothes). */
+  setGarment(id, worn, refresh = true) {
+    if (!this.companion) return;
+    this.companion.setGarment(id, worn);
+    this._clothesCache.clear();
+    if (refresh) this._afterClothes();
+  }
+
+  _afterClothes() {
+    if (!this._clothesShown(this.selected)) {
+      // The picked bone went with the clothes: pick the nearest joint above it that is still there.
+      let e = this._entry(this.selected);
+      while (e && !(e.limited && this._clothesShown(e.key))) e = this._entry(e.parent);
+      this.selected = e?.key ?? 'lUpperArm';
+    }
+    this._refresh();
   }
 
   _panel() {
