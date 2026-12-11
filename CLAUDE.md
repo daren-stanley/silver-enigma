@@ -39,6 +39,8 @@ For a work session (feedback → change → test → PR → deploy) use the
 - **Never commit the user's character models** (e.g. the Chizuru .glb, CC-BY-NC-SA + character IP).
   They load privately on the headset via "My models" (IndexedDB). Only original/procedural assets in repo.
 - Run `npm run test:xr` before every PR; extend it for new controls.
+- Ship by PR and **merge it yourself** once build + test:xr pass (squash, delete the branch); Daren
+  doesn't need to merge. Leave it open only if tests fail.
 - **Bump `version` in package.json every PR** (shown with build time + commit on the page and wrist HUD
   via `__APP_VERSION__` / `__APP_BUILD__` defined in vite.config.js) so the user can spot a cached build.
 
