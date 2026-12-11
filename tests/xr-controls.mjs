@@ -1092,6 +1092,35 @@ try {
       assert.ok(Math.abs(lim.eyes - 20) < 0.5, `eye control turns the eyes (${lim.eyes})`);
       assert.ok(lim.hips, 'leg joints listed');
       console.log('  ✓ Rig view: Limits button limits Try; chin / eye controls');
+      // Dots hide while a slider is held (skin visible), and the Dots button turns them off.
+      const dots = await page.evaluate(() => {
+        const { rigView } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        rigView.select('lUpperArm');
+        const shown = () => { rigView.render(); return rigView.dots.filter(d => d.visible).length; };
+        const before = shown();
+        const input = document.querySelector('.rig-axis[data-axis=z] input[data-kind=try]');
+        input.dispatchEvent(new Event('pointerdown'));
+        input.value = 40; input.dispatchEvent(new Event('input'));
+        const sliding = shown(), arcsSliding = rigView.arcs.visible;
+        input.dispatchEvent(new Event('change'));
+        const after = shown(), arcsAfter = rigView.arcs.visible;
+        document.querySelector('#rig-dots').click();
+        const off = shown(), label = document.querySelector('#rig-dots').textContent;
+        rigView.select('lShin'); // the tree still picks joints
+        const picked = rigView.selected, offPicked = shown();
+        document.querySelector('#rig-dots').click();
+        const on = shown();
+        rigView.close();
+        return { before, sliding, arcsSliding, after, arcsAfter, off, label, picked, offPicked, on };
+      });
+      assert.ok(dots.before > 10, `dots shown (${dots.before})`);
+      assert.ok(dots.sliding === 0 && !dots.arcsSliding, 'holding a slider hides dots and arcs');
+      assert.ok(dots.after === dots.before && dots.arcsAfter, 'letting go brings them back');
+      assert.ok(dots.off === 0 && dots.label === 'Dots: off', `Dots: off hides them (${dots.off} left)`);
+      assert.ok(dots.picked === 'lShin' && dots.offPicked === 0, 'tree picks a joint with dots off');
+      assert.equal(dots.on, dots.before, 'Dots: on brings them back');
+      console.log('  ✓ Rig view: dots hide while sliding; Dots on/off');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
