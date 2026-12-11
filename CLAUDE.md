@@ -257,6 +257,10 @@ For a work session (feedback → change → test → PR → deploy) use the
   joint names, minor 'x:' entries, bones above hips no limits), collapsible minor branches (`expanded`, `.rig-toggle`, dots only for
   visible rows), minor Try applied after update (`_applyMinorTries`), arcs in the bone's rest frame. FineRig curl/spread not limited.
   In test:xr (fixture hair / fingers). Not headset-tested.
+- PR #32 (v0.9.3, Rig view clothes filter): RigView `#rig-clothes` buttons per garment (`setGarment(id, worn)` on the view's own
+  copy, starts from the room companion's `style.garments` via `garmentsOf`; room untouched), All on. `_clothesShown(key)` hides
+  minor entries (tree rows, ▸ counts, dots, select) whose bone moves only hidden parts: GlbHumanoid `boneShown(bone)` (split
+  out of `_dotShown`). Picked bone hidden → nearest shown limited ancestor. In test:xr (fixture skirt flap). Not headset-tested.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D

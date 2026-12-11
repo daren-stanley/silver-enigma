@@ -357,23 +357,22 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._dotShownCache ??= new Map();
     if (this._dotShownCache.has(key)) return this._dotShownCache.get(key);
     const dot = this._extraDots.get(key);
-    let shown = true;
-    if (dot) {
-      const { all, parts } = this._boneParts();
-      // A bone that moves nothing itself (a tip) goes with the nearest bone above it that does.
-      let node = dot.bone, keys = all.get(node);
-      while (!keys?.size && node.parent && node !== this.model) { node = node.parent; keys = all.get(node); }
-      if (keys?.size) {
-        shown = [...keys].some(k => {
-          const { mesh, slot } = parts.get(k);
-          let visible = true;
-          for (let n = mesh; n && n !== this.root; n = n.parent) if (!n.visible) { visible = false; break; }
-          return visible && (slot === undefined || mesh.material[slot]?.visible !== false);
-        });
-      }
-    }
+    const shown = dot ? this.boneShown(dot.bone) : true;
     this._dotShownCache.set(key, shown);
     return shown;
+  }
+  /** False when every part this bone (with the bones below it) moves is hidden: clothes taken off, hidden alternate parts. */
+  boneShown(bone) {
+    const { all, parts } = this._boneParts();
+    // A bone that moves nothing itself (a tip) goes with the nearest bone above it that does.
+    let node = bone, keys = all.get(node);
+    while (!keys?.size && node.parent && node !== this.model) { node = node.parent; keys = all.get(node); }
+    if (!keys?.size) return true;
+    return [...keys].some(k => {
+      const { mesh, slot } = parts.get(k);
+      for (let n = mesh; n && n !== this.root; n = n.parent) if (!n.visible) return false;
+      return slot === undefined || mesh.material[slot]?.visible !== false;
+    });
   }
   boneGroupOf(key) { return this._dotGroups?.get(key) ?? super.boneGroupOf(key); }
 

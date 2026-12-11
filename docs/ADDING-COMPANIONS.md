@@ -638,6 +638,12 @@ limits…*), made for the phone:
   fingertip curl / spread (Fine joints) and hand shapes aren't limited.
   **Copy to …** finds the other side's bone by name (L/R, Left/Right, 左/右).
   Bones above the hips (a root bone) move the whole body: listed, no limits.
+- **Clothes** (models with separate clothes): a button per garment, starting
+  as the character is dressed in the room. Tap one to take it off in the Rig
+  view and its bones (skirt flaps, ribbons, coat tails…) leave the tree and the
+  stage, so the list is shorter; **All on** brings them back. Only the Rig view
+  changes: the character in the room keeps its clothes (use the Clothes tab in
+  the headset for that).
 - Limits are kept in the browser you set them in. To use the phone's limits in
   the headset: **Export** (the phone's share sheet, or a download), send the
   file to yourself, then in the headset's Rig view **Import…** and pick it.

@@ -1021,6 +1021,41 @@ try {
       assert.equal(minor.mirror, 'Copy to J_Bip_R_Index2', 'other side found by name');
       await page.evaluate(() => { const { rigView, jointLimits } = window.mrHouse; jointLimits.reset(rigView.pkg.id); rigView.close(); });
       console.log('  ✓ Rig view lists every bone; minor bones have limits, Try, arcs, copy to the other side');
+      // Clothes filter in the Rig view: taking the bottoms off hides the skirt flap's bones (this view only).
+      const clothes = await page.evaluate(() => {
+        const { rigView, companions } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        const skirt = () => rigView.entries.filter(e => e.key.startsWith('x:J_Sec_Skirt'));
+        const shownSkirt = () => skirt().filter(e => rigView._clothesShown(e.key)).length;
+        const chips = [...document.querySelectorAll('#rig-clothes .rig-garment')].map(b => b.dataset.garment).filter(Boolean);
+        const bottoms = rigView.companion.garments.find(g => /bottom/i.test(g.label));
+        const before = shownSkirt();
+        rigView.select('x:J_Sec_Skirt1_01');
+        document.querySelector(`.rig-garment[data-garment="${bottoms.id}"]`).click();
+        const after = shownSkirt();
+        const rows = [...document.querySelectorAll('#rig-tree .rig-node')].map(b => b.dataset.joint);
+        const room = companions.items.find(c => c.packageId === 'local-clothes-test');
+        const result = {
+          chips: chips.length, total: skirt().length, before, after, selected: rigView.selected,
+          rowsWithSkirt: rows.filter(r => r.startsWith('x:J_Sec_Skirt')).length, hair: rigView._clothesShown('x:J_Sec_Hair1_01'),
+          off: !document.querySelector(`.rig-garment[data-garment="${bottoms.id}"]`).classList.contains('on'),
+          note: document.querySelector('#rig-clothes-note')?.textContent ?? '', roomWorn: room.isWorn(bottoms.id)
+        };
+        document.querySelector('#rig-clothes-all').click();
+        result.restored = shownSkirt();
+        rigView.close();
+        return result;
+      });
+      assert.ok(clothes.chips >= 3, `a button per garment (${clothes.chips})`);
+      assert.ok(clothes.total >= 2 && clothes.before === clothes.total, `skirt bones listed with the bottoms on (${clothes.before}/${clothes.total})`);
+      assert.equal(clothes.after, 0, 'bottoms off hides the skirt bones');
+      assert.equal(clothes.rowsWithSkirt, 0, 'skirt bones gone from the tree');
+      assert.ok(clothes.selected && !clothes.selected.startsWith('x:J_Sec_Skirt'), `picked bone moves off the hidden skirt (${clothes.selected})`);
+      assert.ok(clothes.hair, 'hair bones stay');
+      assert.ok(clothes.off && /hidden/.test(clothes.note), `button off and note: ${clothes.note}`);
+      assert.ok(clothes.roomWorn, 'the companion in the room keeps its clothes');
+      assert.equal(clothes.restored, clothes.total, 'All on brings the skirt bones back');
+      console.log('  ✓ Rig view clothes filter hides bones of clothes taken off');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
