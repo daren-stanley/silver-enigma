@@ -57,6 +57,61 @@ try {
   assert.match(await page.textContent('#version'), /^v\d+\.\d+\.\d+ · \d{4}-\d\d-\d\d \d\d:\d\d UTC/, 'version + build time on the page');
   console.log('  ✓ version shown');
 
+  // Rig view (2D page): joint limits per character, bone tree, sliders, mirror, export / import, Limits on/off.
+  {
+    await page.click('#open-rig');
+    await page.waitForSelector('#rig-view:not([hidden]) .rig-node');
+    const id = await page.evaluate(() => window.mrHouse.rigView.pkg.id);
+    const limitsOf = joint => page.evaluate(({ id, joint }) => window.mrHouse.jointLimits.for(window.mrHouse.library.get(id))[joint], { id, joint });
+    const slide = (axis, kind, value) => page.$eval(`.rig-axis[data-axis=${axis}] input[data-kind=${kind}]`, (el, v) => {
+      el.value = v; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change'));
+    }, value);
+    await page.click('.rig-node[data-joint="lShin"]');
+    assert.equal(await page.textContent('.rig-joint-title'), 'Left knee', 'tree picks a joint');
+    assert.deepEqual((await limitsOf('lShin')).x, [-5, 150], 'default knee bend');
+    await slide('x', 'max', 120);
+    assert.deepEqual((await limitsOf('lShin')).x, [-5, 120], 'to-slider sets the limit');
+    assert.deepEqual(await page.evaluate(id => JSON.parse(localStorage.getItem('mr-house:limits'))[id].lShin.x, id), [-5, 120], 'saved in this browser');
+    assert.ok(await page.locator('.rig-node[data-joint="lShin"].changed').count(), 'changed joint marked in the tree');
+    assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.limits.lShin.x), [-5, 120], 'companions in the room use it');
+    await slide('x', 'min', 130);
+    assert.deepEqual((await limitsOf('lShin')).x, [130, 130], 'from past to: the other end gives way');
+    await page.click('#rig-mirror');
+    assert.deepEqual((await limitsOf('rShin')).x, [130, 130], 'copied to the other side');
+    await page.click('#rig-reset-joint');
+    assert.deepEqual((await limitsOf('lShin')).x, [-5, 150], 'Default puts the joint back');
+    const exported = await page.evaluate(() => JSON.stringify(window.mrHouse.jointLimits.export(window.mrHouse.rigView.pkg)));
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#rig-reset-all');
+    assert.deepEqual((await limitsOf('rShin')).x, [-5, 150], 'All defaults');
+    await page.evaluate(text => window.mrHouse.rigView.importLimits(text), exported);
+    assert.deepEqual((await limitsOf('rShin')).x, [130, 130], 'Import brings exported limits back');
+    await page.evaluate(id => window.mrHouse.jointLimits.reset(id), id);
+    // Try turns the joint in the Rig view only.
+    await page.click('.rig-node[data-joint="lForearm"]');
+    await slide('x', 'try', -90);
+    const bent = await page.evaluate(() => [window.mrHouse.rigView.companion.joints.lForearm.quaternion.w, window.mrHouse.companions.selected.joints.lForearm.quaternion.w]);
+    assert.ok(bent[0] < 0.8 && bent[1] > 0.95, `Try bends the Rig view's elbow only (${bent})`);
+    // Tap a dot on the 3D stage.
+    const tapAt = await page.evaluate(() => {
+      const rv = window.mrHouse.rigView;
+      rv.companion.root.updateMatrixWorld(true);
+      const p = rv.companion._jointWorld('rHand').project(rv.camera);
+      const r = rv.renderer.domElement.getBoundingClientRect();
+      return [r.left + (p.x + 1) / 2 * r.width, r.top + (1 - p.y) / 2 * r.height];
+    });
+    await page.mouse.click(...tapAt);
+    assert.equal(await page.evaluate(() => window.mrHouse.rigView.selected), 'rHand', 'tapping a dot picks its joint');
+    await page.click('#rig-limits');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.limits), false, 'Limits: off');
+    assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:settings')).limits), false, 'saved');
+    await page.click('#rig-limits');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.limits), true, 'Limits: on again');
+    await page.click('#rig-close');
+    assert.ok(await page.evaluate(() => document.querySelector('#rig-view').hidden && !document.body.classList.contains('rig-open')), 'Rig view closes');
+    console.log('  ✓ Rig view: tree, sliders, mirror, default, export / import, tap a dot, Limits on/off');
+  }
+
   await page.click('#enter-ar');
   await page.waitForFunction(() => window.mrHouse.runtime.presenting);
   await wait(500);
@@ -276,6 +331,96 @@ try {
       }
     });
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
+
+  // Joint limits: pull a knee backwards. The hip stops near its limit (30° back + a little give),
+  // well past it breaks through (free until the pose changes); with Limits off it just goes.
+  {
+    const before = await page.evaluate(() => window.mrHouse.companions.selected.poseKey);
+    const thighBack = () => page.evaluate(() => {
+      const c = window.mrHouse.companions.selected;
+      const hip = c.grabJointWorld('lThigh'), knee = c.grabJointWorld('lShin');
+      const forward = c.root.getWorldDirection(hip.clone());
+      const d = knee.sub(hip);
+      return Math.atan2(-d.dot(forward), -d.y) * 180 / Math.PI; // + = knee behind the hip
+    });
+    const kneeBack = degrees => page.evaluate(deg => {
+      const c = window.mrHouse.companions.selected;
+      const hip = c.grabJointWorld('lThigh'), knee = c.grabJointWorld('lShin');
+      const length = knee.distanceTo(hip);
+      const back = c.root.getWorldDirection(hip.clone()).negate();
+      const a = deg * Math.PI / 180;
+      return hip.clone().addScaledVector(back, Math.sin(a) * length).add({ x: 0, y: -Math.cos(a) * length, z: 0 }).toArray();
+    }, degrees);
+    await page.evaluate(() => window.mrHouse.companions.selected.setPose('stand', true));
+    await wait(300);
+    const knee0 = await jointPos('lShin');
+    const kneeGrip = await gripAt(knee0);
+    const toKnee = async deg => { const t = await kneeBack(deg); await moveTo(kneeGrip.map((v, i) => v + t[i] - knee0[i])); };
+    await button('right', 'squeeze', 1); await wait(250);
+    await toKnee(50);
+    const held = await thighBack();
+    assert.ok(held > 28 && held < 40, `hip stops near its 30° limit (${held.toFixed(1)}°)`);
+    assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.limitState('lShin')), 'limit');
+    assert.ok(await page.evaluate(() => window.mrHouse.interaction.markers.children.some(d => d.visible && d.material === window.mrHouse.interaction._limitMaterial)), 'red dot at the limit');
+    assert.ok((await page.evaluate(() => window.mrHouse.interaction.jointLabels)).some(t => /left knee.*at limit/.test(t)), 'tag says at limit');
+    await toKnee(95);
+    const free = await thighBack();
+    assert.ok(free > 80, `pushed well past: breaks through (${free.toFixed(1)}°)`);
+    assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.limitState('lShin')), 'free');
+    assert.match((await state()).status, /past its limit/);
+    await button('right', 'squeeze', 0); await wait(400);
+    const saved = await page.evaluate(() => { const l = JSON.parse(localStorage.getItem('mr-house:layout')); return l.companions[l.selected].limitsFree; });
+    assert.ok(saved?.includes('lThigh'), `free joint saved with the room (${saved})`);
+    console.log('  ✓ joint limits: the hip stops at its limit (red dot, tag), breaks through when pushed well past');
+
+    await page.evaluate(() => window.mrHouse.companions.selected.setPose('stand', true));
+    await wait(300);
+    assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.freeJoints), [], 'a pose change ends the break-through');
+    await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'tab:bones'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'limits'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.limits), false, 'Bones tab: Limits off');
+    await aimAtButton('menu', 'close'); await tap('right', 'trigger');
+    const k1 = await jointPos('lShin');
+    const g1 = await gripAt(k1);
+    await button('right', 'squeeze', 1); await wait(250);
+    const t1 = await kneeBack(55);
+    await moveTo(g1.map((v, i) => v + t1[i] - k1[i]));
+    const loose = await thighBack();
+    await button('right', 'squeeze', 0); await wait(300);
+    assert.ok(loose > 48, `Limits off: the hip goes past 30° freely (${loose.toFixed(1)}°)`);
+    await page.evaluate(() => window.mrHouse.interaction.setLimits(true));
+    console.log('  ✓ joint limits: Bones tab Limits off lets joints go anywhere');
+
+    // Animations: a blend whose short way leaves the limits goes the long way round.
+    const blend = await page.evaluate(() => {
+      const { companions, interaction } = window.mrHouse;
+      const c = companions.selected;
+      const frames = [{ joints: { lUpperArm: [-160, 0, 0] }, blend: 1, hold: 0 }, { joints: { lUpperArm: [50, 0, 0] }, blend: 1, hold: 0 }];
+      const report = c.limitReport({ frames });
+      const mid = on => {
+        interaction.setLimits(on);
+        c.previewPose({ frames });
+        const out = Object.fromEntries(Object.keys(c._target).map(k => [k, c._target[k].clone()]));
+        c._poseTargets(out, c._poseStart + 1.5); // half way through the move into keyframe 2
+        return c.root.position.clone().set(0, -1, 0).applyQuaternion(out.lUpperArm).toArray();
+      };
+      const limited = mid(true), loose = mid(false);
+      interaction.setLimits(true);
+      interaction.anim.frames = frames;
+      const note = interaction.animLimitNote();
+      interaction.anim.frames = [];
+      c.previewPose(null);
+      return { report, limited, loose, note };
+    });
+    assert.ok(blend.report.some(r => r.joint === 'lUpperArm' && r.path === 'long'), 'limit report: shoulder goes the long way');
+    assert.ok(blend.limited[1] < 0 && blend.limited[2] > 0.5, `limits on: half way the arm is forward and down (${blend.limited.map(v => v.toFixed(2))})`);
+    assert.ok(blend.loose[1] > 0, `limits off: the short way swings it up behind the back (${blend.loose.map(v => v.toFixed(2))})`);
+    assert.match(blend.note, /left shoulder goes the long way/);
+    await page.evaluate(key => window.mrHouse.companions.selected.setPose(key, true), before);
+    await wait(300);
+    console.log('  ✓ joint limits: animation blends go the long way round when the short way leaves the limits');
+  }
   await page.evaluate(() => { const { companions } = window.mrHouse; companions.select(companions.items.find(c => c !== companions.selected)); });
   const styled = await page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
   const selectedIndex = () => page.evaluate(() => window.mrHouse.companions.items.indexOf(window.mrHouse.companions.selected));
@@ -683,7 +828,9 @@ try {
     await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
     assert.equal(await markers(), 12, 'a small dot per fingertip, chin and eyes');
     {
-      const g = await gripAt(await jointPos('lIndex'));
+      // Just past the index tip, away from the middle one (they're ~2 cm apart and breathing moves them: nearest must be the index).
+      const index = await jointPos('lIndex'), middle = await jointPos('lMiddle');
+      const g = await gripAt(index.map((v, i) => v + (v - middle[i]) * 0.4));
       const tip = await jointPos('lIndex');
       await step('fine: grip the left index fingertip, curl it in', async () => {
         await button('right', 'squeeze', 1); await wait(250);
@@ -785,6 +932,24 @@ try {
       assert.equal(saved.companions[saved.selected].boneGroupsOff, undefined, 'nothing hidden in the layout');
       await page.evaluate(() => window.mrHouse.menu.close());
       console.log('  ✓ bone groups hide / show, nearest first');
+      // Rig view on a rigged model: its own copy of the model, dots on the model's bones, arcs, Try bends that copy only.
+      const rig = await page.evaluate(() => {
+        const { rigView, companions } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        rigView.select('lUpperArm');
+        const input = document.querySelector('.rig-axis[data-axis=z] input[data-kind=try]');
+        input.value = 80; input.dispatchEvent(new Event('input'));
+        const copy = rigView.companion, room = companions.items.find(c => c.packageId === 'local-clothes-test');
+        copy.root.updateMatrixWorld(true);
+        const hand = copy.bones.lHand.getWorldPosition(copy.root.position.clone()), shoulder = copy.bones.lUpperArm.getWorldPosition(copy.root.position.clone());
+        const result = { arcs: rigView.arcs.children[0]?.children.length ?? 0, raised: hand.y - shoulder.y, roomHeld: room.heldJoints.includes('lUpperArm') };
+        rigView.close();
+        return result;
+      });
+      assert.ok(rig.arcs >= 7, `arcs + needle drawn (${rig.arcs})`);
+      assert.ok(rig.raised > -0.25, `Try raised the model's arm (${rig.raised.toFixed(2)} m below the shoulder)`);
+      assert.ok(!rig.roomHeld, 'the companion in the room is untouched');
+      console.log('  ✓ Rig view on a rigged model');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());

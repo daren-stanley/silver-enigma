@@ -211,6 +211,7 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'garment') this.actions.toggleGarment(a);
     if (kind === 'bonegroup') this.actions.toggleBoneGroup(decodeURIComponent(a));
     if (kind === 'bonesall') this.actions.setAllMode(true);
+    if (kind === 'limits') this.actions.setLimits(!this.actions.limits);
     if (kind === 'outfit') this.actions.setOutfitColor(a, b === 'original' ? null : companion.outfitSwatches[+b]);
     this.redraw();
   }
@@ -361,6 +362,12 @@ export class FloatingMenu extends CanvasPanel {
     }
     const by = H - 104;
     const few = anim.frames.length < 2;
+    const note = this.actions.animLimitNote?.();
+    if (note) {
+      ctx.fillStyle = '#fbbf24';
+      ctx.font = '22px system-ui, sans-serif';
+      ctx.fillText(note, 40, by - 14, W - 80);
+    }
     if (editing) {
       this.button('anim:add', 'Add keyframe', 40, by, 200, 72, { small: true });
       this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 252, by, 150, 72, { small: true, disabled: few, selected: anim.playing });
@@ -519,9 +526,11 @@ export class FloatingMenu extends CanvasPanel {
     const groups = this._boneGroups();
     if (!groups.length) {
       this._note('No bone groups: rigged models with hair, skirt, face or finger bones have them.');
+      this._limitsButton();
       return;
     }
     this._label('Lit = dots shown. Nearest your controllers first (near / all).', 224);
+    this._limitsButton();
     const cols = 4;
     const w = (W - 80 - 12 * (cols - 1)) / cols;
     const h = 62;
@@ -532,13 +541,18 @@ export class FloatingMenu extends CanvasPanel {
       this.button(`bonegroup:${encodeURIComponent(group.name)}`, `${group.name} · ${count}`, x, y, w, h, { selected: !group.hidden, small: true });
     });
     const y = H - 104;
-    this.button('bonegroup:all', 'Show all', 40, y, 220, 72, { small: true, disabled: !groups.some(g => g.hidden) });
+    this.button('bonegroup:all', 'Show all', 40, y, 200, 72, { small: true, disabled: !groups.some(g => g.hidden) });
     const all = this.actions.all;
-    this.button('bonesall', all ? 'Joints: All' : 'Joints: All (off)', 272, y, 300, 72, { small: true, selected: all });
+    this.button('bonesall', all ? 'Joints: All' : 'Joints: All (off)', 252, y, 280, 72, { small: true, selected: all });
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText(all ? 'Purple / pink dots on.' : 'Turn All on to see', 590, y + 30, W - 630);
-    this.ctx.fillText(all ? 'Aim + trigger: hide / show.' : 'purple / pink bone dots.', 590, y + 60, W - 630);
+    this.ctx.fillText(all ? 'Purple / pink dots on. Aim + trigger: hide / show.' : 'Turn All on to see purple / pink bone dots.', 40, y - 14, W - 80);
+  }
+
+  /** Joint limits on / off (bottom right of the Bones tab). */
+  _limitsButton() {
+    const on = this.actions.limits;
+    this.button('limits', on ? 'Limits: on' : 'Limits: off (free)', 544, H - 104, W - 584, 72, { small: true, selected: on });
   }
 
   /** Separate clothing parts as on/off buttons (lit = worn). */

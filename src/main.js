@@ -19,12 +19,15 @@ import { Thumbnails } from './ui/Thumbnails.js';
 import { ItemLibrary, GRIPS } from './items/ItemLibrary.js';
 import { ItemRig } from './items/ItemRig.js';
 import { RoomItems } from './items/RoomItems.js';
+import { JointLimits } from './companions/jointLimits.js';
+import { WireframeHumanoid } from './companions/types/WireframeHumanoid.js';
+import { RigView } from './ui/RigView.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
 const ui = {
   status: $('#status'), enter: $('#enter-ar'), poses: $('#pose-list'), panel: $('#panel'),
-  credits: $('#credits'), customise: $('#customise'),
+  credits: $('#credits'), customise: $('#customise'), openRig: $('#open-rig'), editRig: $('#edit-rig'),
   pool: $('#pool'), roomChips: $('#room-chips'), selectedName: $('#selected-name'), showHidden: $('#show-hidden'),
   myModelsSection: $('#my-models-section'), boneStage: $('#bone-stage'),
   edit: $('#edit-dialog'), editTitle: $('#edit-title'), editName: $('#edit-name'), editInfo: $('#edit-info'), editBones: $('#edit-bones'),
@@ -68,6 +71,22 @@ const sounds = new PoseSounds({ camera: runtime.camera, companions, poses: custo
 interaction.sounds = sounds;
 const settings = storage.get('settings') ?? {};
 interaction.showJoints = settings.joints !== false;
+// Joint limits: one store for every character (Rig view edits it), on unless turned off.
+const jointLimits = new JointLimits(storage);
+WireframeHumanoid.limitSource = jointLimits;
+WireframeHumanoid.limitsOn = settings.limits !== false;
+interaction.onLimits = on => saveSetting('limits', on);
+const rigView = new RigView({
+  root: $('#rig-view'), library, limits: jointLimits, report,
+  limitsOn: () => WireframeHumanoid.limitsOn,
+  setLimitsOn: on => interaction.setLimits(on)
+});
+/** Open the Rig view (joint limits) for a character. */
+function openRig(id) {
+  if (!id) return report('Pick a character first.');
+  if (!rigView.show(id)) return report('Load that character first (click its card).');
+  report(`Rig view: ${rigView.name}. Pick a joint, then set how far it may turn.`);
+}
 input.handGestures = settings.hands !== false;
 sounds.muted = settings.sound === false;
 sounds.active = () => runtime.presenting; // pose sounds only in MR
@@ -114,7 +133,7 @@ customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
+window.mrHouse = { jointLimits, get rigView() { return rigView; }, items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -127,7 +146,7 @@ function refreshUi() {
     const link = Object.assign(document.createElement('a'), { href: credits.source ?? '#', target: '_blank', rel: 'noopener', textContent: `“${credits.title ?? selected.name}”` });
     ui.credits.append('Model: ', link, ` by ${credits.author ?? 'unknown'}${credits.license ? ` · ${credits.license}` : ''}`);
   }
-  ui.poses.disabled = ui.remove.disabled = ui.savePose.disabled = ui.customise.disabled = !selected;
+  ui.poses.disabled = ui.remove.disabled = ui.savePose.disabled = ui.customise.disabled = ui.openRig.disabled = !selected;
   ui.deletePose.hidden = !selected?.pose?.custom;
   hud.set({
     title: selected ? selected.name : 'MR House',
@@ -254,6 +273,7 @@ ui.savePose.addEventListener('click', () => interaction.savePose());
 ui.deletePose.addEventListener('click', () => interaction.deletePose());
 ui.remove.addEventListener('click', () => interaction.removeCompanion());
 ui.customise.addEventListener('click', () => openMenu('accessories'));
+ui.openRig.addEventListener('click', () => openRig(companions.selected?.packageId));
 ui.reset.addEventListener('click', () => {
   companions.clear();
   storage.remove('layout');
@@ -411,6 +431,7 @@ function openEditDialog(id) {
   ui.editBones.hidden = ui.editFile.hidden = !record;
   ui.editRemove.textContent = record ? 'Delete from this device' : 'Remove from pool';
   ui.editBones.onclick = () => { ui.edit.close(); remapMyModel(record); };
+  ui.editRig.onclick = () => { ui.edit.close(); openRig(id); };
   ui.editFile.onclick = () => ui.editFileInput.click();
   ui.editFileInput.value = '';
   ui.editFileInput.onchange = async () => {
