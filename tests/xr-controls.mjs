@@ -516,6 +516,37 @@ try {
     assert.equal(anim.frames.length, 2);
     assert.equal(anim.frames[1].blend, 1.25);
   });
+  await step('ghost of the keyframe just added while posing the next', async () => { await wait(200); }, async () => {
+    const g = await page.evaluate(() => {
+      const { interaction, companions } = window.mrHouse;
+      const c = companions.selected;
+      const before = c.grabJointWorld('rHand').toArray();
+      const points = c.sampleJoints(interaction._framePose(interaction.anim.frames[0]));
+      const after = c.grabJointWorld('rHand').toArray();
+      return { shown: interaction._ghosts.shown, frames: interaction.ghostFrames().map(f => f.kind), before, after, sampled: points.rHand.toArray() };
+    });
+    assert.deepEqual(g.shown, ['prev']);
+    assert.deepEqual(g.frames, ['prev']);
+    assert.ok(g.before.every((v, i) => Math.abs(v - g.after[i]) < 1e-6), 'sampling a keyframe leaves the shown pose alone');
+  });
+  await step('pick keyframe 1: ghost of keyframe 2 (after)', async () => { await aimAtButton('menu', 'anim:sel:0'); await tap('right', 'trigger'); await wait(600); }, async () => {
+    const g = await page.evaluate(() => {
+      const { interaction, companions } = window.mrHouse;
+      const c = companions.selected;
+      const ghost = interaction._ghostCache.get(interaction.anim.frames[1]).points.rHand.clone();
+      return { shown: interaction._ghosts.shown, apart: c.root.localToWorld(ghost).distanceTo(c.grabJointWorld('rHand')) };
+    });
+    assert.deepEqual(g.shown, ['next']);
+    assert.ok(g.apart > 0.15, `the pointing hand ghost is away from the standing hand (${g.apart.toFixed(2)} m)`);
+  });
+  await step('Ghosts button cycles before-only / off / both', async () => {
+    for (let i = 0; i < 2; i++) { await aimAtButton('menu', 'anim:ghosts'); await tap('right', 'trigger'); }
+  }, async s => {
+    assert.match(s.status, /Ghosts off/);
+    assert.deepEqual(await page.evaluate(() => window.mrHouse.interaction._ghosts.shown), []);
+    await aimAtButton('menu', 'anim:ghosts'); await tap('right', 'trigger');
+    assert.equal(await page.evaluate(() => window.mrHouse.interaction.ghosts), 'both');
+  });
   const arm = () => page.evaluate(() => window.mrHouse.companions.selected.joints.rUpperArm.quaternion.toArray());
   await step('▶ Play loops between the keyframes', async () => { await aimAtButton('menu', 'anim:play'); await tap('right', 'trigger'); }, async () => {
     const samples = [];
@@ -1018,6 +1049,21 @@ try {
     for (let i = 0; i < 16; i++) { seen.add(Object.keys(await items()).join()); await wait(100); }
     assert.ok(seen.has('rHand') && seen.has('lHand'), `the phone changes hands as it plays (${[...seen]})`);
     console.log('  ✓ keyframes: an item passes from hand to hand');
+
+    // Keyframe ghosts on a rigged model: sampled from the model's own bones, nothing moved.
+    const ghost = await page.evaluate(() => {
+      const { companions } = window.mrHouse;
+      const c = companions.selected;
+      c.setPose('stand', true);
+      const bone = c.bones.rUpperArm.quaternion.clone();
+      const hand = c.grabJointWorld('rHand');
+      const points = c.sampleJoints({ ...c.poses.point, label: 'Keyframe' });
+      return { glb: !!c.model, moved: bone.angleTo(c.bones.rUpperArm.quaternion), apart: c.root.localToWorld(points.rHand.clone()).distanceTo(hand) };
+    });
+    assert.ok(ghost.glb, 'rigged companion selected');
+    assert.ok(ghost.moved < 1e-6, 'model bones put back after sampling');
+    assert.ok(ghost.apart > 0.15, `the ghost's pointing hand is away from the standing one (${ghost.apart.toFixed(2)} m)`);
+    console.log('  ✓ keyframe ghosts sample a rigged model without moving it');
 
     // Room items: put down in the room (Items → Room), moved by the dot in the middle, given to a hand, put down again.
     {

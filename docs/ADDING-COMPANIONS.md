@@ -596,6 +596,13 @@ Make your own looping movement, like the built-in wave:
    **Save animation**. It is added as **▶ My animation 1** for every companion,
    in the Poses list and on A/B. **Delete** removes it like a saved pose.
 
+**Ghosts:** while you pose, faint stick figures show the neighbouring
+keyframes so you can see how far each joint will travel. Right after **Add
+keyframe**, a **pink** ghost shows the keyframe you just added (you're posing
+the next one). With a keyframe number picked, pink is the keyframe before it and
+**green** the one after. The **Ghosts** button (next to Delete keyframe) cycles
+before + after → before only → off. They hide while the animation plays.
+
 To change a saved animation: pick it in the Poses tab and press **Edit ▶**
 (or, with no keyframes in progress, pick it under "Or change a saved one" in
 the Animate tab). Its keyframes load; change them as above, then **Save

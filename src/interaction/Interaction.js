@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { ItemRig, spotLabel } from '../items/ItemRig.js';
+import { GhostSkeletons } from '../ui/GhostSkeletons.js';
 
 const MAX_COMPANIONS = 6;
 const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
@@ -55,6 +56,8 @@ export class Interaction {
     this.fine = false; // fine mode: grab fingers, chin, eyes of the selected companion instead of limbs
     this.all = false;  // "All" mode: limbs + fingers / chin / eyes + every other bone (hair, skirt…) of the selected companion
     this.anim = { frames: [], index: -1, playing: false }; // animation being made (Animate tab)
+    this.ghosts = 'both';   // keyframe ghosts: 'both' (before + after) / 'prev' / 'off'
+    this._ghostCache = new WeakMap(); // keyframe -> { companion, points }
     this.undoStack = [];    // states before each move by hand (X in edit mode)
     this.lastJoint = null;  // { companion, joint } last gripped: the left trigger anchors it in edit mode
     this.roomItems = null;  // RoomItems (set by the app): items put down in the room
@@ -341,10 +344,12 @@ export class Interaction {
         const { label, custom, ...pose } = companion.capturePose();
         anim.frames.push({ ...pose, blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
         anim.index = anim.frames.length - 1;
+        anim.adding = true; // ghost = the keyframe just added, while posing the next
         return this.report(`Keyframe ${anim.frames.length} added. Move joints, then add the next one.`);
       }
       case 'sel':
         anim.index = +arg;
+        anim.adding = false;
         if (anim.playing) return;
         companion.previewPose(this._framePose(anim.frames[anim.index]));
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
@@ -364,6 +369,7 @@ export class Interaction {
         if (!frame) return;
         anim.frames.splice(anim.index, 1);
         anim.index = Math.min(anim.index, anim.frames.length - 1);
+        anim.adding = false;
         if (anim.playing && anim.frames.length < 2) this.animation('stop');
         return this.report(`Keyframe deleted. ${anim.frames.length} left.`);
       case 'play':
@@ -400,11 +406,45 @@ export class Interaction {
         this.companions.changed('pose');
         return this.report(`Saved "${companion.poseLabel}". ${this._whoText(key, companion, 'play')} (Poses menu, A/B). Give it a sound with ♪ in the Poses menu.`);
       }
+      case 'ghosts': {
+        const order = ['both', 'prev', 'off'];
+        this.ghosts = order[(order.indexOf(this.ghosts) + 1) % order.length];
+        return this.report({ both: 'Ghosts: the keyframe before (pink) and after (green).', prev: 'Ghosts: only the keyframe before (pink).', off: 'Ghosts off.' }[this.ghosts]);
+      }
       case 'clear':
         this.anim = { frames: [], index: -1, playing: false };
         companion.previewPose(null);
         return this.report('Animation cleared.');
     }
+  }
+
+  /**
+   * Keyframes to show as ghosts while posing: after "Add keyframe" the one just
+   * added (you're posing the next); with a keyframe picked, the ones before and after.
+   */
+  ghostFrames() {
+    const anim = this.anim;
+    if (this.ghosts === 'off' || anim.playing || anim.index < 0 || !anim.frames.length) return [];
+    if (anim.adding) return anim.frames[anim.index] ? [{ kind: 'prev', frame: anim.frames[anim.index] }] : [];
+    const out = [];
+    if (anim.frames[anim.index - 1]) out.push({ kind: 'prev', frame: anim.frames[anim.index - 1] });
+    if (this.ghosts === 'both' && anim.frames[anim.index + 1]) out.push({ kind: 'next', frame: anim.frames[anim.index + 1] });
+    return out;
+  }
+
+  _updateGhosts() {
+    if (!this._ghosts) return;
+    const companion = this.companions.selected;
+    if (!companion || companion.hidden || !companion.sampleJoints) return this._ghosts.show([], null);
+    const ghosts = this.ghostFrames().map(({ kind, frame }) => {
+      let cached = this._ghostCache.get(frame);
+      if (cached?.companion !== companion) {
+        cached = { companion, points: companion.sampleJoints(this._framePose(frame)) };
+        this._ghostCache.set(frame, cached);
+      }
+      return { kind, points: cached.points };
+    });
+    this._ghosts.show(ghosts, companion.root);
   }
 
   /** A keyframe as a still pose, to keep editing from it. */
@@ -952,6 +992,7 @@ export class Interaction {
       }
     }
     this._updateJointMarkers();
+    this._updateGhosts();
     const selected = this.companions.selected;
     if (selected) {
       for (const hand of this.input.hands) {
@@ -992,6 +1033,7 @@ export class Interaction {
     this._labels = [];          // name tags over the yellow (hovered / held) dots, one per controller
     this._labelTextures = new Map();
     this.markers.renderOrder = 999;
+    if (this.runtime.scene) this._ghosts = new GhostSkeletons(this.runtime.scene);
   }
 
   /** What a hovered dot is called: "left knee · LeftLeg" (model bone name on rigged models), "(anchored)" if so. */

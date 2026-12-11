@@ -320,6 +320,8 @@ export class FloatingMenu extends CanvasPanel {
       row('Hold', 'hold', frame.hold ?? 0.4, 'stays still this long');
       this.button('anim:update', 'Update from pose', 40, y, 300, 62, { small: true });
       this.button('anim:del', 'Delete keyframe', 352, y, 280, 62, { small: true });
+      const ghosts = { both: 'Ghosts: before + after', prev: 'Ghosts: before only', off: 'Ghosts: off' }[this.actions.ghosts] ?? 'Ghosts';
+      this.button('anim:ghosts', ghosts, 644, y, 340, 62, { small: true, selected: this.actions.ghosts !== 'off' });
     }
     const by = H - 104;
     const few = anim.frames.length < 2;
