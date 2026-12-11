@@ -753,6 +753,40 @@ try {
       console.log('  ✓ bones of clothes taken off lose their dots');
     }
     {
+      // Bone groups (Bones tab): dots grouped by bone name, nearest the controllers first; hide one group.
+      const groups = () => page.evaluate(() => window.mrHouse.interaction.boneGroupList());
+      const hair = await jointPos('x:J_Sec_Hair1_01');
+      await moveTo(hair);
+      let list = await groups();
+      const names = list.map(g => g.name);
+      for (const n of ['Hair', 'Skirt', 'Fingers', 'Face']) assert.ok(names.includes(n), `group ${n} in ${names}`);
+      assert.ok(list.slice(0, 2).some(g => g.name === 'Hair'), `hair is among the nearest: ${JSON.stringify(list.slice(0, 3))}`);
+      assert.ok(list.every((g, i) => !i || Math.round(list[i - 1].heat) >= Math.round(g.heat)), 'most near first');
+      console.log('    groups:', list.map(g => `${g.name} ${g.near}/${g.total}`).join(', '));
+      assert.ok(list.find(g => g.name === 'Hair').near >= 2, 'its dots count as near');
+      await page.evaluate(() => window.mrHouse.menu.open('bones', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward()));
+      await wait(400);
+      await step('menu: Bones tab, hide Hair', async () => { await aimAtButton('menu', 'bonegroup:Hair'); await tap('right', 'trigger'); },
+        async s => assert.match(s.status, /Hair bones hidden/));
+      const extra = () => page.evaluate(() => [...window.mrHouse.companions.selected.extraGrabJoints, ...window.mrHouse.companions.selected.skippedGrabJoints]);
+      assert.ok(!(await extra()).some(k => /Hair/.test(k)), 'no hair dots');
+      assert.ok((await extra()).some(k => /Skirt/.test(k)), 'skirt dots stay');
+      assert.equal(await page.evaluate(() => { const c = window.mrHouse.companions.selected; return c.nearbyExtraJoints(c.grabJointWorld('x:J_Sec_Hair1_01'), 0.05).filter(n => /Hair/.test(n.joint)).length; }), 0, 'hair can\'t be gripped');
+      list = await groups();
+      assert.equal(list.find(g => g.name === 'Hair').hidden, true, 'listed as hidden (so it can be shown again)');
+      let saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.deepEqual(saved.companions[saved.selected].boneGroupsOff, ['Hair'], 'saved in the layout');
+      await page.evaluate(() => window.mrHouse.interaction.toggleBoneGroup('Face'));
+      assert.ok(!(await page.evaluate(() => window.mrHouse.companions.selected.shownFineJoints)).some(k => k === 'mouth' || k === 'eyes'), 'Face hides the chin / eye dots');
+      await step('menu: Show all', async () => { await aimAtButton('menu', 'bonegroup:all'); await tap('right', 'trigger'); },
+        async s => assert.match(s.status, /every bone group shown/));
+      assert.ok((await extra()).some(k => /Hair/.test(k)), 'hair dots back');
+      saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:layout')));
+      assert.equal(saved.companions[saved.selected].boneGroupsOff, undefined, 'nothing hidden in the layout');
+      await page.evaluate(() => window.mrHouse.menu.close());
+      console.log('  ✓ bone groups hide / show, nearest first');
+    }
+    {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
       const q0 = await hairQ();
       const dot = await jointPos('x:J_Sec_Hair2_01'); // on the tip (Hair3), swings Hair2

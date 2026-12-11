@@ -567,6 +567,15 @@ fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
 - **Clothes taken off** (Clothes tab): purple and pink dots on bones that only
   move those clothes (a skirt's bones, a jacket's tails) disappear, and come back
   when you put them on again. Same for hidden alternate parts (XPS).
+- **Bone groups** (menu **Bones** tab): the dots are grouped by the first word of
+  their bone name (`J_Sec_Hair1_01` → Hair, `J_Adj_L_FaceEye` → Face, a prefix
+  most bones share such as the character's name is skipped; finger segments and
+  fingertips → Fingers; chin and eye dots → Face). Lit = shown: aim and pull the
+  trigger to hide a group's dots (e.g. Hair while posing the face), again to show
+  it. The list puts the groups with the most dots near your controllers first
+  (`near / all`), keeps its order for a few seconds while your hand moves to the
+  menu and while the ray is on it, and always lists hidden groups. **Show all**
+  brings every group back. Hidden groups are saved with the room, per character.
 - **Dots close together** (a hand and its finger segments, a ponytail tip):
   hold the controller there and push the **stick up / down** to step through
   them, nearest first (the wrist panel names the bone: "2/5: …"). The yellow dot

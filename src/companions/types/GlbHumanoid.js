@@ -1,3 +1,4 @@
+import { groupBones } from './boneGroups.js';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid } from './WireframeHumanoid.js';
@@ -146,6 +147,9 @@ export class GlbHumanoid extends WireframeHumanoid {
     }
     for (const { bone, point } of pkg.skippedBones) add(bone, point, true);
     this._extraApplied = new Set();
+    // Bone groups (Bones tab): dot key -> group label from the bone's name ("Hair", "Face", "Skirt"…).
+    const groups = groupBones([...this._extraBones.keys()]);
+    this._dotGroups = new Map([...this._extraDots.keys()].map(key => [key, groups.get(key.slice(2))]));
   }
 
   /** Purple dots: bones nothing else moves (hair, skirt, tail…). Not for clothes taken off. */
@@ -197,6 +201,7 @@ export class GlbHumanoid extends WireframeHumanoid {
 
   /** A dot is shown unless every part its bone moves is hidden (clothes taken off, hidden alternate parts). */
   _dotShown(key) {
+    if (this.hiddenGroups.size && this.hiddenGroups.has(this._dotGroups?.get(key))) return false;
     this._dotShownCache ??= new Map();
     if (this._dotShownCache.has(key)) return this._dotShownCache.get(key);
     const dot = this._extraDots.get(key);
@@ -218,6 +223,16 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._dotShownCache.set(key, shown);
     return shown;
   }
+  boneGroupOf(key) { return this._dotGroups?.get(key) ?? super.boneGroupOf(key); }
+
+  /** Every dot that a bone group can hide (purple, pink, fingertips, face), not counting clothes taken off. */
+  get groupableJoints() {
+    const hidden = this.hiddenGroups;
+    this.hiddenGroups = new Set(); // count dots in hidden groups too
+    try { return [...super.groupableJoints, ...[...this._extraDots.keys()].filter(key => this._dotShown(key))]; }
+    finally { this.hiddenGroups = hidden; }
+  }
+
   hasExtraJoint(key) { return this._extraDots.has(key); }
   isSkippedJoint(key) { return !!this._extraDots.get(key)?.skipped; }
 
