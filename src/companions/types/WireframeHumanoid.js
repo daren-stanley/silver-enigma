@@ -325,6 +325,9 @@ export class WireframeHumanoid {
     this.root.updateWorldMatrix(true, true);
     const points = {};
     for (const joint of GRAB_JOINTS) points[joint] = this.root.worldToLocal(this.grabJointWorld(joint, new THREE.Vector3()));
+    // Not enumerable keys of a joint: which way head / hands / feet point, and the model's other bones.
+    points.pointers = this._samplePointers();
+    points.bones = this._sampleBones();
     this._preview = saved.preview;
     for (const name in saved.current) this._current[name].copy(saved.current[name]);
     this._hipsY = saved.hipsY;
@@ -336,6 +339,45 @@ export class WireframeHumanoid {
 
   /** GlbHumanoid: move the model's bones after the driver changed (sampleJoints). */
   _afterSample() {}
+
+  /**
+   * Direction pointers for keyframe ghosts: [grab joint, node, direction in the
+   * node's own frame, length (m on a 1.75 m figure), palm direction or null].
+   * The driver skeleton: +Z forward, hands hang along -Y.
+   */
+  _ghostPointers() {
+    const j = this.joints;
+    const v = (x, y, z) => new THREE.Vector3(x, y, z);
+    return [
+      ['head', j.head, v(0, 0, 1), 0.14, null],
+      ['lHand', j.lHand, v(0, -1, 0), 0.1, v(0, 0, 1)],
+      ['rHand', j.rHand, v(0, -1, 0), 0.1, v(0, 0, 1)],
+      ['lFoot', j.lFoot, v(0, 0, 1), 0.14, null],
+      ['rFoot', j.rFoot, v(0, 0, 1), 0.14, null]
+    ];
+  }
+
+  /** [{ key, from, to, palm }] in root space, for the pose applied now (sampleJoints). */
+  _samplePointers() {
+    const k = this.height / BASE_HEIGHT;
+    const q = new THREE.Quaternion();
+    const out = [];
+    for (const [key, node, dir, length, palm] of this._ghostPointers()) {
+      if (!node || !dir) continue;
+      node.getWorldQuaternion(q);
+      const from = this.grabJointWorld(key, new THREE.Vector3());
+      const to = from.clone().addScaledVector(dir.clone().applyQuaternion(q).normalize(), length * k);
+      const p = palm ? from.clone().addScaledVector(palm.clone().applyQuaternion(q).normalize(), 0.045 * k) : null;
+      out.push({ key, from: this.root.worldToLocal(from), to: this.root.worldToLocal(to), palm: p && this.root.worldToLocal(p) });
+    }
+    return out;
+  }
+
+  /** GlbHumanoid: positions of the model's other bones (fingers, hair, eyes…) for ghosts. */
+  _sampleBones() { return null; }
+
+  /** Whether a ghost bone of this group shows (Bones tab filter). */
+  ghostGroupShown(group) { return !group || !this.hiddenGroups.has(group); }
 
   /** Show a pose that isn't in the library (an animation being made); null goes back. */
   previewPose(pose) {

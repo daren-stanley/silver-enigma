@@ -189,6 +189,8 @@ export class FineRig {
     // Palms face down (T-pose) or in towards the body (A/I-pose) at rest.
     const inward = -Math.sign(handPos.x - this.companion.root.position.x) || 1;
     if (-normal.y + 0.5 * inward * normal.x < 0) normal.negate();
+    // In the hand's own frame, for keyframe ghosts (which way the fingers point / the palm faces).
+    (this.palms ??= {})[s] = { forward: forward.clone().applyQuaternion(handInv), normal: normal.clone().applyQuaternion(handInv) };
 
     for (const [kind, f] of Object.entries(fingers)) {
       const d = f.joints.at(-1).clone().sub(f.joints[0]).normalize();
