@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide } from '../companions/jointLimits.js';
+import { LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
 
 const AXIS_COLORS = { x: '#f87171', z: '#60a5fa', y: '#4ade80' };
 const AXIS_VECTORS = { x: new THREE.Vector3(1, 0, 0), z: new THREE.Vector3(0, 0, 1), y: new THREE.Vector3(0, 1, 0) };
@@ -8,11 +8,17 @@ const UP_JOINTS = new Set(['spine', 'neck', 'head']); // bones that point up at 
 // Bone tree: [joint, depth].
 const TREE = [['hips', 0], ['spine', 1], ['neck', 2], ['head', 3], ['lUpperArm', 2], ['lForearm', 3], ['lHand', 4], ['rUpperArm', 2], ['rForearm', 3], ['rHand', 4],
   ['lThigh', 1], ['lShin', 2], ['lFoot', 3], ['rThigh', 1], ['rShin', 2], ['rFoot', 3]];
-const sideColor = joint => (/^l[A-Z]/.test(joint) ? 0x38bdf8 : /^r[A-Z]/.test(joint) ? 0xf87171 : 0x4ade80);
+const LEFT_NAME = /Left|left|LEFT|左|(^|[^A-Za-z])[Ll](?=[^a-z]|$)/;
+const RIGHT_NAME = /Right|right|RIGHT|右|(^|[^A-Za-z])[Rr](?=[^a-z]|$)/;
+const sideColor = joint => {
+  if (isMinor(joint)) { const n = joint.slice(2); return LEFT_NAME.test(n) ? 0x7dd3fc : RIGHT_NAME.test(n) ? 0xfca5a5 : 0x86efac; }
+  return /^l[A-Z]/.test(joint) ? 0x38bdf8 : /^r[A-Z]/.test(joint) ? 0xf87171 : 0x4ade80;
+};
 
 /**
  * Rig view (2D page, made for a phone): one character on its own 3D stage
- * with a dot on every driver joint, its bone tree, and per joint the range
+ * with a dot on every joint (rigged models: every bone, minor ones smaller;
+ * a branch's dots show when it is opened in the tree), its bone tree, and per joint the range
  * of movement on each axis (from / to sliders) with coloured arcs on the
  * model showing the ranges. "Try" sliders turn the joint to see what a value
  * looks like (arcs and needle in the joint's parent frame: what the limits
@@ -33,6 +39,7 @@ export class RigView {
     this.$ = selector => root.querySelector(selector);
     this.tries = {};      // joint -> { x, z, y } shown in the preview
     this.selected = null;
+    this.expanded = new Set(); // tree branches opened (minor bones with bones below)
     this._onLimits = () => { if (this.pkg) this._refresh(); };
 
     this.$('#rig-close').addEventListener('click', () => this.close());
@@ -68,9 +75,11 @@ export class RigView {
     companion.update(0);
     this.scene.add(companion.root);
     this._frame();
+    this.entries = this._entries();
+    this.expanded = new Set();
     this._buildDots();
     this.limits.onChange = this._onLimits;
-    this.select(this.selected && LIMITED.includes(this.selected) ? this.selected : 'lUpperArm');
+    this.select(this.selected && this._entry(this.selected)?.limited ? this.selected : 'lUpperArm');
     this._header();
     return true;
   }
@@ -147,6 +156,78 @@ export class RigView {
     this._resize();
   }
 
+  // ---------------------------------------------------------- bone tree --
+  /**
+   * [{ key, depth, label, parent, children, limited, minor }] in tree order. Wireframe: the driver
+   * joints. Rigged: every bone of the model, body bones under their joint names, the rest 'x:<bone>'
+   * (bones above the hips, such as a root bone, move the whole body: listed, no limits).
+   */
+  _entries() {
+    const c = this.companion;
+    this._entryMap = new Map();
+    if (!c.model || !c.minorBone) {
+      const list = TREE.map(([key, depth]) => ({ key, depth, label: JOINT_NAMES[key], parent: depth ? TREE.slice(0, TREE.findIndex(t => t[0] === key)).reverse().find(t => t[1] === depth - 1)[0] : null, children: [], limited: LIMITED.includes(key), minor: false }));
+      for (const e of list) this._entryMap.set(e.key, e);
+      return list;
+    }
+    const jointOf = new Map(Object.entries(c.bones).filter(([, b]) => b).map(([j, b]) => [b, j]));
+    const aboveHips = new Set();
+    for (let b = c.bones.hips?.parent; b?.isBone; b = b.parent) aboveHips.add(b);
+    const out = [];
+    const seen = new Set();
+    const walk = (bone, depth, parent) => {
+      const joint = jointOf.get(bone);
+      const key = joint ?? (bone.name ? `x:${bone.name}` : null);
+      let entry = null;
+      if (key && !seen.has(key)) {
+        seen.add(key);
+        const minor = !joint;
+        entry = {
+          key, depth, parent,
+          label: joint ? `${JOINT_NAMES[joint]} · ${bone.name}` : bone.name,
+          children: [],
+          limited: joint ? LIMITED.includes(joint) : !aboveHips.has(bone) && !!c.minorBone(key),
+          minor, bone
+        };
+        if (aboveHips.has(bone)) entry.label += ' · moves the whole body';
+        out.push(entry);
+        if (parent) this._entryMap.get(parent)?.children.push(key);
+        this._entryMap.set(key, entry);
+      }
+      for (const child of bone.children) if (child.isBone) walk(child, entry ? depth + 1 : depth, entry ? key : parent);
+    };
+    const roots = [];
+    c.model.traverse(node => { if (node.isBone && !node.parent?.isBone) roots.push(node); });
+    for (const root of roots) walk(root, 0, null);
+    return out;
+  }
+
+  _entry(key) { return this._entryMap?.get(key) ?? this.entries?.find(e => e.key === key) ?? null; }
+  _name(key) { return isMinor(key) ? key.slice(2) : JOINT_NAMES[key]; }
+  _group(key) { return isMinor(key) ? this.companion.minorBone?.(key)?.group ?? null : null; }
+  _lim(key) { return this.limits.of(this.pkg, key, this._group(key)); }
+  _isChanged(key, axis) { return this._entry(key)?.limited && this.limits.isChanged(this.pkg, key, axis, this._group(key)); }
+  _axisInfo(key, axis) { return isMinor(key) ? MINOR_AXES[axis] : axisInfo(key, axis); }
+  _otherSide(key) {
+    if (!isMinor(key)) return otherSide(key);
+    const other = otherBoneName(key.slice(2), name => !!this.companion.minorBone?.(`x:${name}`));
+    return other ? `x:${other}` : null;
+  }
+
+  /** Shown in the tree: every ancestor that is a minor bone is opened (body joints always are). */
+  _visible(key) {
+    for (let e = this._entry(key); e?.parent; e = this._entry(e.parent)) {
+      const p = this._entry(e.parent);
+      if (p.minor && !this.expanded.has(p.key)) return false;
+    }
+    return true;
+  }
+
+  /** Open every branch down to this joint. */
+  _reveal(key) {
+    for (let e = this._entry(key); e?.parent; e = this._entry(e.parent)) this.expanded.add(e.parent);
+  }
+
   _resize() {
     if (!this.renderer) return;
     const stage = this.$('#rig-stage');
@@ -159,7 +240,7 @@ export class RigView {
 
   _buildDots() {
     const geometry = new THREE.SphereGeometry(1, 12, 10);
-    this.dots = TREE.map(([joint]) => {
+    this.dots = this.entries.map(({ key: joint }) => {
       const dot = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: sideColor(joint), depthTest: false, transparent: true, opacity: 0.9 }));
       dot.renderOrder = 10;
       dot.userData.joint = joint;
@@ -170,14 +251,20 @@ export class RigView {
 
   _placeDots() {
     const r = this.height * 0.014;
+    this.companion.root.updateMatrixWorld(true);
     for (const dot of this.dots) {
       const joint = dot.userData.joint;
-      this.companion._jointWorld(joint, dot.position);
+      const entry = this._entry(joint);
       const selected = joint === this.selected;
-      const changed = LIMITED.includes(joint) && AXES.some(axis => this.limits.isChanged(this.pkg, joint, axis));
+      dot.visible = selected || this._visible(joint);
+      if (!dot.visible) continue;
+      if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
+      else this.companion._jointWorld(joint, dot.position);
+      const changed = AXES.some(axis => this._isChanged(joint, axis));
       dot.material.color.setHex(selected ? 0xfde047 : changed ? 0xfbbf24 : sideColor(joint));
-      dot.material.opacity = joint === 'hips' ? 0.45 : 0.9;
-      dot.scale.setScalar(selected ? r * 1.7 : r);
+      dot.material.opacity = !entry.limited ? 0.45 : 0.9;
+      const size = entry.minor ? r * 0.55 : r;
+      dot.scale.setScalar(selected ? size * 1.7 : size);
     }
   }
 
@@ -187,8 +274,8 @@ export class RigView {
     this.raycaster.setFromCamera(pointer, this.camera);
     let best = null;
     for (const dot of this.dots) {
-      if (!LIMITED.includes(dot.userData.joint)) continue;
-      const reach = dot.scale.x * 3; // fingers are bigger than dots
+      if (!dot.visible || !this._entry(dot.userData.joint)?.limited) continue;
+      const reach = Math.max(dot.scale.x * 3, this.height * 0.012); // fingers are bigger than dots
       const distance = this.raycaster.ray.distanceToPoint(dot.position);
       if (distance < reach && (!best || distance / reach < best.score)) best = { joint: dot.userData.joint, score: distance / reach };
     }
@@ -198,15 +285,27 @@ export class RigView {
   /** The preview pose: the standing pose with every "Try" value on top. */
   _pose() {
     const c = this.companion;
-    c.setHeld(Object.fromEntries(Object.entries(this.tries).map(([joint, a]) => [joint, compose(a).toArray()])));
+    c.setHeld(Object.fromEntries(Object.entries(this.tries).filter(([joint]) => !isMinor(joint)).map(([joint, a]) => [joint, compose(a).toArray()])));
     c._applyPoseTargets(c._clock);
     c._snapToTargets();
     c.update(0);
+    this._applyMinorTries();
+  }
+
+  /** Minor bones' Try values go straight onto the bones (after the rigs have set them). */
+  _applyMinorTries() {
+    const c = this.companion;
+    for (const [key, a] of Object.entries(this.tries)) {
+      const m = isMinor(key) && c.minorBone?.(key);
+      if (m) m.bone.quaternion.copy(c.minorRotation(key, a));
+    }
+    c.root.updateMatrixWorld(true);
   }
 
   /** Where a joint is now ({ x, z, y } degrees): its Try values, else the standing pose's. */
   angles(joint) {
-    return this.tries[joint] ?? decompose(this.companion._current[joint]);
+    if (this.tries[joint]) return this.tries[joint];
+    return isMinor(joint) ? this.companion.minorAngles(joint) : decompose(this.companion._current[joint]);
   }
 
   // ----------------------------------------------------------------- arcs --
@@ -221,16 +320,28 @@ export class RigView {
   _drawArcs() {
     this._clearArcs();
     const joint = this.selected;
-    if (!LIMITED.includes(joint)) return;
+    if (!this._entry(joint)?.limited) return;
     const c = this.companion;
-    const node = c.joints[joint];
-    node.parent.updateWorldMatrix(true, false);
     const frame = new THREE.Group();
-    node.parent.getWorldQuaternion(frame.quaternion);
-    c._jointWorld(joint, frame.position);
-    const rest = new THREE.Vector3(0, UP_JOINTS.has(joint) ? 1 : -1, 0);
-    const radius = this.height * (joint.endsWith('Hand') || joint.endsWith('Foot') || joint === 'head' ? 0.08 : 0.13);
-    const limits = this.limits.for(this.pkg)[joint];
+    let rest, radius;
+    if (isMinor(joint)) {
+      // The bone's own frame at rest (+Y along the bone), in its parent's space.
+      const m = c.minorBone(joint);
+      m.bone.parent.updateWorldMatrix(true, false);
+      m.bone.parent.getWorldQuaternion(frame.quaternion).multiply(m.rest).multiply(m.frame);
+      m.bone.getWorldPosition(frame.position);
+      rest = new THREE.Vector3(0, 1, 0);
+      const scale = m.bone.getWorldScale(new THREE.Vector3()).x;
+      radius = THREE.MathUtils.clamp(m.length * scale * 1.3, this.height * 0.025, this.height * 0.08);
+    } else {
+      const node = c.joints[joint];
+      node.parent.updateWorldMatrix(true, false);
+      node.parent.getWorldQuaternion(frame.quaternion);
+      c._jointWorld(joint, frame.position);
+      rest = new THREE.Vector3(0, UP_JOINTS.has(joint) ? 1 : -1, 0);
+      radius = this.height * (joint.endsWith('Hand') || joint.endsWith('Foot') || joint === 'head' ? 0.08 : 0.13);
+    }
+    const limits = this._lim(joint);
     for (const axis of AXES) {
       const [a, b] = limits[axis];
       const from = axis === 'y' ? new THREE.Vector3(0, 0, 1) : rest; // twist: round the bone, from its front
@@ -274,8 +385,11 @@ export class RigView {
 
   // ------------------------------------------------------------------ DOM --
   select(joint) {
-    if (joint === 'hips') return;
+    const entry = this._entry(joint);
+    if (!entry?.limited) return;
     this.selected = joint;
+    this._reveal(joint);
+    if (entry.minor && entry.children.length) this.expanded.add(joint); // show what's below it too
     this._refresh();
   }
 
@@ -293,40 +407,61 @@ export class RigView {
     this._drawArcs();
     this.render();
     const caption = this.$('#rig-caption');
-    caption.textContent = `${JOINT_NAMES[this.selected]}: red = ${axisInfo(this.selected, 'x').name.toLowerCase()}, blue = ${axisInfo(this.selected, 'z').name.toLowerCase()}, green = twist. Tap a dot to pick a joint; drag to turn, pinch to zoom.`;
+    const j = this.selected;
+    caption.textContent = `${this._name(j)}: red = ${this._axisInfo(j, 'x').name.toLowerCase()}, blue = ${this._axisInfo(j, 'z').name.toLowerCase()}, green = twist. Tap a dot to pick a joint (▸ opens a branch); drag to turn, pinch to zoom.`;
   }
 
   _tree() {
     const tree = this.$('#rig-tree');
-    tree.replaceChildren(...TREE.map(([joint, depth]) => {
+    const count = key => { const e = this._entry(key); return e.children.reduce((n, k) => n + 1 + count(k), 0); };
+    const rows = this.entries.filter(e => this._visible(e.key)).map(({ key: joint, depth, label, minor, children, limited }) => {
+      const row = document.createElement('div');
+      row.className = 'rig-row';
+      row.style.paddingLeft = `${Math.min(depth, 10) * 12}px`;
+      if (minor && children.length) {
+        const open = this.expanded.has(joint);
+        const toggle = document.createElement('button');
+        toggle.type = 'button';
+        toggle.className = 'rig-toggle';
+        toggle.dataset.toggle = joint;
+        toggle.textContent = open ? '▾' : `▸ ${count(joint)}`;
+        toggle.title = open ? 'Close this branch' : 'Open this branch';
+        toggle.addEventListener('click', () => {
+          if (this.expanded.has(joint)) this.expanded.delete(joint); else this.expanded.add(joint);
+          this._tree();
+          this.render();
+        });
+        row.append(toggle);
+      }
       const button = document.createElement('button');
       button.type = 'button';
-      button.className = 'rig-node';
+      button.className = `rig-node${minor ? ' minor' : ''}`;
       button.dataset.joint = joint;
-      button.style.paddingLeft = `${8 + depth * 14}px`;
-      const changed = LIMITED.includes(joint) && AXES.some(axis => this.limits.isChanged(this.pkg, joint, axis));
-      button.textContent = `${depth ? '└ ' : ''}${JOINT_NAMES[joint]}${joint === 'hips' ? ' · no limits' : ''}${changed ? ' •' : ''}`;
-      button.disabled = joint === 'hips';
+      const changed = AXES.some(axis => this._isChanged(joint, axis));
+      button.textContent = `${depth ? '└ ' : ''}${label}${!limited ? ' · no limits' : ''}${changed ? ' •' : ''}`;
+      button.disabled = !limited;
       button.classList.toggle('selected', joint === this.selected);
       button.classList.toggle('changed', changed);
       button.addEventListener('click', () => {
         this.select(joint);
         this.$('.rig-side').scrollTo?.({ top: 0, behavior: 'smooth' }); // its sliders are at the top
       });
-      return button;
-    }));
+      row.append(button);
+      return row;
+    });
+    tree.replaceChildren(...rows);
   }
 
   _panel() {
     const joint = this.selected;
     const panel = this.$('#rig-joint');
-    const limits = this.limits.for(this.pkg)[joint];
+    const limits = this._lim(joint);
     const now = this.angles(joint);
     const title = document.createElement('p');
     title.className = 'rig-joint-title';
-    title.textContent = JOINT_NAMES[joint];
+    title.textContent = isMinor(joint) ? `${this._name(joint)}${this._group(joint) ? ` · ${this._group(joint)}` : ''}` : JOINT_NAMES[joint];
     const blocks = AXES.map(axis => {
-      const info = axisInfo(joint, axis);
+      const info = this._axisInfo(joint, axis);
       const block = document.createElement('div');
       block.className = 'rig-axis';
       block.dataset.axis = axis;
@@ -335,7 +470,7 @@ export class RigView {
       head.className = 'rig-axis-head';
       const [min, max] = limits[axis];
       head.innerHTML = `<b></b><span></span>`;
-      head.firstChild.textContent = `${info.name}${this.limits.isChanged(this.pkg, joint, axis) ? ' (changed)' : ''}`;
+      head.firstChild.textContent = `${info.name}${this._isChanged(joint, axis) ? ' (changed)' : ''}`;
       head.lastChild.textContent = `${info.min} ${min}° … ${info.max} ${max}°`;
       const slider = (kind, label, value) => {
         const row = document.createElement('label');
@@ -363,16 +498,17 @@ export class RigView {
     reset.className = 'quiet';
     reset.id = 'rig-reset-joint';
     reset.textContent = 'Default';
-    reset.disabled = !AXES.some(axis => this.limits.isChanged(this.pkg, joint, axis));
-    reset.addEventListener('click', () => { this.limits.reset(this.pkg.id, joint); this.report(`${JOINT_NAMES[joint]}: default limits.`); });
+    reset.disabled = !AXES.some(axis => this._isChanged(joint, axis));
+    reset.addEventListener('click', () => { this.limits.reset(this.pkg.id, joint); this.report(`${this._name(joint)}: default limits.`); });
     actions.append(reset);
-    const other = otherSide(joint);
+    const other = this._otherSide(joint);
     if (other) {
       const mirror = document.createElement('button');
       mirror.type = 'button';
       mirror.id = 'rig-mirror';
-      mirror.textContent = `Copy to ${JOINT_NAMES[other].toLowerCase()}`;
-      mirror.addEventListener('click', () => { this.limits.mirrorJoint(this.pkg, joint); this.report(`${JOINT_NAMES[other]} now mirrors ${JOINT_NAMES[joint].toLowerCase()}.`); });
+      const otherName = isMinor(other) ? this._name(other) : JOINT_NAMES[other].toLowerCase();
+      mirror.textContent = `Copy to ${otherName}`;
+      mirror.addEventListener('click', () => { this.limits.mirrorJoint(this.pkg, joint, other, this._group(joint)); this.report(`${isMinor(other) ? otherName : JOINT_NAMES[other]} now mirrors ${isMinor(joint) ? this._name(joint) : JOINT_NAMES[joint].toLowerCase()}.`); });
       actions.append(mirror);
     }
     panel.replaceChildren(title, ...blocks, actions);
@@ -384,7 +520,7 @@ export class RigView {
       this.tries[joint] = { ...this.angles(joint), [axis]: value };
       this._pose();
     } else {
-      const range = [...this.limits.for(this.pkg)[joint][axis]];
+      const range = [...this._lim(joint)[axis]];
       if (kind === 'min') range[0] = value; else range[1] = value;
       // The other end gives way rather than crossing.
       if (range[0] > range[1]) { if (kind === 'min') range[1] = value; else range[0] = value; }
@@ -395,12 +531,12 @@ export class RigView {
       const other = block.querySelector(`input[data-kind=${kind === 'min' ? 'max' : 'min'}]`);
       other.value = range[kind === 'min' ? 1 : 0];
       other.nextSibling.textContent = `${other.value}°`;
-      const info = axisInfo(joint, axis);
+      const info = this._axisInfo(joint, axis);
       block.querySelector('.rig-axis-head span').textContent = `${info.min} ${range[0]}° … ${info.max} ${range[1]}°`;
     }
     const input = block.querySelector(`input[data-kind=${kind}]`);
     input.nextSibling.textContent = `${value}°`;
-    const limits = this.limits.for(this.pkg)[joint];
+    const limits = this._lim(joint);
     const tryInput = block.querySelector('input[data-kind=try]');
     tryInput.classList.toggle('outside', +tryInput.value < limits[axis][0] || +tryInput.value > limits[axis][1]);
     this._drawArcs();

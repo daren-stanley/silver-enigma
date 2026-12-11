@@ -988,6 +988,39 @@ try {
       assert.ok(rig.raised > -0.25, `Try raised the model's arm (${rig.raised.toFixed(2)} m below the shoulder)`);
       assert.ok(!rig.roomHeld, 'the companion in the room is untouched');
       console.log('  ✓ Rig view on a rigged model');
+      // Every bone in the Rig view: minor bones (hair, fingers…) with their own limits; branches open in the tree.
+      await page.evaluate(() => window.mrHouse.rigView.show('local-clothes-test'));
+      const shown = () => page.evaluate(() => [...document.querySelectorAll('#rig-tree .rig-node')].map(b => b.dataset.joint));
+      let rows = await shown();
+      assert.ok(rows.includes('x:J_Sec_Hair1_01') && !rows.includes('x:J_Sec_Hair2_01'), 'hair branch closed at first');
+      assert.ok(rows.includes('lHand') && rows.includes('x:J_Bip_L_Index1'), 'body joints open, first finger bones listed');
+      await page.evaluate(() => document.querySelector('.rig-toggle[data-toggle="x:J_Sec_Hair1_01"]').click()); // in MR: the XR canvas covers the page
+      assert.ok((await shown()).includes('x:J_Sec_Hair2_01'), '▸ opens the branch');
+      await page.evaluate(() => document.querySelector('.rig-node[data-joint="x:J_Sec_Hair2_01"]').click());
+      const minor = await page.evaluate(() => {
+        const { rigView, jointLimits } = window.mrHouse;
+        const input = document.querySelector('.rig-axis[data-axis=x] input[data-kind=try]');
+        input.value = 50; input.dispatchEvent(new Event('input'));
+        const bone = rigView.companion.model.getObjectByName('J_Sec_Hair2_01');
+        const turned = rigView.companion.minorAngles('x:J_Sec_Hair2_01').x;
+        const max = document.querySelector('.rig-axis[data-axis=x] input[data-kind=max]');
+        max.value = 20; max.dispatchEvent(new Event('input'));
+        rigView.select('x:J_Bip_L_Index2');
+        const mirror = document.querySelector('#rig-mirror')?.textContent;
+        return {
+          selected: rigView.selected, arcs: rigView.arcs.children[0]?.children.length ?? 0, turned, bone: !!bone,
+          limit: jointLimits.of(rigView.pkg, 'x:J_Sec_Hair2_01').x, title: !!document.querySelector('.rig-joint-title'), mirror,
+          entries: rigView.entries.length, minorCount: rigView.entries.filter(e => e.minor).length
+        };
+      });
+      assert.ok(minor.minorCount > 20, `minor bones listed (${minor.minorCount} of ${minor.entries})`);
+      assert.ok(Math.abs(minor.turned - 50) < 1, `Try turns the hair bone (${minor.turned.toFixed(1)}°)`);
+      assert.deepEqual(minor.limit, [-90, 20], 'hair limit changed');
+      assert.equal(minor.selected, 'x:J_Bip_L_Index2');
+      assert.ok(minor.arcs >= 7, 'arcs on a minor bone');
+      assert.equal(minor.mirror, 'Copy to J_Bip_R_Index2', 'other side found by name');
+      await page.evaluate(() => { const { rigView, jointLimits } = window.mrHouse; jointLimits.reset(rigView.pkg.id); rigView.close(); });
+      console.log('  ✓ Rig view lists every bone; minor bones have limits, Try, arcs, copy to the other side');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
@@ -1015,6 +1048,22 @@ try {
       const q2 = await hairQ();
       assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q2[i], 0)) > 0.9999, 'a pose change puts it back');
       console.log('  ✓ all joints: ponytail dots, swing, saved, reset');
+      // A minor bone's limits hold its swing (soft: a few degrees of give).
+      await page.evaluate(() => { const { jointLimits, companions } = window.mrHouse; for (const a of ['x', 'z', 'y']) jointLimits.set(companions.selected.packageId, 'x:J_Sec_Hair2_01', a, [-5, 5]); });
+      const dot2 = await jointPos('x:J_Sec_Hair2_01');
+      const g2 = await gripAt(dot2);
+      await step('all: ponytail held by its limits', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(g2.map((v, i) => v + [0.03, 0, 0][i])); // ~17° asked: past the limit, not far enough to break through
+        await wait(300);
+      }, async () => {
+        const st = await page.evaluate(() => { const c = window.mrHouse.companions.selected; const a = c.minorAngles('x:J_Sec_Hair2_01'); return { swing: Math.hypot(a.x, a.z), state: c.limitState('x:J_Sec_Hair2_01') }; });
+        assert.ok(st.swing < 5 + 9, `swing kept near 5° (${st.swing.toFixed(1)}°)`);
+        assert.equal(st.state, 'limit');
+      });
+      await button('right', 'squeeze', 0); await wait(300);
+      await page.evaluate(() => { const { jointLimits, companions, interaction } = window.mrHouse; jointLimits.reset(companions.selected.packageId); interaction.setPose('stand'); });
+      await wait(200);
 
       // Pink dots: every bone the auto-detection skipped (finger segments, the ponytail tip, the root…), not the body bones.
       const pink = await page.evaluate(() => {

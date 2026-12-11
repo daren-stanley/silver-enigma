@@ -581,8 +581,8 @@ export class WireframeHumanoid {
    * give, then it stops). Asked BREAK degrees past, the joint breaks through
    * and stays free until the pose changes.
    */
-  _limit(name, q) {
-    const limits = WireframeHumanoid.limitsOn && !this._forced.has(name) && this.limits[name];
+  _limit(name, q, limits = this.limits[name]) {
+    limits = WireframeHumanoid.limitsOn && !this._forced.has(name) && limits;
     if (!limits) return q;
     const { q: limited, over } = limitRotation(q, limits);
     if (!over) return q;
@@ -608,7 +608,7 @@ export class WireframeHumanoid {
 
   /** Joints pushed past their limits (free until the pose changes). */
   get freeJoints() { return [...this._forced]; }
-  setFreeJoints(list) { this._forced = new Set((list ?? []).filter(j => LIMITED.includes(j))); }
+  setFreeJoints(list) { this._forced = new Set((list ?? []).filter(j => LIMITED.includes(j) || j.startsWith('x:'))); }
 
   /** Breathing: the chest rises and falls about every 4 s. */
   _breathQ(time) {

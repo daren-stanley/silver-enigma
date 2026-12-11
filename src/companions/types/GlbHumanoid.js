@@ -2,6 +2,7 @@ import { groupBones } from './boneGroups.js';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid } from './WireframeHumanoid.js';
+import { JointLimits, compose, decompose } from '../jointLimits.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
 import { FineRig, findFineBones, MOUTH_NAMES } from './fineBones.js';
@@ -144,6 +145,7 @@ export class GlbHumanoid extends WireframeHumanoid {
       if (bone && !groupOf.has(bone)) groupOf.set(bone, group);
     }
     this._ghostBones = [];
+    this._minor = new Map(); // 'x:<bone>' -> { bone, rest, frame, group }: Rig view + limits of minor bones
     this.model.traverse(node => {
       if (!node.isBone || body.has(node)) return;
       const children = node.children.filter(c => c.isBone);
@@ -154,7 +156,14 @@ export class GlbHumanoid extends WireframeHumanoid {
         tip = finger ? finger.tipLocal.clone() : node.position.clone().multiplyScalar(0.5);
         if (tip.lengthSq() < 1e-10) tip = null;
       }
-      this._ghostBones.push({ bone: node, parent: node.parent?.isBone ? node.parent : null, children, tip, rest: node.quaternion.clone(), group: groupOf.get(node) ?? null, key: `x:${node.name}` });
+      const entry = { bone: node, parent: node.parent?.isBone ? node.parent : null, children, tip, rest: node.quaternion.clone(), group: groupOf.get(node) ?? null, key: `x:${node.name}` };
+      this._ghostBones.push(entry);
+      if (node.name && !this._minor.has(entry.key)) {
+        // Its own frame: +Y along the bone (to its first child; a last bone carries on from its parent).
+        const along = children.length ? children[0].position.clone() : node.position.clone().applyQuaternion(entry.rest.clone().invert());
+        const frame = along.lengthSq() > 1e-12 ? new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), along.normalize()) : new THREE.Quaternion();
+        this._minor.set(entry.key, { bone: node, rest: entry.rest, frame, group: entry.group, length: children.length ? children[0].position.length() : node.position.length() * 0.5 });
+      }
     });
     // Pointers, as directions in each bone's own frame (the model faces +Z in root space at rest).
     const rootQ = this.root.getWorldQuaternion(new THREE.Quaternion());
@@ -176,6 +185,48 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   _ghostPointers() { return this._pointerSpec ?? []; }
+
+  // --------------------------------------------- minor bones: frame + limits --
+  /** A minor bone ('x:<bone>'): { bone, rest, frame, group, length }, or null. */
+  minorBone(key) { return this._minor?.get(key) ?? null; }
+  get minorBones() { return [...(this._minor?.keys() ?? [])]; }
+
+  /** Its local rotation → { x, z, y } degrees from rest, in its own frame. */
+  minorAngles(key, q = this.minorBone(key)?.bone.quaternion) {
+    const m = this.minorBone(key);
+    if (!m) return { x: 0, z: 0, y: 0 };
+    return decompose(this._toMinorFrame(m, q));
+  }
+
+  /** { x, z, y } degrees from rest → its local rotation. */
+  minorRotation(key, angles) {
+    const m = this.minorBone(key);
+    const f = compose(angles);
+    return m.rest.clone().multiply(m.frame).multiply(f).multiply(m.frame.clone().invert());
+  }
+
+  _toMinorFrame(m, q) {
+    return m.frame.clone().invert().multiply(m.rest.clone().invert()).multiply(q).multiply(m.frame);
+  }
+
+  minorLimits(key) {
+    const m = this.minorBone(key);
+    return m ? (WireframeHumanoid.limitSource ??= new JointLimits(null)).of(this.package, key, m.group) : null;
+  }
+
+  /** A minor bone's local rotation set by a drag, kept inside its limits (soft, breaks through like body joints). */
+  _limitMinor(key, q) {
+    const m = this.minorBone(key);
+    if (!m) return q;
+    const limited = this._limit(key, this._toMinorFrame(m, q), this.minorLimits(key));
+    return m.rest.clone().multiply(m.frame).multiply(limited).multiply(m.frame.clone().invert());
+  }
+
+  limitState(end) {
+    if (!end?.startsWith?.('x:')) return super.limitState(end);
+    if (this._forced.has(end)) return 'free';
+    return this._limitHits.has(end) ? 'limit' : null;
+  }
 
   _samplePointers() {
     const out = super._samplePointers();
@@ -398,6 +449,7 @@ export class GlbHumanoid extends WireframeHumanoid {
   _solveExtra(drag) {
     const dot = this._extraDots.get(drag.end);
     const bone = dot.bone;
+    if (drag.raw) bone.quaternion.copy(drag.raw); // aim from where the hand asked, not where the limit held it
     bone.updateWorldMatrix(true, false);
     const from = bone.getWorldPosition(new THREE.Vector3());
     const now = this._extraDotWorld(dot).sub(from);
@@ -405,7 +457,9 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (now.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return;
     const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
     const up = bone.parent.getWorldQuaternion(new THREE.Quaternion());
-    const q = up.clone().invert().multiply(delta).multiply(up).multiply(bone.quaternion).normalize();
+    let q = up.clone().invert().multiply(delta).multiply(up).multiply(bone.quaternion).normalize();
+    drag.raw = q.clone();
+    q = this._limitMinor(drag.end, q);
     bone.quaternion.copy(q);
     bone.updateMatrixWorld(true);
     this._heldExtra[bone.name] = q.toArray().map(v => +v.toFixed(5));
