@@ -144,6 +144,14 @@ export class GlbHumanoid extends WireframeHumanoid {
       const bone = this._extraDots.get(key)?.bone;
       if (bone && !groupOf.has(bone)) groupOf.set(bone, group);
     }
+    // Rest frames for bone moves: root-space metres -> the parent's local space.
+    this._restBasis = new Map();
+    const rootInv = this.root.matrixWorld.clone().invert();
+    this.model.traverse(node => {
+      if (!node.isBone || !node.parent) return;
+      const parentInRoot = rootInv.clone().multiply(node.parent.matrixWorld);
+      this._restBasis.set(node, { position: node.position.clone(), toParent: new THREE.Matrix3().setFromMatrix4(parentInRoot).invert() });
+    });
     this._ghostBones = [];
     this._minor = new Map(); // 'x:<bone>' -> { bone, rest, frame, group }: Rig view + limits of minor bones
     this.model.traverse(node => {
@@ -185,6 +193,37 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   _ghostPointers() { return this._pointerSpec ?? []; }
+
+  // ------------------------------------------- bone locations (Rig view) --
+  /**
+   * Bones moved a few mm (JointLimits.offsetsFor): mm in the character's own axes at rest, turned into
+   * the bone's parent space once (so the move rides with the parent as it turns). The hips' position is
+   * set every frame by the retarget, so its move is added on top; other bones go back to where the model has them.
+   */
+  _applyOffsets() {
+    const source = WireframeHumanoid.limitSource;
+    if (!source || !this._restBasis) return;
+    if (this._offsetVersion !== source.version || this._offsetPackage !== this.package) {
+      this._offsetVersion = source.version;
+      this._offsetPackage = this.package;
+      for (const bone of this._offsetBones ?? []) if (bone !== this.bones.hips) bone.position.copy(this._restBasis.get(bone).position);
+      this._offsetList = [];
+      for (const [name, mm] of Object.entries(source.offsetsFor(this.package))) {
+        const bone = this.model.getObjectByName(name);
+        const basis = bone?.isBone && this._restBasis.get(bone);
+        if (!basis) continue;
+        this._offsetList.push({ bone, local: new THREE.Vector3(...mm).multiplyScalar(0.001).applyMatrix3(basis.toParent) });
+      }
+      this._offsetBones = this._offsetList.map(o => o.bone);
+    }
+    for (const { bone, local } of this._offsetList) {
+      if (bone === this.bones.hips) bone.position.add(local);
+      else bone.position.copy(this._restBasis.get(bone).position).add(local);
+    }
+  }
+
+  /** Where a bone sits in the character's own frame (root space, metres). */
+  boneRestBasis(bone) { return this._restBasis?.get(bone) ?? null; }
 
   // --------------------------------------------- minor bones: frame + limits --
   /** A minor bone ('x:<bone>'): { bone, rest, frame, group, length }, or null. */
@@ -557,6 +596,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._retarget();
     this.fineRig?.apply(this.fineValues());
     this._applyExtra();
+    this._applyOffsets();
   }
 
   update(delta, viewerPosition) {
@@ -564,6 +604,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     this._retarget();
     this.fineRig?.apply(this.fineValues());
     this._applyExtra();
+    this._applyOffsets();
     this._breatheChest();
     this._updateAnchors();
   }

@@ -250,10 +250,24 @@ const cleanJoint = limits => {
  * storage key "limits": { packageId: { joint: { x: [min, max] … } } }).
  * version goes up on every change so cached blend checks start again.
  */
+/** Furthest a bone can be moved from where the model has it, per axis (mm). */
+export const MAX_OFFSET = 20;
+
+function cleanOffsets(value) {
+  const out = {};
+  for (const [bone, v] of Object.entries(value ?? {})) {
+    if (!Array.isArray(v) || v.length !== 3) continue;
+    const c = v.map(n => Math.min(MAX_OFFSET, Math.max(-MAX_OFFSET, +n || 0)));
+    if (c.some(n => n !== 0)) out[bone] = c;
+  }
+  return out;
+}
+
 export class JointLimits {
   constructor(storage) {
     this.storage = storage;
     this.overrides = storage?.get('limits') ?? {};
+    this.offsets = storage?.get('boneOffsets') ?? {}; // { packageId: { boneName: [x, y, z] mm } } bone locations moved in the Rig view
     this.version = 1;
     this._cache = new Map();
     this.onChange = () => {};
@@ -312,9 +326,34 @@ export class JointLimits {
     return other;
   }
 
+  // ------------------------------------------------ bone locations (mm) --
+  /** { boneName: [x, y, z] } mm in the character's own axes (x = its left, y = up, z = forward): manifest "boneOffsets" under mine. */
+  offsetsFor(pkg) {
+    return { ...cleanOffsets(pkg?.manifest?.boneOffsets), ...(this.offsets[pkg?.id] ?? {}) };
+  }
+
+  offset(pkg, bone) { return this.offsetsFor(pkg)[bone] ?? [0, 0, 0]; }
+
+  /** Move a bone (mm, each axis kept within ±MAX_OFFSET); [0, 0, 0] puts it back. */
+  setOffset(packageId, bone, value) {
+    const v = value.map(n => Math.round(Math.min(MAX_OFFSET, Math.max(-MAX_OFFSET, +n || 0)) * 10) / 10);
+    const mine = this.offsets[packageId] ??= {};
+    if (v.every(n => n === 0)) delete mine[bone]; else mine[bone] = v;
+    if (!Object.keys(mine).length) delete this.offsets[packageId];
+    this._changed();
+  }
+
+  resetOffsets(packageId) {
+    if (!this.offsets[packageId]) return;
+    delete this.offsets[packageId];
+    this._changed();
+  }
+
   /** What to send to another device: this character's changes, by id and name. */
   export(pkg) {
-    return { type: 'mr-house-limits', version: 1, packageId: pkg.id, name: pkg.manifest?.name ?? pkg.id, limits: structuredClone(this.overrides[pkg.id] ?? {}) };
+    const out = { type: 'mr-house-limits', version: 1, packageId: pkg.id, name: pkg.manifest?.name ?? pkg.id, limits: structuredClone(this.overrides[pkg.id] ?? {}) };
+    if (this.offsets[pkg.id]) out.boneOffsets = structuredClone(this.offsets[pkg.id]);
+    return out;
   }
 
   /** Take limits from export(): onto pkg (or the package with the same id). Returns the number of joints. */
@@ -328,6 +367,9 @@ export class JointLimits {
     }
     if (Object.keys(limits).length) this.overrides[pkg.id] = limits;
     else delete this.overrides[pkg.id];
+    const offsets = cleanOffsets(data.boneOffsets);
+    if (Object.keys(offsets).length) this.offsets[pkg.id] = offsets;
+    else delete this.offsets[pkg.id];
     this._changed();
     return Object.keys(limits).length;
   }
@@ -335,6 +377,7 @@ export class JointLimits {
   _changed() {
     this.version++;
     this.storage?.set('limits', this.overrides);
+    this.storage?.set('boneOffsets', this.offsets);
     this.onChange();
   }
 }
