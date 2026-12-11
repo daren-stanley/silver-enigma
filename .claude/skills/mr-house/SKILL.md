@@ -30,9 +30,9 @@ ask them to upload the file to the chat and test with it locally — never commi
 - Commit on the session's dev branch, push, open a PR against `main`, and **merge it yourself**
   once `npm run build` and `test:xr` pass (standing instruction from Daren, 2026-12-11: no need to
   ask or wait for him). Squash-merge:
-  `gh api -X PUT repos/daren-stanley/silver-enigma/pulls/<n>/merge -f merge_method=squash`, then
-  delete the branch (`gh api -X DELETE repos/daren-stanley/silver-enigma/git/refs/heads/<branch>`).
-  The PR stays as the record and the revert button. If tests fail and can't be fixed, leave the PR open
+  `gh api -X PUT repos/daren-stanley/silver-enigma/pulls/<n>/merge -f merge_method=squash` (a 405
+  "Base branch was modified" right after opening: wait a few seconds, retry once). Leave the branch
+  (deleting it isn't allowed from here). The PR stays as the record and the revert button. If tests fail and can't be fixed, leave the PR open
   and tell him why.
 - After merge: watch the Pages run
   (`gh api 'repos/daren-stanley/silver-enigma/actions/runs?branch=main&per_page=1'`) and tell the
