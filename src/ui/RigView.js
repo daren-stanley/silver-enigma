@@ -41,9 +41,15 @@ export class RigView {
     this.tries = {};      // joint -> { x, z, y } shown in the preview
     this.selected = null;
     this.expanded = new Set(); // tree branches opened (minor bones with bones below)
+    this.sliding = false;      // a slider is held: dots and arcs hide so the skin can be seen
+    try { this.dotsOn = localStorage.getItem('mr-house:rigDots') !== 'off'; } catch { this.dotsOn = true; }
+    // Let go of a slider anywhere: dots and arcs come back.
+    const endSlide = () => { if (this.sliding) { this.sliding = false; this.render(); } };
+    for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) window.addEventListener(type, endSlide, true);
     this._onLimits = () => { if (this.pkg) this._refresh(); };
 
     this.$('#rig-close').addEventListener('click', () => this.close());
+    this.$('#rig-dots').addEventListener('click', () => this.setDots(!this.dotsOn));
     this.$('#rig-limits').addEventListener('click', () => {
       this.setLimitsOn(!this.limitsOn());
       this._header();
@@ -65,6 +71,13 @@ export class RigView {
   }
 
   get open() { return !!this.pkg; }
+
+  /** Bone dots on the stage on / off (the tree still picks joints). Remembered in this browser. */
+  setDots(on) {
+    this.dotsOn = on;
+    try { localStorage.setItem('mr-house:rigDots', on ? 'on' : 'off'); } catch {}
+    if (this.pkg) { this._header(); this.render(); }
+  }
   get name() { return this.pkg?.manifest.name ?? this.pkg?.id ?? ''; }
 
   /** Show a character (package id). */
@@ -74,6 +87,7 @@ export class RigView {
     if (!pkg) return false;
     this.pkg = pkg;
     this.tries = {};
+    this.sliding = false;
     this.root.hidden = false;
     document.body.classList.add('rig-open');
     this._setup();
@@ -292,7 +306,7 @@ export class RigView {
       const joint = dot.userData.joint;
       const entry = this._entry(joint);
       const selected = joint === this.selected;
-      dot.visible = this._visible(joint) || (selected && this._clothesShown(joint));
+      dot.visible = !this.sliding && this.dotsOn && (this._visible(joint) || (selected && this._clothesShown(joint)));
       if (!dot.visible) continue;
       if (entry.control) this.companion.fineRig.pointWorld(joint.slice(2), this.companion.fineValues(), dot.position);
       else if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
@@ -430,6 +444,7 @@ export class RigView {
   render() {
     if (!this.renderer || !this.companion || !this.dots?.length) return;
     this._placeDots();
+    this.arcs.visible = !this.sliding;
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -449,6 +464,9 @@ export class RigView {
     const button = this.$('#rig-limits');
     button.textContent = on ? 'Limits: on' : 'Limits: off';
     button.classList.toggle('on', on);
+    const dots = this.$('#rig-dots');
+    dots.textContent = this.dotsOn ? 'Dots: on' : 'Dots: off';
+    dots.classList.toggle('on', this.dotsOn);
   }
 
   _refresh() {
@@ -591,8 +609,9 @@ export class RigView {
         input.dataset.kind = kind;
         const out = document.createElement('output');
         out.textContent = `${Math.round(value)}°`;
-        input.addEventListener('input', () => this._slide(joint, axis, kind, +input.value, block));
-        input.addEventListener('change', () => this._refresh());
+        input.addEventListener('pointerdown', () => { this.sliding = true; this.render(); });
+        input.addEventListener('input', () => { this.sliding = true; this._slide(joint, axis, kind, +input.value, block); });
+        input.addEventListener('change', () => { this.sliding = false; this._refresh(); });
         row.append(text, input, out);
         return row;
       };
@@ -644,7 +663,10 @@ export class RigView {
       input.dataset.control = String(i);
       const out = document.createElement('output');
       out.textContent = `${input.value}${unit}`;
+      input.addEventListener('pointerdown', () => { this.sliding = true; this.render(); });
+      input.addEventListener('change', () => { this.sliding = false; this.render(); });
       input.addEventListener('input', () => {
+        this.sliding = true;
         const next = [...(this.tries[key] ?? values)];
         next[i] = +input.value / scale;
         this.tries[key] = next;

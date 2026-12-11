@@ -101,7 +101,7 @@ body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
 .rig-head { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #1e293b; }
 .rig-head b { flex: 1; color: #38e8ff; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rig-head button { padding: 8px 12px; font-size: 14px; }
-#rig-limits { background: #334155; } #rig-limits.on { background: #0891b2; }
+#rig-limits, #rig-dots { background: #334155; white-space: nowrap; } #rig-limits.on, #rig-dots.on { background: #0891b2; }
 .rig-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 #rig-stage { position: relative; flex: 0 0 46vh; background: radial-gradient(#16213a, #0b1020); touch-action: none; overflow: hidden; }
 #rig-stage canvas { display: block; touch-action: none; }

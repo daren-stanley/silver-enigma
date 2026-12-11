@@ -265,6 +265,8 @@ For a work session (feedback → change → test → PR → deploy) use the
   range narrowed). Controls `f:mouth` / `f:eyes` entries under head (from `fineRig`; `control: true`; purple dots via
   `fineRig.pointWorld`; `_controlPanel` sliders → `tries['f:…']` → `setHeld(…, fine)`). Minor branches with body joints below start
   expanded. In test:xr. Not headset-tested.
+- PR #34 (v0.9.5): RigView `sliding` (pointerdown / input on any slider → dots + `arcs` hidden; change / window pointerup → back)
+  and `#rig-dots` toggle (`setDots`, localStorage `mr-house:rigDots`; hides every dot, tree still picks). In test:xr.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

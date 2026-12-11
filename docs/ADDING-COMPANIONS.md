@@ -642,6 +642,10 @@ limits…*), made for the phone:
   On: **Try** stops each joint at its range (as posing by hand does in the
   headset), and narrowing a range pulls a Try back inside. Off: joints turn
   freely and a Try past its range shows red.
+- **Dots: on / off** (top bar) hides every bone dot so you can see the skin;
+  pick joints from the tree instead (the arcs still show the picked one).
+  Remembered in this browser. Dots and arcs also hide while you hold any
+  slider, and come back when you let go.
 - **Controls**: the chin (mouth open, by jaw bone or face shape) and eye
   direction, the purple dots of the headset's Fine joints, are listed under
   the head with sliders to try them. They are values, not bones, so they have
