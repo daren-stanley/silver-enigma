@@ -1,6 +1,6 @@
 ---
 name: mr-house
-description: Start or continue a work session on the MR House companion app (Quest 3S WebXR companions on GitHub Pages) - load state, take headset feedback, build, test, open a PR, and confirm the Pages deploy.
+description: Start or continue a work session on the MR House companion app (Quest 3S WebXR companions on GitHub Pages) - load state, take headset feedback, build, test, open and merge a PR, and confirm the Pages deploy.
 ---
 
 # MR House work session
@@ -27,8 +27,13 @@ ask them to upload the file to the chat and test with it locally — never commi
 - GLB checks: `node tools/inspect-model.mjs <file>`; masks: `node tools/make-outfit-mask.mjs <file>`.
 
 ## 4. Ship
-- Commit on the session's dev branch, push, and **always open a PR against `main`** unless the
-  user says not to (standing instruction, no need to ask). Offer to watch it.
+- Commit on the session's dev branch, push, open a PR against `main`, and **merge it yourself**
+  once `npm run build` and `test:xr` pass (standing instruction from Daren, 2026-12-11: no need to
+  ask or wait for him). Squash-merge:
+  `gh api -X PUT repos/daren-stanley/silver-enigma/pulls/<n>/merge -f merge_method=squash`, then
+  delete the branch (`gh api -X DELETE repos/daren-stanley/silver-enigma/git/refs/heads/<branch>`).
+  The PR stays as the record and the revert button. If tests fail and can't be fixed, leave the PR open
+  and tell him why.
 - After merge: watch the Pages run
   (`gh api 'repos/daren-stanley/silver-enigma/actions/runs?branch=main&per_page=1'`) and tell the
   user when it's live. "Deployment failed, try again later" is a GitHub-side blip: re-run once.
