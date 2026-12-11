@@ -213,6 +213,15 @@ For a work session (feedback → change → test → PR → deploy) use the
   keyframe). Points from `companion.sampleJoints(pose)` (root space; applies the pose for a moment, then restores every node's
   position/quaternion under root; GlbHumanoid `_afterSample` = `_retarget`), cached per frame object (`_ghostCache`, new object
   on Update). Hidden while playing. MR only (interaction.update). In test:xr (wireframe + GLB). Not headset-tested.
+- PR #26 (v0.8.1, bone groups): `src/companions/types/boneGroups.js` `groupBones(names)` = first meaningful token of each
+  bone name (camelCase / separators / digits split; NOISE tokens (J, Sec, Adj, L/R…) and a leading token shared by ≥70% skipped;
+  ADJ words (Upper, Front…) take the next token; finger words → Fingers; CJK keeps the word minus 左/右). GlbHumanoid `_dotGroups`
+  (dot key → group), fine dots via `fineGroup` (mouth/eyes → Face, rest Fingers). Companion `hiddenGroups` Set (layout `boneGroupsOff`),
+  `_dotShown` / `nearbyFineJoints` / `shownFineJoints` skip hidden groups, `groupableJoints` (ignores hidden groups, not clothes).
+  Interaction `boneGroupList()` ({name, near, total, hidden, heat}; near = dots within EXTRA_SHOW of a world controller; heat halves
+  every 3 s so the order holds while the hand goes to the menu) and `toggleBoneGroup(name|'all')`. Menu tab **Bones** (9 tabs; in
+  EDIT_TABS): 4×5 buttons, order frozen while hovered, hidden ones always listed, `_refreshBones` every 0.3 s; Show all; Joints: All.
+  In test:xr. Not headset-tested.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D

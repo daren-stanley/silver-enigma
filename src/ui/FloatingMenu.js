@@ -3,13 +3,15 @@ import { CanvasPanel } from './CanvasPanel.js';
 import { HAND_SHAPES } from '../companions/types/fineBones.js';
 import { ItemRig, MENU_SPOTS, SPOTS, spotLabel } from '../items/ItemRig.js';
 
-const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['items', 'Items'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
+const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['bones', 'Bones'], ['items', 'Items'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const POSES_PER_PAGE = 16;
 const ITEMS_PER_PAGE = 14; // plus "Empty"
 const WRIST_SCALE = 0.6; // on the wrist: about 34 cm wide
 const KEY_ROWS = ['1234567890', 'QWERTYUIOP', 'ASDFGHJKL\'', 'ZXCVBNM-.!'];
 const W = 1024;
 const H = 768;
+const BONE_GROUPS_SHOWN = 20; // Bones tab: 4 columns × 5 rows
+const BONES_REFRESH = 0.3;    // seconds between re-sorts of the Bones tab
 const TAB_W = (W - 80) / TABS.length;
 
 /**
@@ -63,6 +65,7 @@ export class FloatingMenu extends CanvasPanel {
    * float where it was opened.
    */
   update(active, input) {
+    this._refreshBones();
     const left = active ? input.byHandedness('left') : null;
     const host = left?.isController ? left.grip : this.scene;
     if (this.mesh.parent === host) return;
@@ -77,6 +80,36 @@ export class FloatingMenu extends CanvasPanel {
       this.mesh.scale.setScalar(1);
       this.mesh.visible = false; // controller put down: reopen from the floating wrist panel
     }
+  }
+
+  /**
+   * Bones tab: redraw when the groups near the controllers change. The order
+   * stays put while a ray is on the menu, so buttons don't move under it.
+   */
+  _refreshBones() {
+    if (!this.mesh.visible || this.tab !== 'bones' || this.keyboard) return;
+    const now = performance.now() / 1000;
+    if (now - (this._bonesAt ?? 0) < BONES_REFRESH) return;
+    this._bonesAt = now;
+    const sign = this._boneGroups().map(g => `${g.name}:${g.near}:${g.total}:${g.hidden}`).join('|');
+    if (sign !== this._bonesSign) { this._bonesSign = sign; this.redraw(); }
+  }
+
+  /** The groups to list: most-near first; while the menu is pointed at, in the order last shown. */
+  _boneGroups() {
+    const list = this.actions.boneGroupList?.() ?? [];
+    if (this.hover !== null && this._boneOrder) {
+      const at = name => { const i = this._boneOrder.indexOf(name); return i < 0 ? Infinity : i; };
+      list.sort((a, b) => at(a.name) - at(b.name));
+    } else this._boneOrder = list.map(g => g.name);
+    // Hidden groups always stay on the list so they can be shown again.
+    if (list.length > BONE_GROUPS_SHOWN) {
+      const hidden = list.filter(g => g.hidden);
+      const room = Math.max(0, BONE_GROUPS_SHOWN - hidden.length);
+      const keep = new Set([...hidden, ...list.filter(g => !g.hidden).slice(0, room)]);
+      return list.filter(g => keep.has(g));
+    }
+    return list;
   }
 
   /** Type a name on the menu's keyboard; done(text) gets it on OK. */
@@ -176,6 +209,8 @@ export class FloatingMenu extends CanvasPanel {
     }
     if (kind === 'zone') { this.zone = a; this.redraw(); }
     if (kind === 'garment') this.actions.toggleGarment(a);
+    if (kind === 'bonegroup') this.actions.toggleBoneGroup(decodeURIComponent(a));
+    if (kind === 'bonesall') this.actions.setAllMode(true);
     if (kind === 'outfit') this.actions.setOutfitColor(a, b === 'original' ? null : companion.outfitSwatches[+b]);
     this.redraw();
   }
@@ -205,6 +240,7 @@ export class FloatingMenu extends CanvasPanel {
     if (this.tab === 'outfit') this._outfit(companion);
     if (this.tab === 'clothes') this._clothes(companion);
     if (this.tab === 'hands') this._hands(companion);
+    if (this.tab === 'bones') this._bones(companion);
     if (this.tab === 'items') this._items(companion);
   }
 
@@ -472,6 +508,37 @@ export class FloatingMenu extends CanvasPanel {
     this._swatches(swatches, current, (color, i) => `outfit:${this.zone}:${i}`, 378);
     const rows = Math.ceil(swatches.length / 9);
     this.button(`outfit:${this.zone}:original`, 'Original', 40, 378 + rows * 92 + 8, 220, 70, { selected: !current, small: true });
+  }
+
+  /**
+   * Bone groups (lit = dots shown): hide hair while posing the face, etc.
+   * Groups come from the first word of the bone names; ordered by how many of
+   * their dots are near a controller now, then by size.
+   */
+  _bones(companion) {
+    const groups = this._boneGroups();
+    if (!groups.length) {
+      this._note('No bone groups: rigged models with hair, skirt, face or finger bones have them.');
+      return;
+    }
+    this._label('Lit = dots shown. Nearest your controllers first (near / all).', 224);
+    const cols = 4;
+    const w = (W - 80 - 12 * (cols - 1)) / cols;
+    const h = 62;
+    groups.forEach((group, i) => {
+      const x = 40 + (i % cols) * (w + 12);
+      const y = 246 + Math.floor(i / cols) * (h + 10);
+      const count = group.hidden ? 'hidden' : `${group.near}/${group.total}`;
+      this.button(`bonegroup:${encodeURIComponent(group.name)}`, `${group.name} · ${count}`, x, y, w, h, { selected: !group.hidden, small: true });
+    });
+    const y = H - 104;
+    this.button('bonegroup:all', 'Show all', 40, y, 220, 72, { small: true, disabled: !groups.some(g => g.hidden) });
+    const all = this.actions.all;
+    this.button('bonesall', all ? 'Joints: All' : 'Joints: All (off)', 272, y, 300, 72, { small: true, selected: all });
+    this.ctx.fillStyle = '#94a3b8';
+    this.ctx.font = '22px system-ui, sans-serif';
+    this.ctx.fillText(all ? 'Purple / pink dots on.' : 'Turn All on to see', 590, y + 30, W - 630);
+    this.ctx.fillText(all ? 'Aim + trigger: hide / show.' : 'purple / pink bone dots.', 590, y + 60, W - 630);
   }
 
   /** Separate clothing parts as on/off buttons (lit = worn). */

@@ -1,3 +1,4 @@
+import { fineGroup } from './boneGroups.js';
 import * as THREE from 'three';
 import { FINE_LABELS, HAND_SHAPES, FINGERS } from './fineBones.js';
 import { ItemRig, SPOTS } from '../../items/ItemRig.js';
@@ -140,6 +141,7 @@ export class WireframeHumanoid {
     this._heldFine = {};                 // fingers / mouth / eyes set by hand (rigged models); cleared by a pose change
     this._heldExtra = {};                // GlbHumanoid "All" mode: bone name -> local quaternion, set by hand
     this.fineRig = null;                 // GlbHumanoid: poses fingers, mouth, eyes
+    this.hiddenGroups = new Set();       // bone groups whose dots are hidden (Bones tab; layout boneGroupsOff)
     this._preview = null;                // unsaved pose shown while making an animation
     this._poseStart = 0;
     this._clock = Math.random() * 10;
@@ -589,12 +591,24 @@ export class WireframeHumanoid {
     return this.nearbyFineJoints(point, maxDistance)[0] ?? null;
   }
 
+  // ---------------------------------------------------------- bone groups --
+  /** Group label of a dot ("Fingers", "Face", or from a bone name on rigged models). */
+  boneGroupOf(key) { return this.fineGrabJoints.includes(key) ? fineGroup(key) : null; }
+  isDotHidden(key) { return this.hiddenGroups.size > 0 && this.hiddenGroups.has(this.boneGroupOf(key)); }
+  get groupableJoints() { return [...this.fineGrabJoints]; }
+  /** Fine dots not in a hidden group. */
+  get shownFineJoints() { return this.fineGrabJoints.filter(key => !this.isDotHidden(key)); }
+  setBoneGroupHidden(group, hidden) {
+    if (hidden) this.hiddenGroups.add(group); else this.hiddenGroups.delete(group);
+  }
+  setHiddenGroups(list) { this.hiddenGroups = new Set(list ?? []); }
+
   /** Every fingertip / chin / eye dot within maxDistance, nearest first (stick up/down steps through them). */
   nearbyFineJoints(point, maxDistance) {
     const out = [];
     const p = new THREE.Vector3();
     for (const joint of this.fineGrabJoints) {
-      if (this._drags.has(joint)) continue; // already in the other hand
+      if (this._drags.has(joint) || this.isDotHidden(joint)) continue; // already in the other hand / group hidden
       const distance = this.grabJointWorld(joint, p).distanceTo(point);
       if (distance <= maxDistance) out.push({ joint, distance });
     }
@@ -1315,6 +1329,7 @@ export class WireframeHumanoid {
       ...(this._heldOffset ? { offset: this._heldOffset.toArray().map(v => +v.toFixed(4)) } : {}),
       ...(this.hidden ? { hidden: true } : {}),
       ...(this._anchorsChanged ? { anchors: [...this.anchors] } : {}),
+      ...(this.hiddenGroups.size ? { boneGroupsOff: [...this.hiddenGroups] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(Object.keys(this._heldExtra).length ? { extra: structuredClone(this._heldExtra) } : {}),
       ...(Object.keys(this.items).length ? { items: cloneItems(this.items) } : {}),

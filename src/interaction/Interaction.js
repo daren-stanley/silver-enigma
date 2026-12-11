@@ -16,7 +16,7 @@ const ITEM_REACH = 0.04;     // metres from the controller to a held item to gri
 const DROP_REACH = 0.15;     // metres: an item let go this close to a spot / bone goes there
 const SWITCH_MARGIN = 0.05;  // metres another spot must be nearer than the item's own to take it
 const UNDO_STEPS = 30;
-const EDIT_TABS = ['poses', 'animate', 'hands', 'items']; // menu open on one of these = edit mode
+const EDIT_TABS = ['poses', 'animate', 'hands', 'items', 'bones']; // menu open on one of these = edit mode
 
 /**
  * Turns controller input into companion actions.
@@ -595,6 +595,55 @@ export class Interaction {
   }
 
   /** Take off / put on one clothing part; id "all" puts everything back on. */
+  /**
+   * Bones tab: the selected companion's dot groups (by bone name: Hair, Face,
+   * Skirt…, plus Fingers / Face for fine dots) with how many dots each has
+   * near a controller now (`near`, within EXTRA_SHOW) and in all (`total`).
+   * Sorted most-near first (recently near: see heat), then biggest, so the groups in the way come first.
+   */
+  boneGroupList() {
+    const companion = this.companions.selected;
+    if (!companion?.groupableJoints) return [];
+    const near = this.input.hands.filter(hand => hand.source && !hand.ui && this.input.acceptsWorld(hand)).map(hand => hand.origin);
+    const groups = new Map();
+    const p = new THREE.Vector3();
+    for (const key of companion.groupableJoints) {
+      const name = companion.boneGroupOf(key);
+      if (!name) continue;
+      const entry = groups.get(name) ?? { name, near: 0, total: 0, hidden: companion.hiddenGroups.has(name) };
+      entry.total++;
+      if (near.length && near.some(o => o.distanceTo(companion.grabJointWorld(key, p)) < EXTRA_SHOW)) entry.near++;
+      groups.set(name, entry);
+    }
+    // Order by "heat": the near count, fading by half every 3 s, so the list keeps its order
+    // while the hand travels from the bones to the menu.
+    const now = performance.now() / 1000;
+    this._groupHeat ??= new Map();
+    for (const entry of groups.values()) {
+      const old = this._groupHeat.get(`${companion.packageId}/${entry.name}`);
+      const faded = old ? old.value * 0.5 ** ((now - old.t) / 3) : 0;
+      entry.heat = Math.max(entry.near, faded);
+      this._groupHeat.set(`${companion.packageId}/${entry.name}`, { value: entry.heat, t: now });
+    }
+    return [...groups.values()].sort((a, b) => Math.round(b.heat) - Math.round(a.heat) || b.total - a.total || a.name.localeCompare(b.name));
+  }
+
+  /** Hide / show one bone group's dots on the selected companion ('all' shows every group). */
+  toggleBoneGroup(name) {
+    const companion = this.companions.selected;
+    if (!companion?.hiddenGroups) return;
+    if (name === 'all') {
+      companion.setHiddenGroups([]);
+      this.companions.changed('style');
+      return this.report(`${companion.name}: every bone group shown.`);
+    }
+    const hide = !companion.hiddenGroups.has(name);
+    companion.setBoneGroupHidden(name, hide);
+    for (const hand of this.input.hands) if (hand.pickJoint && companion.boneGroupOf(hand.pickJoint) === name) hand.pickJoint = null;
+    this.companions.changed('style');
+    this.report(`${companion.name}: ${name} bones ${hide ? 'hidden' : 'shown'}.`);
+  }
+
   toggleGarment(id) {
     const companion = this.companions.selected;
     if (!companion) return;
@@ -1226,7 +1275,7 @@ export class Interaction {
         dot.scale.setScalar(hot.has(joint) ? size * 1.6 : size);
       }
     };
-    draw(companion.fineGrabJoints ?? [], this._dotMaterial, 0.4);
+    draw(companion.shownFineJoints ?? [], this._dotMaterial, 0.4);
     draw(companion.extraGrabJoints ?? [], this._extraMaterial, 0.35);
     draw(companion.skippedGrabJoints ?? [], this._skippedMaterial, 0.3);
     return i;
@@ -1244,7 +1293,7 @@ export class Interaction {
     }
     let i = 0;
     if (companion && !companion.hidden) {
-      for (const joint of companion.fineGrabJoints) {
+      for (const joint of companion.shownFineJoints) {
         const dot = this._dot(i++);
         dot.visible = true;
         dot.position.copy(companion.grabJointWorld(joint, p));
