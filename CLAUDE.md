@@ -23,7 +23,8 @@ For a work session (feedback → change → test → PR → deploy) use the
 - `src/companions/` CompanionLibrary (registry + `addLocal` blob models), CompanionManager
   (instances, layout save/restore), `types/` WireframeHumanoid (pose/IK/look-at, slots, outfit),
   GlbHumanoid (retargets wireframe driver onto model bones), boneMap (auto bone detection).
-- `src/accessories/` AccessoryLibrary + procedural ribbons. `src/ui/` CanvasPanel, WristHud, FloatingMenu.
+- `src/accessories/` AccessoryLibrary + procedural ribbons. `src/ui/` CanvasPanel, WristHud, FloatingMenu, RigView.
+- `src/companions/jointLimits.js` joint range-of-movement limits (defaults, swing-twist clamp, JointLimits store).
 - `src/persistence/` StorageManager (localStorage `mr-house:`), LocalModelStore (IndexedDB).
 - `public/companions/registry.json` + one folder per companion; `_glb-template/` to copy.
 - `tools/inspect-model.mjs`, `tools/make-outfit-mask.mjs`; `tests/xr-controls.mjs`.
@@ -222,7 +223,24 @@ For a work session (feedback → change → test → PR → deploy) use the
   every 3 s so the order holds while the hand goes to the menu) and `toggleBoneGroup(name|'all')`. Menu tab **Bones** (9 tabs; in
   EDIT_TABS): 4×5 buttons, order frozen while hovered, hidden ones always listed, `_refreshBones` every 0.3 s; Show all; Joints: All.
   In test:xr. Not headset-tested.
-- Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits:
+- PR #27 (v0.9.0, joint limits = rig plan step 2): `src/companions/jointLimits.js`: limits per driver joint (LIMITED: all but hips) as
+  swing-twist degrees `{ x: [min,max], z, y }` (x/z swing about the joint's X/Z = pose-file Euler signs for small angles, y = twist about the
+  bone; `decompose` / `compose`), swing clamped inside a per-quadrant ellipse (`clampAngles`, nearest point). `DEFAULT_LIMITS` (left side,
+  right = `mirror`). Soft: `limitRotation` gives SOFT 8° of give, asked > BREAK 30° past → breaks through. `JointLimits` store (storage
+  `limits` {packageId: {joint: {axis: [min,max]}}} over manifest `limits` over defaults; `version` bumps on change; export/import JSON
+  `type: 'mr-house-limits'`). WireframeHumanoid: static `limitSource` / `limitsOn` (settings `limits`); `_hold` → `_limit` during drags,
+  `_forced` (layout `limitsFree`, cleared by setPose/previewPose), `_limitHits` per drag frame, `limitState(end)` 'limit'/'free'.
+  **Hinge IK**: `_solveLimb` → `_hingeLimb(end, upper, lower, bendDir)` (elbow/knee pure X rotation, `LIMBS.flex` -1 arms / +1 legs;
+  shoulder/hip twist aims it); mid-pinned hand/foot drags and both-pinned pins use `_hingeTo`. Blends: `_blendPaths(a, b)` per joint
+  'short'/'long'/'clamp'/'free' (`blendPath`, cached per frame pair + limits version), `slerpPath` long way; `limitReport(pose)` →
+  `Interaction.animLimitNote()` (yellow line in the Animate tab). Interaction: red `_limitMaterial` / cyan `_freeMaterial` dot on the held
+  joint, tag "· at limit" / "· past limit", haptic `pulse`, `setLimits(on)` (Bones tab button `limits`, `onLimits` saves the setting).
+  Rig view: `src/ui/RigView.js` (#rig-view, full screen; phone: stage on top, controls below; ≥900 px side by side): own renderer +
+  `library.create` copy (stand pose), OrbitControls (touch turn / pinch), TREE dots + bone tree, per axis Try / from / to sliders, arcs
+  in the joint's parent frame + needle, Default / Copy to other side / All defaults / Stand again, Export (share sheet or download) /
+  Import… (file). Opened from the selected bar **Rig…** and edit dialog. `mrHouse.jointLimits`, `mrHouse.rigView`. All in test:xr
+  (wireframe + GLB rig view). Not headset-tested; limits only live in the browser they were set in (export/import to move them).
+- Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
   per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
   toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D
   page (bone tree, tap a joint, sliders, preview arcs; touch orbit / pinch); (3) **standard MR companion rig**: one skeleton

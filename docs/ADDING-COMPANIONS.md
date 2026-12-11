@@ -443,6 +443,7 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
 | `outfit` | Recolourable zones and swatches (see *Outfit colours*) |
 | `garments` | Clothes that can be taken off; found automatically when left out (see *Clothes*) |
 | `slots` | Per-companion accessory fit tweaks (see *Accessories*) |
+| `limits` | This character's joint ranges, replacing the defaults joint by joint: `{ "lShin": { "x": [-5, 140] } }` (see *Joint limits*) |
 
 ---
 
@@ -588,6 +589,50 @@ fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
   everyone; on the 2D page, *My poses* has a **For** drop-down per pose.
 - Dense models (MMD, VRoid hair) have a lot of dots: only those within 30 cm
   of a controller are drawn.
+
+### Joint limits (how far each joint turns)
+
+Joints stop where a person's would. Drag a joint past its range and it slows
+then stops (the dot turns **red**, the tag says *at limit*, the controller
+gives a small buzz). Push about 30° further and it **breaks through** (cyan
+dot, a stronger buzz): that joint is then free until the pose changes, for
+the odd pose that needs it. **Limits: on / off** (menu **Bones** tab, or the
+Rig view) turns them off everywhere.
+
+Elbows and knees bend only one way now, like hinges: the shoulder or hip turns
+to aim them, so dragging a hand around a held elbow twists the upper arm the
+way a real arm would.
+
+**Animations** blend inside the limits: if the short way between two
+keyframes would bend a joint the wrong way (an arm swinging up through its
+back), it goes the long way round; the Animate tab says so in yellow
+("Limits · 2→3: left shoulder goes the long way round"). Keyframes posed past
+a limit play as posed.
+
+**Rig view** (2D page: **Rig…** in the selected bar, or ⋯ → *Rig view: joint
+limits…*), made for the phone:
+
+- The character on its own stage with a dot on every joint (blue = its left,
+  red = right, green = middle). One finger turns the view, pinch zooms, two
+  fingers pan; tap a dot (or a name in the **Bones** tree) to pick a joint.
+- Per joint, three coloured ranges, each drawn on the model as an arc from the
+  joint: **red** bend forward / back (elbows, knees: bent / over-straight),
+  **blue** out / in (lean left / right for spine, neck, head), **green**
+  twist. Angles are degrees from standing, measured against the joint above.
+- **from / to** sliders set the range (saved straight away, used by every
+  companion of that character in the room). **Try** turns the joint in the
+  Rig view only, to see a value; it turns red outside the range. **Stand
+  again** clears the Try values.
+- **Default** puts the joint back; **Copy to right …** mirrors it onto the
+  other side; **All defaults** resets the character. Changed joints are
+  marked • in amber.
+- Limits are kept in the browser you set them in. To use the phone's limits in
+  the headset: **Export** (the phone's share sheet, or a download), send the
+  file to yourself, then in the headset's Rig view **Import…** and pick it.
+  A file made for another character asks before it's used.
+
+For a built-in or published character, put the ranges in its manifest as
+`limits` (same shape as the exported file's `limits`).
 
 ### Animations (Animate tab)
 

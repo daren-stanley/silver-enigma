@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { ItemRig, spotLabel } from '../items/ItemRig.js';
 import { GhostSkeletons } from '../ui/GhostSkeletons.js';
+import { WireframeHumanoid } from '../companions/types/WireframeHumanoid.js';
 
 const MAX_COMPANIONS = 6;
 const SEAT_MIN = 0.25;   // metres: surfaces in this band count as seats
@@ -42,6 +43,10 @@ const EDIT_TABS = ['poses', 'animate', 'hands', 'items', 'bones']; // menu open 
  *   Right stick click turn the selected companion to face you
  */
 const DOT_RADIUS = 0.016; // joint dots (m)
+/** Controller vibration (where the browser supports it). */
+const pulse = (hand, intensity, ms) => {
+  try { hand.source?.gamepad?.hapticActuators?.[0]?.pulse?.(intensity, ms); } catch { /* no haptics */ }
+};
 export class Interaction {
   constructor({ runtime, input, companions, library, hud, report, poses }) {
     this.runtime = runtime;
@@ -451,6 +456,20 @@ export class Interaction {
   _framePose(frame) {
     const { blend, hold, ...pose } = frame;
     return { ...pose, label: 'Keyframe' };
+  }
+
+  /** Animate tab: one line on what the joint limits do to the animation being made ('' if nothing). */
+  animLimitNote() {
+    const companion = this.companions.selected;
+    if (!companion?.limitReport || this.anim.frames.length < 2) return '';
+    const report = companion.limitReport({ frames: this.anim.frames });
+    if (!report.length) return '';
+    const name = joint => companion.constructor.limitName(joint);
+    const first = report.find(r => r.path !== 'past') ?? report[0];
+    const text = first.path === 'past' ? `keyframe ${first.frame}: ${name(first.joint)} is past its limit (plays as posed)`
+      : first.path === 'long' ? `${first.from}→${first.to}: ${name(first.joint)} goes the long way round to stay in range`
+        : `${first.from}→${first.to}: ${name(first.joint)} kept inside its limits`;
+    return `Limits · ${text}${report.length > 1 ? ` (+${report.length - 1} more)` : ''}`;
   }
 
   _animationPose() {
@@ -1022,6 +1041,7 @@ export class Interaction {
         if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
         point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
         grab.companion.dragLimb(point, controllerQuaternion(hand), grab.joint);
+        this._limitFeedback(hand, grab);
         continue;
       }
       grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 2.0 * delta, 0.25, 8);
@@ -1075,6 +1095,8 @@ export class Interaction {
     this._extraMaterial = material('#c084fc');
     this._skippedMaterial = material('#f472b6'); // pink: bones the auto-detection skipped
     this._itemMaterial = material('#fb923c');    // orange: an item's grab point
+    this._limitMaterial = material('#ef4444');   // red: the joint being moved is held at its limit
+    this._freeMaterial = material('#22d3ee');    // cyan: pushed past its limit (free until the pose changes)
     this._haloGeometry = new THREE.SphereGeometry(1, 16, 12);
     this._haloMaterial = new THREE.MeshBasicMaterial({ color: '#3b82f6', transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
     this._halos = [];
@@ -1091,7 +1113,36 @@ export class Interaction {
     const bone = !joint.startsWith('x:') && companion.bones?.[joint === 'chest' ? 'spine' : joint]?.name;
     if (bone && bone.toLowerCase() !== text.toLowerCase()) text += ` · ${bone}`;
     if (companion.isAnchored?.(joint)) text += ' (anchored)';
+    const limit = companion._drags?.has(joint) && companion.limitState?.(joint);
+    if (limit === 'limit') text += ' · at limit';
+    if (limit === 'free') text += ' · past limit';
     return text;
+  }
+
+  // -------------------------------------------------------- joint limits --
+  get limits() { return WireframeHumanoid.limitsOn; }
+
+  /** Joint limits on / off for every companion (off: joints go anywhere, as before). */
+  setLimits(on) {
+    WireframeHumanoid.limitsOn = !!on;
+    this.onLimits?.(!!on);
+    this._redrawMenu();
+    this.report(on
+      ? 'Joint limits on: joints stop where a person\'s would (red dot). Push well past to break through; that joint is free until the pose changes.'
+      : 'Joint limits off: joints go anywhere.');
+  }
+
+  /** A pulse in the controller when the moved joint reaches its limit, a stronger one when it breaks through. */
+  _limitFeedback(hand, grab) {
+    const state = grab.companion.limitState?.(grab.joint) ?? null;
+    if (state === grab.limit) return;
+    const before = grab.limit;
+    grab.limit = state;
+    if (state === 'limit') pulse(hand, 0.25, 30);
+    if (state === 'free' && before !== 'free') {
+      pulse(hand, 0.8, 90);
+      this.report(`${grab.companion.name}: ${grab.companion.constructor.limbLabel(grab.joint)} pushed past its limit. It's free until the pose changes (or turn Limits off in the Bones tab).`);
+    }
   }
 
   _labelTexture(text) {
@@ -1214,7 +1265,8 @@ export class Interaction {
         companion.grabJointWorld(joint, p);
         dot.position.copy(p);
         const isHot = hot.has(joint);
-        dot.material = isHot ? this._hotMaterial : this._dotMaterial;
+        const limit = isHot && companion._drags?.has(joint) ? companion.limitState?.(joint) : null;
+        dot.material = limit === 'limit' ? this._limitMaterial : limit === 'free' ? this._freeMaterial : isHot ? this._hotMaterial : this._dotMaterial;
         dot.scale.setScalar(isHot ? 1.8 : 1);
         if (companion.isAnchored?.(joint)) {
           const halo = this._halo(h++);
