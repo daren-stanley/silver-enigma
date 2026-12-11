@@ -267,6 +267,11 @@ For a work session (feedback → change → test → PR → deploy) use the
   expanded. In test:xr. Not headset-tested.
 - PR #34 (v0.9.5): RigView `sliding` (pointerdown / input on any slider → dots + `arcs` hidden; change / window pointerup → back)
   and `#rig-dots` toggle (`setDots`, localStorage `mr-house:rigDots`; hides every dot, tree still picks). In test:xr.
+- PR #35 (v0.9.6, bone location): JointLimits `offsets` (storage `boneOffsets` {pkgId: {boneName: [x,y,z] mm}}, manifest `boneOffsets`
+  under it, `MAX_OFFSET` 20, `offsetsFor/offset/setOffset/resetOffsets`, in export/import as `boneOffsets`). GlbHumanoid `_restBasis`
+  (per bone: rest position + root→parent Matrix3, built in `_setupGhostBones`), `_applyOffsets()` after `_applyExtra` (update +
+  `_afterSample`; hips added on top of the retarget, others = rest + delta; list rebuilt on limits version). RigView `_locationBlock`
+  (3 sliders ±20 mm, `rig-offset-reset`), `_moved` marks tree/dots, All defaults resets offsets too. In test:xr. Not headset-tested.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

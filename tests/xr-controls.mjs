@@ -1121,6 +1121,38 @@ try {
       assert.ok(dots.picked === 'lShin' && dots.offPicked === 0, 'tree picks a joint with dots off');
       assert.equal(dots.on, dots.before, 'Dots: on brings them back');
       console.log('  ✓ Rig view: dots hide while sliding; Dots on/off');
+      // Location: move a bone up to ±20 mm; saved for the character, so the companion in the room moves too.
+      const loc = await page.evaluate(() => {
+        const { rigView, jointLimits, companions } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        const c = rigView.companion, room = companions.items.find(x => x.packageId === 'local-clothes-test');
+        const inRoot = (comp, bone) => { comp.root.updateMatrixWorld(true); return comp.root.worldToLocal(bone.getWorldPosition(new comp.root.position.constructor())); };
+        rigView.select('lUpperArm');
+        const bone = c.bones.lUpperArm, roomBone = room.bones.lUpperArm;
+        room.update(0);
+        rigView._pose();
+        const before = inRoot(c, bone), roomBefore = inRoot(room, roomBone);
+        const slide = (i, v) => { const el = document.querySelector(`.rig-location input[data-offset="${i}"]`); el.value = v; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); };
+        slide(1, 20);
+        slide(0, 30); // past the limit: stays at 20
+        const after = inRoot(c, bone);
+        room.update(0);
+        const roomAfter = inRoot(room, roomBone);
+        const saved = jointLimits.offset(rigView.pkg, bone.name);
+        const marked = document.querySelector('.rig-node[data-joint="lUpperArm"]').classList.contains('changed');
+        const exported = jointLimits.export(rigView.pkg).boneOffsets?.[bone.name];
+        document.querySelector('#rig-offset-reset').click();
+        const back = inRoot(c, bone);
+        rigView.close();
+        return { dy: after.y - before.y, dx: after.x - before.x, roomDy: roomAfter.y - roomBefore.y, saved, marked, exported, back: back.distanceTo(before) };
+      });
+      assert.ok(Math.abs(loc.dy - 0.02) < 0.004, `bone 20 mm up (${(loc.dy * 1000).toFixed(1)} mm)`);
+      assert.ok(Math.abs(loc.dx - 0.02) < 0.004, `bone 20 mm to its left, capped (${(loc.dx * 1000).toFixed(1)} mm)`);
+      assert.ok(Math.abs(loc.roomDy - 0.02) < 0.004, `the companion in the room moves too (${(loc.roomDy * 1000).toFixed(1)} mm)`);
+      assert.deepEqual(loc.saved, [20, 20, 0], 'saved per character');
+      assert.ok(loc.marked && loc.exported, 'marked in the tree and in the export');
+      assert.ok(loc.back < 0.001, `Back to where the model has it (${loc.back})`);
+      console.log('  ✓ Rig view: bone location moves up to 20 mm, saved for the character');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());

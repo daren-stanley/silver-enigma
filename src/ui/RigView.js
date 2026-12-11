@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
+import { MAX_OFFSET, LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
 
 const AXIS_COLORS = { x: '#f87171', z: '#60a5fa', y: '#4ade80' };
 const AXIS_VECTORS = { x: new THREE.Vector3(1, 0, 0), z: new THREE.Vector3(0, 0, 1), y: new THREE.Vector3(0, 1, 0) };
@@ -46,7 +46,7 @@ export class RigView {
     // Let go of a slider anywhere: dots and arcs come back.
     const endSlide = () => { if (this.sliding) { this.sliding = false; this.render(); } };
     for (const type of ['pointerup', 'pointercancel', 'touchend', 'touchcancel']) window.addEventListener(type, endSlide, true);
-    this._onLimits = () => { if (this.pkg) this._refresh(); };
+    this._onLimits = () => { if (this.pkg) { this._pose(); this._refresh(); } };
 
     this.$('#rig-close').addEventListener('click', () => this.close());
     this.$('#rig-dots').addEventListener('click', () => this.setDots(!this.dotsOn));
@@ -61,7 +61,8 @@ export class RigView {
     this.$('#rig-reset-all').addEventListener('click', () => {
       if (!this.pkg || !confirm(`Put every joint of "${this.name}" back to the default limits?`)) return;
       this.limits.reset(this.pkg.id);
-      this.report(`Joint limits of "${this.name}" back to the defaults.`);
+      this.limits.resetOffsets(this.pkg.id);
+      this.report(`Joint limits and bone locations of "${this.name}" back to the defaults.`);
     });
     this.$('#rig-untry').addEventListener('click', () => { this.tries = {}; this._pose(); this._refresh(); });
     this.$('#rig-export').addEventListener('click', () => this.exportLimits());
@@ -244,6 +245,13 @@ export class RigView {
   _name(key) { return isMinor(key) ? key.slice(2) : JOINT_NAMES[key]; }
   _group(key) { return isMinor(key) ? this.companion.minorBone?.(key)?.group ?? null : null; }
   _lim(key) { return this.limits.of(this.pkg, key, this._group(key)); }
+  /** The model bone behind a tree entry (body joint or minor bone), or null (wireframe, controls). */
+  _bone(key) {
+    const e = this._entry(key);
+    if (!e || e.control || !this.companion.model) return null;
+    return e.minor ? e.bone ?? null : this.companion.bones?.[key] ?? null;
+  }
+  _moved(key) { const b = this._bone(key); return !!b?.name && this.limits.offset(this.pkg, b.name).some(n => n !== 0); }
   _isChanged(key, axis) { const e = this._entry(key); return !!e?.limited && !e.control && this.limits.isChanged(this.pkg, key, axis, this._group(key)); }
   _axisInfo(key, axis) { return isMinor(key) ? MINOR_AXES[axis] : axisInfo(key, axis); }
   _otherSide(key) {
@@ -311,7 +319,7 @@ export class RigView {
       if (entry.control) this.companion.fineRig.pointWorld(joint.slice(2), this.companion.fineValues(), dot.position);
       else if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
       else this.companion._jointWorld(joint, dot.position);
-      const changed = AXES.some(axis => this._isChanged(joint, axis));
+      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint);
       dot.material.color.setHex(selected ? 0xfde047 : changed ? 0xfbbf24 : sideColor(joint));
       dot.material.opacity = !entry.limited ? 0.45 : 0.9;
       if (entry.control && !selected) dot.material.color.setHex(0xc084fc);
@@ -507,7 +515,7 @@ export class RigView {
       button.type = 'button';
       button.className = `rig-node${minor ? ' minor' : ''}`;
       button.dataset.joint = joint;
-      const changed = AXES.some(axis => this._isChanged(joint, axis));
+      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint);
       button.textContent = `${depth ? '└ ' : ''}${label}${!limited ? ' · no limits' : ''}${changed ? ' •' : ''}`;
       button.disabled = !limited;
       button.classList.toggle('selected', joint === this.selected);
@@ -638,7 +646,61 @@ export class RigView {
       mirror.addEventListener('click', () => { this.limits.mirrorJoint(this.pkg, joint, other, this._group(joint)); this.report(`${isMinor(other) ? otherName : JOINT_NAMES[other]} now mirrors ${isMinor(joint) ? this._name(joint) : JOINT_NAMES[joint].toLowerCase()}.`); });
       actions.append(mirror);
     }
-    panel.replaceChildren(title, ...blocks, actions);
+    const location = this._locationBlock(joint);
+    panel.replaceChildren(title, ...blocks, ...(location ? [location] : []), actions);
+  }
+
+  /**
+   * Location: move the bone up to ±20 mm along the character's own axes (saved straight away, used by
+   * every companion of this character). Skin round it follows; bones below it move with it.
+   */
+  _locationBlock(joint) {
+    const bone = this._bone(joint);
+    if (!bone?.name || !this.companion.boneRestBasis?.(bone)) return null;
+    const block = document.createElement('div');
+    block.className = 'rig-axis rig-location';
+    block.style.setProperty('--axis', '#f59e0b');
+    const head = document.createElement('div');
+    head.className = 'rig-axis-head';
+    head.innerHTML = '<b></b><span></span>';
+    head.firstChild.textContent = `Location${this._moved(joint) ? ' (moved)' : ''}`;
+    head.lastChild.textContent = `mm, up to ±${MAX_OFFSET} · ${bone.name}`;
+    const value = [...this.limits.offset(this.pkg, bone.name)];
+    const rows = [['Left / right', '+ = its left'], ['Up / down', '+ = up'], ['Back / front', '+ = forward']].map(([label, hint], i) => {
+      const row = document.createElement('label');
+      row.className = 'rig-slider';
+      row.title = hint;
+      const text = document.createElement('span');
+      text.textContent = label;
+      const input = Object.assign(document.createElement('input'), { type: 'range', min: -MAX_OFFSET, max: MAX_OFFSET, step: 0.5, value: value[i] });
+      input.dataset.offset = String(i);
+      const out = document.createElement('output');
+      out.textContent = `${value[i]}`;
+      input.addEventListener('pointerdown', () => { this.sliding = true; this.render(); });
+      input.addEventListener('input', () => {
+        this.sliding = true;
+        value[i] = +input.value;
+        out.textContent = `${value[i]}`;
+        const onChange = this.limits.onChange;
+        this.limits.onChange = () => {}; // no full redraw mid-drag
+        this.limits.setOffset(this.pkg.id, bone.name, value);
+        this.limits.onChange = onChange;
+        this._pose();
+        this.render();
+      });
+      input.addEventListener('change', () => { this.sliding = false; this._refresh(); });
+      row.append(text, input, out);
+      return row;
+    });
+    const centre = document.createElement('button');
+    centre.type = 'button';
+    centre.className = 'quiet';
+    centre.id = 'rig-offset-reset';
+    centre.textContent = 'Back to where the model has it';
+    centre.disabled = !this._moved(joint);
+    centre.addEventListener('click', () => { this.limits.setOffset(this.pkg.id, bone.name, [0, 0, 0]); this.report(`${bone.name}: back where the model has it.`); });
+    block.append(head, ...rows, centre);
+    return block;
   }
 
   /** Chin / eyes: Try sliders for the control's values (what the headset's purple dot sets). */

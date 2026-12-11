@@ -642,6 +642,13 @@ limits…*), made for the phone:
   On: **Try** stops each joint at its range (as posing by hand does in the
   headset), and narrowing a range pulls a Try back inside. Off: joints turn
   freely and a Try past its range shows red.
+- **Location** (rigged models, under the three ranges): move the picked bone
+  up to **±20 mm** left / right, up / down, back / front (the character's own
+  directions as it stands, ½ mm steps). The skin round it and every bone below
+  it move with it, and it rides with its parent as the character moves. Saved
+  straight away for that character, so every copy in the room and in the
+  headset uses it; it goes in **Export** too. **Back to where the model has
+  it** undoes one bone; **All defaults** undoes every bone and limit.
 - **Dots: on / off** (top bar) hides every bone dot so you can see the skin;
   pick joints from the tree instead (the arcs still show the picked one).
   Remembered in this browser. Dots and arcs also hide while you hold any
