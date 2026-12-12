@@ -16,6 +16,9 @@ const EXTRA_SHOW = 0.3;      // metres: "All" mode shows the small dots this clo
 const ITEM_REACH = 0.04;     // metres from the controller to a held item to grip it
 const DROP_REACH = 0.15;     // metres: an item let go this close to a spot / bone goes there
 const SWITCH_MARGIN = 0.05;  // metres another spot must be nearer than the item's own to take it
+const MOVE_REACH = 0.05;     // metres from the controller to a movable bone's dot (Animate → Move bones)
+const VIEW_REF = 1.0;        // metres: joint dots are their set size at this distance from your eyes, and look the same size at any other
+const MOVE_COLORS = { x: new THREE.Color('#f87171'), y: new THREE.Color('#4ade80'), z: new THREE.Color('#60a5fa') };
 const LINK_REACH = 0.5;      // metres: bones a held item can be linked to with the stick (up / down)
 const cloneItems = items => Object.fromEntries(Object.entries(items ?? {}).filter(([, e]) => e?.id).map(([spot, e]) => [spot, structuredClone(e)]));
 const noItems = ({ items, ...frame }) => frame;
@@ -64,6 +67,7 @@ export class Interaction {
     this.fine = false; // fine mode: grab fingers, chin, eyes of the selected companion instead of limbs
     this.all = false;  // "All" mode: limbs + fingers / chin / eyes + every other bone (hair, skirt…) of the selected companion
     this.anim = { frames: [], index: -1, playing: false }; // animation being made (Animate tab)
+    this.moveBones = false; // Animate → Move bones: only bones unlocked for moving show; grip slides them along their lines
     this.ghosts = 'both';   // keyframe ghosts: 'both' (before + after) / 'prev' / 'off'
     this._ghostCache = new WeakMap(); // keyframe -> { companion, points }
     this.undoStack = [];    // states before each move by hand (X in edit mode)
@@ -399,7 +403,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, move, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), blend, hold })));
         // Older animations kept items per keyframe: now each item rides through all of them, where it first was.
         const items = cloneItems(saved.items);
         for (const frame of saved.frames) {
@@ -521,7 +525,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })) };
+    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), blend, hold })) };
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
@@ -580,7 +584,7 @@ export class Interaction {
    */
   _ownedBy(pose, companion) {
     const ownBone = items => Object.keys(items ?? {}).some(spot => spot.startsWith('x:')); // an item on this model's own bone
-    const own = pose.extra || ownBone(pose.items) || pose.frames?.some(frame => frame.extra || ownBone(frame.items));
+    const own = pose.extra || pose.move || ownBone(pose.items) || pose.frames?.some(frame => frame.extra || frame.move || ownBone(frame.items));
     return own ? { ...pose, only: companion.packageId } : pose;
   }
 
@@ -984,8 +988,9 @@ export class Interaction {
 
   // ---------------------------------------------------------------- grabs --
   startGrab(hand) {
+    if (this.moveBones && this.startMoveGrab(hand)) return;
     if (this.startItemGrab(hand)) return;
-    if (this.startLimbGrab(hand)) return;
+    if (!this.moveBones && this.startLimbGrab(hand)) return;
     const companion = hand.companion;
     if (!companion) return this.report('Aim the ray at a companion, then hold grip to move them.');
     // The other controller is posing this companion: don't carry them off (that would drop its joint).
@@ -1094,6 +1099,11 @@ export class Interaction {
     if (!grab) return;
     this.grabs.delete(hand);
     if (grab.room !== undefined) return this._dropRoomItem(grab);
+    if (grab.move) {
+      this.companions.changed('pose');
+      const mm = grab.companion.moveValues?.()[grab.move];
+      return this.report(`${grab.companion.name}'s ${grab.move} stays there${mm ? ` (${mm.map(v => Math.round(v)).join(' / ')} mm)` : ''}. Add keyframe / Update keeps it; X undoes.`);
+    }
     if (grab.item) {
       this._dropItem(grab);
       return this.companions.changed('pose');
@@ -1143,6 +1153,12 @@ export class Interaction {
         grab.companion.setItemPlace(grab.item, grab.companion.itemRig.entryFromWorld(grab.item, world));
         continue;
       }
+      if (grab.move) {
+        if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
+        point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
+        grab.companion.moveBoneTowards(grab.move, point);
+        continue;
+      }
       if (grab.joint) {
         if (grab.distance) grab.distance = THREE.MathUtils.clamp(grab.distance - hand.axes.y * 1.0 * delta, 0.15, 8);
         point.copy(hand.origin).addScaledVector(hand.direction, grab.distance).add(grab.offset);
@@ -1171,6 +1187,7 @@ export class Interaction {
     }
     this._drawLinks();
     this._updateJointMarkers();
+    this._scaleToView();
     this._updateGhosts();
     const selected = this.companions.selected;
     if (selected) {
@@ -1242,6 +1259,123 @@ export class Interaction {
       : 'Joint limits off: joints go anywhere.');
   }
 
+  // -------------------------------------------------- bone moves (Animate) --
+  /** Animate → Move bones: the selected companion's unlocked bones (Rig view) get dots and lines to slide them along. */
+  setMoveBones(on) {
+    this.moveBones = !!on;
+    if (!this.moveBones) { this._redrawMenu(); return; }
+    this._dropJointGrabs();
+    const companion = this.companions.selected;
+    const list = companion?.movableBones?.() ?? [];
+    this._redrawMenu();
+    if (!list.length) return this.report(`${companion?.name ?? 'This companion'} has no bones unlocked for moving. On the 2D page: Rig… → pick a bone → Location → unlock an axis (rigged models only).`);
+    this.report(`Move bones: ${list.length} bone${list.length === 1 ? '' : 's'} can move. Grip a dot and slide it along its line (red = left/right, green = up/down, blue = back/front). Then Add keyframe / Update.`);
+  }
+
+  /** The movable bone a grip would take in Move bones mode: { companion, move, point, distance, ray } or null. */
+  findMoveBone(hand) {
+    const companion = this.companions.selected;
+    if (!companion || companion.hidden || !companion.movableBones) return null;
+    const p = new THREE.Vector3();
+    let best = null;
+    for (const { name, bone } of companion.movableBones()) {
+      bone.getWorldPosition(p);
+      const direct = p.distanceTo(hand.origin);
+      const ray = hand.companion === companion && hand.companionPoint ? p.distanceTo(hand.companionPoint) : Infinity;
+      if (direct <= MOVE_REACH && (!best || best.ray || direct < best.distance)) best = { companion, move: name, point: p.clone(), distance: direct, ray: false };
+      else if (ray <= LIMB_RAY_REACH && (!best || (best.ray && ray < best.distance))) best = { companion, move: name, point: p.clone(), distance: ray, ray: true };
+    }
+    return best;
+  }
+
+  startMoveGrab(hand) {
+    const found = this.findMoveBone(hand);
+    if (!found) return false;
+    this._remember();
+    const distance = found.ray ? hand.companionDistance : 0;
+    const offset = found.point.clone().sub(hand.origin).addScaledVector(hand.direction, -distance);
+    this.grabs.set(hand, { companion: found.companion, move: found.move, distance, offset });
+    this.report(`Moving ${found.companion.name}'s ${found.move} along its line. Release grip to leave it; Add keyframe / Update keeps it.`);
+    return true;
+  }
+
+  /** Move bones mode: dots on the movable bones, their lines (range of each unlocked axis), tags on the hot ones. */
+  _updateMoveMarkers(p) {
+    for (const halo of this._halos) halo.visible = false;
+    const companion = this.companions.selected;
+    const hot = new Map(); // bone name -> held?
+    for (const hand of this.input.hands) {
+      if (!hand.source || hand.ui || !this.input.acceptsWorld(hand)) continue;
+      const grab = this.grabs.get(hand);
+      if (grab?.move) hot.set(grab.move, true);
+      else if (!grab) { const found = this.findMoveBone(hand); if (found && !hot.has(found.move)) hot.set(found.move, false); }
+    }
+    let i = 0;
+    const lines = [];
+    const labels = [];
+    if (companion && !companion.hidden && companion.movableBones) {
+      for (const { name, bone } of companion.movableBones()) {
+        const dot = this._dot(i++);
+        dot.visible = true;
+        bone.getWorldPosition(dot.position);
+        dot.material = hot.has(name) ? this._hotMaterial : this._itemMaterial;
+        dot.scale.setScalar(hot.has(name) ? 1.2 : 0.7);
+        const frame = companion.moveFrame(name);
+        for (const [axis, { range, unit }] of Object.entries(frame?.axes ?? {})) {
+          lines.push([frame.origin.clone().addScaledVector(unit, range[0]), frame.origin.clone().addScaledVector(unit, range[1]), MOVE_COLORS[axis]]);
+        }
+        if (hot.has(name)) {
+          const mm = companion.moveValues()[name] ?? [0, 0, 0];
+          const parts = ['x', 'y', 'z'].map((axis, n) => frame?.axes[axis] ? `${axis === 'x' ? '↔' : axis === 'y' ? '↕' : '⤢'}${Math.round(mm[n])}` : null).filter(Boolean);
+          labels.push({ companion, joint: `m:${name}`, point: dot.position.clone(), text: `${name} · ${parts.join(' ')} mm` });
+        }
+      }
+    }
+    for (; i < this._dots.length; i++) this._dots[i].visible = false;
+    this._drawMoveLines(lines);
+    this._drawLabels(labels);
+  }
+
+  _drawMoveLines(lines) {
+    if (!this._moveLines) {
+      const max = 96;
+      const geometry = new THREE.BufferGeometry()
+        .setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(max * 6), 3))
+        .setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(max * 6), 3));
+      this._moveLines = new THREE.LineSegments(geometry, new THREE.LineBasicMaterial({ vertexColors: true, depthTest: false, transparent: true, opacity: 0.9 }));
+      this._moveLines.renderOrder = 999;
+      this._moveLines.frustumCulled = false;
+      this._moveLines.userData.max = max;
+      this.markers.add(this._moveLines);
+    }
+    const { position, color } = this._moveLines.geometry.attributes;
+    const n = Math.min(lines.length, this._moveLines.userData.max);
+    for (let k = 0; k < n; k++) {
+      const [a, b, c] = lines[k];
+      position.setXYZ(k * 2, a.x, a.y, a.z);
+      position.setXYZ(k * 2 + 1, b.x, b.y, b.z);
+      color.setXYZ(k * 2, c.r, c.g, c.b);
+      color.setXYZ(k * 2 + 1, c.r, c.g, c.b);
+    }
+    position.needsUpdate = color.needsUpdate = true;
+    this._moveLines.geometry.setDrawRange(0, n * 2);
+    this._moveLines.visible = n > 0;
+    this._moveLines.userData.count = n;
+  }
+
+  /** Lines drawn in Move bones mode (tests). */
+  get moveLineCount() { return this._moveLines?.visible ? this._moveLines.userData.count : 0; }
+
+  /** Dots, rings and link ends keep the same size to your eye however near you are (their size is set for VIEW_REF). */
+  _scaleToView() {
+    const viewer = this.runtime.getViewerPosition?.();
+    if (!viewer) return;
+    const scale = obj => { if (obj?.visible) obj.scale.multiplyScalar(THREE.MathUtils.clamp(obj.position.distanceTo(viewer) / VIEW_REF, 0.05, 8)); };
+    for (const dot of this._dots) scale(dot);
+    for (const halo of this._halos) scale(halo);
+    for (const link of this._links ?? []) scale(link.end);
+  }
+
   /** A pulse in the controller when the moved joint reaches its limit, a stronger one when it breaks through. */
   _limitFeedback(hand, grab) {
     const state = grab.companion.limitState?.(grab.joint) ?? null;
@@ -1285,7 +1419,7 @@ export class Interaction {
     const p = new THREE.Vector3();
     const seen = new Set();
     let n = 0;
-    for (const { companion, joint } of entries) {
+    for (const { companion, joint, point, text: given } of entries) {
       const key = `${companion.instanceId}|${joint}`;
       if (!companion || companion.hidden || seen.has(key)) continue;
       seen.add(key);
@@ -1297,10 +1431,10 @@ export class Interaction {
         this.markers.add(sprite);
         this._labels[n] = sprite;
       }
-      const text = this.jointLabel(companion, joint);
+      const text = given ?? this.jointLabel(companion, joint);
       sprite.material.map = this._labelTexture(text);
       sprite.userData.text = text;
-      sprite.position.copy(companion.grabJointWorld(joint, p)).y += 0.045;
+      sprite.position.copy(point ?? companion.grabJointWorld(joint, p)).y += 0.045;
       sprite.visible = true;
       n++;
     }
@@ -1387,6 +1521,8 @@ export class Interaction {
 
   _updateJointMarkers() {
     if (!this.markers) return;
+    if (this._moveLines && !this.moveBones) this._moveLines.visible = false;
+    if (this.moveBones) return this._updateMoveMarkers(new THREE.Vector3());
     if (!this.showJoints || this.fine) for (const halo of this._halos) halo.visible = false;
     if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; this._drawLabels([]); return; }
     this._drawLabels(this._hoveredJoints());

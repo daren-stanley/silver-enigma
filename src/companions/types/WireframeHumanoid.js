@@ -145,6 +145,7 @@ export class WireframeHumanoid {
     this._heldOffset = null;             // shift left by a hips drag; cleared by a pose change
     this._heldFine = {};                 // fingers / mouth / eyes set by hand (rigged models); cleared by a pose change
     this._heldExtra = {};                // GlbHumanoid "All" mode: bone name -> local quaternion, set by hand
+    this._heldMove = {};                 // GlbHumanoid unlocked bone moves: bone name -> [x, y, z] mm, set by hand
     this.fineRig = null;                 // GlbHumanoid: poses fingers, mouth, eyes
     this.hiddenGroups = new Set();       // bone groups whose dots are hidden (Bones tab; layout boneGroupsOff)
     this._forced = new Set();            // joints pushed past their limit: free until the pose changes (layout limitsFree)
@@ -284,6 +285,7 @@ export class WireframeHumanoid {
     this._heldOffset = null;
     this._heldFine = {};
     this._heldExtra = {};
+    this._heldMove = {};
     this._drags.clear();
     this._pins.clear();
     this._forced.clear();
@@ -387,6 +389,7 @@ export class WireframeHumanoid {
     this._heldOffset = null;
     this._heldFine = {};
     this._heldExtra = {};
+    this._heldMove = {};
     this._drags.clear();
     this._pins.clear();
     this._forced.clear();
@@ -676,6 +679,8 @@ export class WireframeHumanoid {
     if (Object.keys(fine).length) pose.fine = fine;
     const extra = this._captureExtra?.();
     if (extra) pose.extra = extra;
+    const move = this._captureMove?.();
+    if (move) pose.move = move;
     pose.items = cloneItems(this.currentItems()); // empty too: the pose then puts its items down
     return pose;
   }
@@ -1062,7 +1067,7 @@ export class WireframeHumanoid {
     else if (!preview && state.pose !== this.poseKey) this.setPose(state.pose, true);
     this._drags.clear();
     this._pins.clear();
-    this.setHeld(state.held, state.offset, state.fine, state.extra);
+    this.setHeld(state.held, state.offset, state.fine, state.extra, state.move);
     this.setItems(state.items ?? {}, itemsByHand);
     this.setAnchors(state.anchors);
     this.setFreeJoints(state.limitsFree);
@@ -1072,9 +1077,10 @@ export class WireframeHumanoid {
   }
 
   /** Restore limbs left in place (from a saved layout). */
-  setHeld(held, offset, fine, extra) {
+  setHeld(held, offset, fine, extra, move) {
     this._heldFine = fine ? structuredClone(fine) : {};
     this._heldExtra = extra ? structuredClone(extra) : {};
+    this._heldMove = move ? structuredClone(move) : {};
     this._heldOffset = offset ? new THREE.Vector3().fromArray(offset) : null;
     if (this._heldOffset) this._offset.copy(this._heldOffset);
     this._held = {};
@@ -1506,6 +1512,7 @@ export class WireframeHumanoid {
       ...(this._forced.size ? { limitsFree: [...this._forced] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(Object.keys(this._heldExtra).length ? { extra: structuredClone(this._heldExtra) } : {}),
+      ...(Object.keys(this._heldMove).length ? { move: structuredClone(this._heldMove) } : {}),
       ...(Object.keys(this.items).length ? { items: cloneItems(this.items) } : {}),
       ...(this._itemsByHand ? { itemsHand: true } : {}),
       ...(this.heldJoints.length ? { held: Object.fromEntries(Object.entries(this._held).map(([k, q]) => [k, q.toArray().map(v => +v.toFixed(5))])) } : {}),

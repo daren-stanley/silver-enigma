@@ -153,3 +153,7 @@ body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
 .parts-group .check { margin: 0; white-space: nowrap; }
 .parts-group-name { flex: 1; text-align: left; font-weight: 600; color: #e2e8f0; }
 .parts-group span { color: #94a3b8; }
+.rig-move { margin-top: 10px; padding-top: 8px; border-top: 1px solid #1f2937; }
+.rig-move-axis { margin: 6px 0; }
+.rig-move-axis > button { font-size: 13px; padding: 4px 10px; border-left: 4px solid var(--axis); }
+.rig-move-axis > button.on { background: #1e293b; color: #f8fafc; }

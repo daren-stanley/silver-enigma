@@ -291,6 +291,16 @@ For a work session (feedback → change → test → PR → deploy) use the
   detail + groups (rename / worn / remove, MAX 24) + filter + list; Save → `onSave(id, parts|null)` (null when same as automatic) →
   main `reloadMyModel(record)` (keeps every companion's full serialize). Edit dialog **Parts…** (my models only), `mrHouse.openParts`,
   `mrHouse.myRecords`. Fixture `clothedModel({ props: true })` adds a rigid Sword on RightHand + skinned Buckle. In test:xr.
+- PR #39 (v0.10.0, animated bone moves + screen-size dots): JointLimits `moves` (storage `boneMoves` {pkgId: {bone: {x|y|z: [min<=0, max>=0]}}} mm,
+  manifest `boneMoves` under it, `MAX_MOVE` 100, `movesFor/moveOf/setMoveAxis(pkg, bone, axis, range|null)/resetMoves`, export/import `boneMoves`;
+  locked = axis absent). GlbHumanoid `_applyOffsets` also adds moves (`_movable` name → {bone, axes, unit per mm in parent space}),
+  `movableBones()` (hidden clothes skipped), `moveValues()` (frames lerped + `_heldMove`), `moveFrame(name)` {origin (no move), axes {range,
+  unit world/mm}}, `moveBoneTowards(name, worldPoint)` (projects per axis, clamps), `_captureMove`. Pose/frame/layout field `move`
+  {bone: [x,y,z] mm} (setHeld 5th arg, serialize, snapshot/undo, capturePose, animation frames, `_ownedBy` → only). Interaction `moveBones`
+  (`setMoveBones`, menu Animate tab `movebones` button, off when the tab changes): only movable dots (orange) + `_moveLines` LineSegments
+  (axis colours) + mm tag; grab `{ move }` (MOVE_REACH 5 cm or ray). `_scaleToView()` multiplies every dot / halo / link end by
+  distance to the viewer / VIEW_REF 1 m. RigView: `_moveBlock` (🔒/🔓 per axis `#rig-move-<axis>`, sliders `data-move`), move lines in
+  `_drawArcs` (`userData.moveAxis`), dots × `_viewScale` (distance / framing distance). All in test:xr. Not headset-tested.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
