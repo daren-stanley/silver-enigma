@@ -272,6 +272,14 @@ For a work session (feedback → change → test → PR → deploy) use the
   (per bone: rest position + root→parent Matrix3, built in `_setupGhostBones`), `_applyOffsets()` after `_applyExtra` (update +
   `_afterSample`; hips added on top of the retarget, others = rest + delta; list rebuilt on limits version). RigView `_locationBlock`
   (3 sliders ±20 mm, `rig-offset-reset`), `_moved` marks tree/dots, All defaults resets offsets too. In test:xr. Not headset-tested.
+- PR #36 (v0.9.7, animation items + linking): animations carry items once at the top level (`pose.items`), not per keyframe.
+  `Interaction.anim.items` = `companion.currentItems()` synced at add/sel/update/play/stop/blend/hold/save; `capturePose` items stripped
+  from frames; `_framePose` adds `anim.items`, `_animationPose` writes `items`. `edit` converts old per-frame items (first place of each
+  item id). Legacy per-frame items still play (`currentItems`). Save (update) sets `only` if an x: item was added. Menu Animate tab
+  **Items…** (`menu.animItems`, `animitems:open/close`) = `_items(companion, true)` (no Room spot). Link by stick: holding an item
+  (companion or room), stick up/down = `stepLink` through `_linkOptions` (ItemRig `spotsNear` within LINK_REACH 0.5 m on every
+  companion, nearest first, + room) → `grab.pick`; `linkTarget(grab)` = pick, else old drop rule; `_drawLinks` orange line + tag
+  (`linkLabels` for tests); `_dropItem` / `_dropRoomItem` use linkTarget. In test:xr. Not headset-tested.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

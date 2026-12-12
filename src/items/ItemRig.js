@@ -226,18 +226,23 @@ export class ItemRig {
    * item would sit) and, on rigged models, every other bone.
    */
   nearestSpot(point, maxDistance) {
-    let best = null;
+    return this.spotsNear(point, maxDistance)[0] ?? null;
+  }
+
+  /** Every spot / bone within maxDistance of a world point, nearest first: [{ spot, distance }]. */
+  spotsNear(point, maxDistance) {
+    const out = [];
     const p = new THREE.Vector3();
     const consider = (spot, at) => {
       const distance = at.distanceTo(point);
-      if (distance <= maxDistance && (!best || distance < best.distance)) best = { spot, distance };
+      if (distance <= maxDistance) out.push({ spot, distance });
     };
     for (const spot of Object.keys(SPOTS)) if (this.spotWorld(spot, p)) consider(spot, p);
     for (const name of this.companion.itemBoneNames?.() ?? []) {
       const bone = this.companion.boneNode(name);
       if (bone) consider(`x:${name}`, bone.getWorldPosition(p));
     }
-    return best;
+    return out.sort((x, y) => x.distance - y.distance);
   }
 
   dispose() {

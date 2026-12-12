@@ -703,6 +703,8 @@ little, is drawn as thin sticks; a bone moved in either ghost shows in both, so
 you can compare. **Bones filter** (top right of the Animate tab) shows the bone
 groups without leaving the animation: hiding a group hides its dots *and* its
 ghost bones (Face also hides the eye pointer). **◀ Keyframes** goes back.
+**Items…** (next to it) puts items on the companion for the whole animation
+(see Items below).
 
 To change a saved animation: pick it in the Poses tab and press **Edit ▶**
 (or, with no keyframes in progress, pick it under "Or change a saved one" in
@@ -753,13 +755,23 @@ fingers (Hands tab, fine joints).
   models every other bone too (hair, tail, ears: the purple and pink dots).
   Let go next to another companion to hand it over. Away from every bone, it
   is put down **in the room** where you let go.
+- **Link it to any bone** (place it in space, then say which bone it follows):
+  while gripping an item, an **orange line** runs from it to the bone it will
+  link to, with the bone's name on a tag. Push the **stick up / down** to step
+  through every bone within half a metre (nearest first, then "the room").
+  Let go: the item stays exactly where you put it and from then on moves with
+  that bone.
 - **Save pose** keeps which items are where and how they were nudged
   (per pose). A pose with no items saved in it (the built-in ones, older
   ★ poses) leaves what is held alone. A pose with an item on the model's
   own bone is kept for that character only, like moved hair.
-- **Animations**: each keyframe keeps its items, so a companion can pick
-  something up, put it down or pass it to the other hand. The change happens
-  half way through the move into the keyframe.
+- **Animations**: items belong to the **whole animation**, not to single
+  keyframes. Each item rides on its bone through every keyframe, so it never
+  blinks out between them. Add, move or remove one at any time while making
+  or editing an animation (Animate tab → **Items…**, the Items tab, or by
+  grip), with any keyframe picked: every keyframe gets it. Older animations
+  that kept items per keyframe still play as they were; **Edit ▶** turns them
+  into whole-animation items (each item where it first appeared).
 
 **In the room** (a cup on your real table): Items → **Room** → pick an item:
 it appears half a metre in front of you. Grip its orange dot to move it

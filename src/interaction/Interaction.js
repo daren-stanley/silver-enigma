@@ -16,6 +16,9 @@ const EXTRA_SHOW = 0.3;      // metres: "All" mode shows the small dots this clo
 const ITEM_REACH = 0.04;     // metres from the controller to a held item to grip it
 const DROP_REACH = 0.15;     // metres: an item let go this close to a spot / bone goes there
 const SWITCH_MARGIN = 0.05;  // metres another spot must be nearer than the item's own to take it
+const LINK_REACH = 0.5;      // metres: bones a held item can be linked to with the stick (up / down)
+const cloneItems = items => Object.fromEntries(Object.entries(items ?? {}).filter(([, e]) => e?.id).map(([spot, e]) => [spot, structuredClone(e)]));
+const noItems = ({ items, ...frame }) => frame;
 const UNDO_STEPS = 30;
 const EDIT_TABS = ['poses', 'animate', 'hands', 'items', 'bones']; // menu open on one of these = edit mode
 
@@ -343,10 +346,13 @@ export class Interaction {
     const anim = this.anim;
     const frame = anim.frames[anim.index];
     if (['sel', 'play', 'stop', 'edit', 'save', 'saveas', 'clear'].includes(command)) this.clearUndo();
+    // Items belong to the whole animation (each rides on its bone through every keyframe):
+    // what the companion holds now is what the animation holds.
+    if (['add', 'sel', 'update', 'play', 'stop', 'blend', 'hold', 'save', 'saveas'].includes(command) && (anim.frames.length || command === 'add')) anim.items = cloneItems(companion.currentItems());
     switch (command) {
       case 'add': {
         if (anim.playing) this.animation('stop');
-        const { label, custom, ...pose } = companion.capturePose();
+        const { label, custom, items, ...pose } = companion.capturePose();
         anim.frames.push({ ...pose, blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
         anim.index = anim.frames.length - 1;
         anim.adding = true; // ghost = the keyframe just added, while posing the next
@@ -360,7 +366,7 @@ export class Interaction {
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
       case 'update':
         if (!frame) return;
-        { const { label, custom, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, blend: frame.blend, hold: frame.hold }; }
+        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, blend: frame.blend, hold: frame.hold }; }
         return this.report(`Keyframe ${anim.index + 1} updated.`);
       case 'blend':
       case 'hold': {
@@ -393,8 +399,15 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, items, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(items ? { items } : {}), blend, hold })));
-        this.anim = { frames, index: 0, playing: false, editing: key };
+        const frames = saved.frames.map(({ joints, offset, fine, extra, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })));
+        // Older animations kept items per keyframe: now each item rides through all of them, where it first was.
+        const items = cloneItems(saved.items);
+        for (const frame of saved.frames) {
+          for (const [spot, entry] of Object.entries(frame.items ?? {})) {
+            if (entry?.id && !items[spot] && !Object.values(items).some(e => e.id === entry.id)) items[spot] = structuredClone(entry);
+          }
+        }
+        this.anim = { frames, index: 0, playing: false, editing: key, items };
         companion.previewPose(this._framePose(frames[0]));
         return this.report(`Editing "${saved.label}": pick a keyframe, move joints, Update; then Save changes.`);
       }
@@ -403,8 +416,11 @@ export class Interaction {
         if (anim.frames.length < 2) return this.report('Add at least two keyframes first.');
         if (!this.customPoses) return;
         let key = command === 'save' && this.customPoses.has(anim.editing) ? anim.editing : null;
-        if (key) this.customPoses.update(key, this._animationPose());
-        else key = this.customPoses.add(this._ownedBy(this._animationPose(), companion));
+        if (key) {
+          const pose = this._animationPose();
+          this.customPoses.update(key, pose);
+          if (!this.customPoses.poses[key].only && this._ownedBy(pose, companion).only) this.customPoses.setOnly(key, companion.packageId);
+        } else key = this.customPoses.add(this._ownedBy(this._animationPose(), companion));
         this.anim = { frames: [], index: -1, playing: false };
         for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
@@ -486,7 +502,7 @@ export class Interaction {
   /** A keyframe as a still pose, to keep editing from it. */
   _framePose(frame) {
     const { blend, hold, ...pose } = frame;
-    return { ...pose, label: 'Keyframe' };
+    return { ...noItems(pose), ...(this.anim.items ? { items: this.anim.items } : {}), label: 'Keyframe' };
   }
 
   /** Animate tab: one line on what the joint limits do to the animation being made ('' if nothing). */
@@ -505,7 +521,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, frames: this.anim.frames.map(({ joints, offset, fine, extra, items, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(items ? { items } : {}), blend, hold })) };
+    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), blend, hold })) };
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
@@ -784,7 +800,7 @@ export class Interaction {
       for (const [other, grab] of this.grabs) if (grab.room === found.room) this.grabs.delete(other);
       const rel = controllerMatrix(hand).invert().multiply(this.roomItems.matrix(found.room));
       this.grabs.set(hand, { room: found.room, rel });
-      this.report(`Moving the ${this.roomItems.name(found.room)}. Let go anywhere to leave it, or next to a companion's hand / any bone to give it to them.`);
+      this.report(`Moving the ${this.roomItems.name(found.room)}. Let go anywhere to leave it, or next to a companion's hand / any bone to give it to them (stick up / down picks any bone nearby; the orange line shows which).`);
       return true;
     }
     const { companion, spot } = found;
@@ -795,7 +811,7 @@ export class Interaction {
     const rel = controllerMatrix(hand).invert().multiply(world);
     this.grabs.set(hand, { companion, item: spot, rel, before });
     this.companions.select(companion);
-    this.report(`Moving ${companion.name}'s ${ItemRig.library?.name(before.id)}. Let go where it should sit: in the hand, next to any bone (head, hip, hair…) or another companion, or away from everyone to put it down in the room.`);
+    this.report(`Moving ${companion.name}'s ${ItemRig.library?.name(before.id)}. Let go where it should sit: in the hand, next to any bone (head, hip, hair…) or another companion, or away from everyone to put it down in the room. Stick up / down picks any bone nearby to link it to (the orange line shows which).`);
     return true;
   }
 
@@ -810,49 +826,108 @@ export class Interaction {
     return best;
   }
 
-  /** Let go of an item: stay on its spot, go to the nearest other spot / bone (this companion or another), or into the room. */
+  /** Where a held item sits now (world point), or null. */
+  _heldItemPoint(grab, target = new THREE.Vector3()) {
+    const world = grab.room !== undefined ? this.roomItems?.matrix(grab.room) : grab.companion.itemRig.worldMatrix(grab.item);
+    return world ? target.setFromMatrixPosition(world) : null;
+  }
+
+  /**
+   * What a held item links to when let go: { companion, spot } (rides on that
+   * bone from then on, staying where it was let go) or { room: true }. The
+   * stick (up / down) picks any bone within half a metre (grab.pick); else the
+   * nearest spot / bone within 15 cm, else where it was, else the room.
+   */
+  linkTarget(grab) {
+    if (grab.pick) return grab.pick;
+    const point = this._heldItemPoint(grab);
+    if (!point) return null;
+    const best = this._dropSpot(point);
+    if (grab.room !== undefined) return best ? { companion: best.companion, spot: best.spot } : { room: true };
+    const { companion, item: spot } = grab;
+    const own = companion.itemRig.spotWorld(spot)?.distanceTo(point) ?? Infinity;
+    if (best && (best.companion !== companion || best.spot !== spot) && best.distance + SWITCH_MARGIN < own) return { companion: best.companion, spot: best.spot };
+    if (own <= DROP_REACH * 2 || !this.roomItems) return { companion, spot };
+    return { room: true };
+  }
+
+  /** Everything a held item can be linked to: bones within LINK_REACH (nearest first), then the room. */
+  _linkOptions(grab) {
+    const point = this._heldItemPoint(grab);
+    const out = [];
+    if (point) {
+      for (const companion of this.companions.items) {
+        if (companion.hidden) continue;
+        for (const near of companion.itemRig.spotsNear(point, LINK_REACH)) out.push({ companion, ...near });
+      }
+    }
+    out.sort((a, b) => a.distance - b.distance);
+    const options = out.map(({ companion, spot }) => ({ companion, spot }));
+    if (grab.item && !options.some(o => o.companion === grab.companion && o.spot === grab.item)) options.unshift({ companion: grab.companion, spot: grab.item });
+    if (this.roomItems) options.push({ room: true });
+    return options;
+  }
+
+  /** Stick up / down while holding an item: link it to the next / previous bone nearby. */
+  stepLink(hand, step) {
+    const grab = this.grabs.get(hand);
+    if (!grab || (grab.room === undefined && !grab.item)) return;
+    const options = this._linkOptions(grab);
+    if (!options.length) return;
+    const now = this.linkTarget(grab);
+    const same = o => (o.room && now?.room) || (o.companion === now?.companion && o.spot === now?.spot);
+    const index = options.findIndex(same);
+    grab.pick = options[(index + step + options.length) % options.length];
+    this.report(`Let go to link it to ${this.linkText(grab.pick)} (stick up / down: another bone).`);
+  }
+
+  /** "Mia's head", "the room"… for a link target. */
+  linkText(target) {
+    if (!target) return '';
+    if (target.room) return 'the room';
+    return `${this.companions.items.length > 1 ? `${target.companion.name}'s ` : ''}${spotText(target.spot)}`;
+  }
+
+  /** Let go of an item: it links to linkTarget (stays, another spot / bone of anyone, or the room), where it was let go. */
   _dropItem(grab) {
     const { companion, item: spot, before } = grab;
     const world = companion.itemRig.worldMatrix(spot);
     if (!world) return;
-    const point = new THREE.Vector3().setFromMatrixPosition(world);
-    const own = companion.itemRig.spotWorld(spot)?.distanceTo(point) ?? Infinity;
-    const best = this._dropSpot(point);
     const name = ItemRig.library?.name(before.id);
-    const moves = best && (best.companion !== companion || best.spot !== spot) && best.distance + SWITCH_MARGIN < own;
-    if (!moves) {
-      if (own <= DROP_REACH * 2 || !this.roomItems) return this.report(`${name} stays there. Save pose keeps where it is.`);
+    const target = this.linkTarget(grab);
+    if (target.room) {
       companion.setItem(spot, null);
       this.roomItems.add(before.id, world);
-      return this.report(`${name} put down in the room (away from every bone). Grip its orange dot to move it; X undoes in edit mode.`);
+      return this.report(`${name} put down in the room. Grip its orange dot to move it; X undoes in edit mode.`);
     }
-    const target = best.companion;
-    const entry = target.itemRig.entryFromWorld(best.spot, world);
-    if (target === companion) companion.moveItem(spot, best.spot, entry);
+    if (target.companion === companion && target.spot === spot) return this.report(`${name} stays there. Save pose keeps where it is.`);
+    const other = target.companion;
+    const entry = other.itemRig.entryFromWorld(target.spot, world);
+    if (other === companion) companion.moveItem(spot, target.spot, entry);
     else {
-      const displaced = target.currentItems()[best.spot];
+      const displaced = other.currentItems()[target.spot];
       companion.setItem(spot, displaced?.id ?? null);
-      target.setItem(best.spot, before.id);
-      target.setItemPlace(best.spot, entry);
+      other.setItem(target.spot, before.id);
+      other.setItemPlace(target.spot, entry);
     }
-    this.report(`${name} now on ${target === companion ? '' : `${target.name}'s `}${spotText(best.spot)}.${best.spot.startsWith('x:') ? ' Poses saved with it are kept for this character only.' : ''}`);
+    this.report(`${name} now on ${other === companion ? '' : `${other.name}'s `}${spotText(target.spot)}: it follows that bone.${target.spot.startsWith('x:') ? ' Poses saved with it are kept for this character only.' : ''}`);
   }
 
-  /** Let go of a room item: next to a bone it goes to that companion, else it stays where it is. */
+  /** Let go of a room item: linked to a bone it goes to that companion, else it stays where it is. */
   _dropRoomItem(grab) {
     const world = this.roomItems.matrix(grab.room);
     if (!world) return;
-    const best = this._dropSpot(new THREE.Vector3().setFromMatrixPosition(world));
+    const target = this.linkTarget(grab);
     const name = this.roomItems.name(grab.room);
-    if (!best) { this.roomItems.save(); return this.report(`${name} left there.`); }
+    if (!target || target.room) { this.roomItems.save(); return this.report(`${name} left there.`); }
     const id = this.roomItems.remove(grab.room);
-    const target = best.companion;
-    const displaced = target.currentItems()[best.spot];
-    if (displaced?.id) this.roomItems.add(displaced.id, target.itemRig.worldMatrix(best.spot) ?? world); // what they held goes down where it was
-    target.setItem(best.spot, id);
-    target.setItemPlace(best.spot, target.itemRig.entryFromWorld(best.spot, world));
-    this.companions.select(target);
-    this.report(`${name} now on ${target.name}'s ${spotText(best.spot)}.${displaced?.id ? ` The ${ItemRig.library?.name(displaced.id)} went down in the room.` : ''}`);
+    const other = target.companion;
+    const displaced = other.currentItems()[target.spot];
+    if (displaced?.id) this.roomItems.add(displaced.id, other.itemRig.worldMatrix(target.spot) ?? world); // what they held goes down where it was
+    other.setItem(target.spot, id);
+    other.setItemPlace(target.spot, other.itemRig.entryFromWorld(target.spot, world));
+    this.companions.select(other);
+    this.report(`${name} now on ${other.name}'s ${spotText(target.spot)}: it follows that bone.${displaced?.id ? ` The ${ItemRig.library?.name(displaced.id)} went down in the room.` : ''}`);
   }
 
   /**
@@ -1081,16 +1156,20 @@ export class Interaction {
       grab.companion.root.position.copy(point);
       grab.companion.root.rotation.y -= hand.axes.x * 2.4 * delta;
     }
-    // Stick up/down (not carrying anything): step through dots that sit close together.
+    // Stick up/down: holding an item, pick the bone it links to; else step through dots that sit close together.
     for (const hand of this.input.hands) {
-      if (!hand.source || this.grabs.has(hand) || hand.ui) { hand.stickY = 0; continue; }
+      const grab = this.grabs.get(hand);
+      const holdsItem = grab && (grab.item || grab.room !== undefined);
+      if (!hand.source || (grab && !holdsItem) || hand.ui) { hand.stickY = 0; continue; }
       const y = hand.axes.y;
       if (Math.abs(y) < 0.3) hand.stickY = 0;
       else if (Math.abs(y) > 0.6 && !hand.stickY) {
         hand.stickY = Math.sign(y);
-        if (this.all || this.fine) this.stepCluster(hand, y < 0 ? -1 : 1);
+        if (holdsItem) this.stepLink(hand, y < 0 ? -1 : 1);
+        else if (this.all || this.fine) this.stepCluster(hand, y < 0 ? -1 : 1);
       }
     }
+    this._drawLinks();
     this._updateJointMarkers();
     this._updateGhosts();
     const selected = this.companions.selected;
@@ -1239,6 +1318,48 @@ export class Interaction {
     }
     return out;
   }
+
+  /** A line from each held item to the bone it will link to, with its name. */
+  _drawLinks() {
+    if (!this.markers) return;
+    const p = new THREE.Vector3(), q = new THREE.Vector3();
+    this._links ??= [];
+    let n = 0;
+    for (const [, grab] of this.grabs) {
+      if (!grab.item && grab.room === undefined) continue;
+      const target = this.linkTarget(grab);
+      if (!target || !this._heldItemPoint(grab, p)) continue;
+      let link = this._links[n];
+      if (!link) {
+        const geometry = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(6, 3));
+        const line = new THREE.Line(geometry, new THREE.LineBasicMaterial({ color: '#fb923c', depthTest: false, transparent: true }));
+        line.renderOrder = 1000;
+        line.frustumCulled = false;
+        const end = new THREE.Mesh(this._dotGeometry, this._itemMaterial);
+        end.renderOrder = 1000;
+        const label = new THREE.Sprite(new THREE.SpriteMaterial({ depthTest: false, transparent: true }));
+        label.renderOrder = 1001;
+        label.scale.set(0.32, 0.04, 1);
+        this.markers.add(line, end, label);
+        link = this._links[n] = { line, end, label };
+      }
+      const at = target.room ? null : target.companion.itemRig.spotWorld(target.spot, q);
+      if (at) link.line.geometry.attributes.position.array.set([...p.toArray(), ...at.toArray()]);
+      link.line.geometry.attributes.position.needsUpdate = true;
+      link.line.visible = link.end.visible = !!at;
+      if (at) { link.end.position.copy(at); link.end.scale.setScalar(0.8); }
+      const text = `→ ${this.linkText(target)}${grab.pick ? '' : ' · stick ↕ to pick'}`;
+      link.label.material.map = this._labelTexture(text);
+      link.label.userData.text = text;
+      link.label.position.copy(p).y += 0.06;
+      link.label.visible = true;
+      n++;
+    }
+    for (; n < this._links.length; n++) for (const part of Object.values(this._links[n])) part.visible = false;
+  }
+
+  /** Text of the link tags shown now (tests). */
+  get linkLabels() { return (this._links ?? []).filter(link => link.label.visible).map(link => link.label.userData.text); }
 
   /** Text of the name tags shown now (tests). */
   get jointLabels() { return (this._labels ?? []).filter(sprite => sprite.visible).map(sprite => sprite.userData.text); }

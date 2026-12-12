@@ -1444,29 +1444,79 @@ try {
     assert.ok(layout.companions[layout.selected].items?.head, 'items saved with the room');
     console.log('  ✓ items saved per pose (with the nudge), own-bone pose for this character only, saved with the room');
 
-    // Keyframes: the phone passes from the right hand to the left.
-    await page.evaluate(async () => {
-      const { interaction } = window.mrHouse;
+    // Link by stick: holding an item, stick down picks another bone nearby (orange line + tag); let go = linked there, where it was.
+    {
+      const handle = await page.evaluate(() => window.mrHouse.companions.selected.itemRig.handleWorld('x:J_Sec_Hair1_01').toArray());
+      const g = await gripAt(handle);
+      await button('right', 'squeeze', 1); await wait(250);
+      assert.match((await state()).status, /Moving .*Mug/);
+      const tag = await page.evaluate(() => window.mrHouse.interaction.linkLabels);
+      assert.ok(tag.length === 1 && /→ .*J_Sec_Hair1_01.*stick/.test(tag[0]), `link tag shows the bone it is on (${tag})`);
+      await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, 0.9)); await wait(200);
+      await page.evaluate(() => xrDevice.controllers.right.updateAxes('thumbstick', 0, 0)); await wait(200);
+      const pick = await page.evaluate(() => [...window.mrHouse.interaction.grabs.values()][0].pick?.spot);
+      assert.ok(pick && pick !== 'x:J_Sec_Hair1_01', `stick picked another bone (${pick})`);
+      const picked = await page.evaluate(() => window.mrHouse.interaction.linkLabels[0]);
+      assert.ok(!/stick/.test(picked), `tag names the picked bone (${picked})`);
+      const before = await itemWorld('x:J_Sec_Hair1_01');
+      await button('right', 'squeeze', 0); await wait(300);
+      assert.match((await state()).status, /follows that bone/);
+      const now = await items();
+      assert.equal(now[pick]?.id, 'mug', `linked to ${pick}: ${JSON.stringify(now)}`);
+      assert.ok(dist(await itemWorld(pick), before) < 0.01, 'stayed where it was let go');
+      assert.deepEqual(await page.evaluate(() => window.mrHouse.interaction.linkLabels), [], 'link tag gone');
+      await moveTo(g.map((v, i) => v + [0, 0, 0.6][i]));
+      console.log('  ✓ stick links a held item to any bone nearby, kept where it was let go');
+    }
+
+    // Animations: items belong to the whole animation; one added later (Animate → Items) rides in every keyframe.
+    await page.evaluate(() => {
+      const { interaction, menu } = window.mrHouse;
       interaction.clearItems();
-      interaction.setItem('rHand', 'phone');
+      interaction.setPose('stand');
       interaction.animation('add');
-      interaction.setItem('rHand', null);
-      interaction.setItem('lHand', 'phone');
+      interaction.setPose('point');
       interaction.animation('add');
-      interaction.animation('save');
+      menu.open('animate', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward());
+      menu._handle('animitems:open');
+      menu._handle('spot:rHand');
+      menu._handle('item:phone');
     });
-    const anim = await page.evaluate(() => { const c = window.mrHouse.companions.selected; return { key: c.poseKey, frames: c.pose.frames.map(f => f.items) }; });
-    assert.deepEqual(anim.frames, [{ rHand: { id: 'phone' } }, { lHand: { id: 'phone' } }], 'each keyframe keeps its items');
+    assert.ok(await page.evaluate(() => window.mrHouse.menu.animItems), 'Animate tab shows the items');
+    await page.evaluate(() => window.mrHouse.menu._handle('animitems:close'));
+    await page.evaluate(() => window.mrHouse.interaction.animation('sel', 0));
+    assert.deepEqual(await items(), { rHand: { id: 'phone' } }, 'keyframe 1 (made before the phone) holds it too');
+    await page.evaluate(() => window.mrHouse.interaction.animation('save'));
+    const anim = await page.evaluate(() => { const c = window.mrHouse.companions.selected; return { key: c.poseKey, items: c.pose.items, frames: c.pose.frames.map(f => f.items ?? null) }; });
+    assert.deepEqual(anim.items, { rHand: { id: 'phone' } }, 'the animation keeps its items once');
+    assert.deepEqual(anim.frames, [null, null], 'not per keyframe');
     await page.evaluate(k => {
       const { customPoses, interaction } = window.mrHouse;
       const p = customPoses.poses[k];
-      customPoses.update(k, { ...p, frames: p.frames.map(f => ({ ...f, blend: 0.3, hold: 0.4 })) });
+      customPoses.update(k, { ...p, frames: p.frames.map(f => ({ ...f, blend: 0.3, hold: 0.2 })) });
       interaction.setPose(k);
     }, anim.key);
-    const seen = new Set();
-    for (let i = 0; i < 16; i++) { seen.add(Object.keys(await items()).join()); await wait(100); }
-    assert.ok(seen.has('rHand') && seen.has('lHand'), `the phone changes hands as it plays (${[...seen]})`);
-    console.log('  ✓ keyframes: an item passes from hand to hand');
+    await loaded('rHand');
+    const seen = new Set(), gaps = [];
+    for (let i = 0; i < 12; i++) {
+      seen.add(Object.keys(await items()).join());
+      const d = await page.evaluate(() => { const c = window.mrHouse.companions.selected; return c.itemRig.handleWorld('rHand')?.distanceTo(c.bones.rHand.getWorldPosition(c.root.position.clone())) ?? -1; });
+      gaps.push(d);
+      await wait(90);
+    }
+    assert.deepEqual([...seen], ['rHand'], `the phone never leaves the hand (${[...seen]})`);
+    assert.ok(Math.max(...gaps) - Math.min(...gaps) < 0.005 && Math.min(...gaps) >= 0, `it follows the hand bone (${gaps.map(g => g.toFixed(3))})`);
+    // An older animation with items per keyframe: editing gives each item one place for the whole animation.
+    const legacy = await page.evaluate(() => {
+      const { customPoses, interaction, companions } = window.mrHouse;
+      const p = customPoses.poses[companions.selected.poseKey];
+      const key = customPoses.add({ ...p, label: 'Old', items: undefined, frames: [{ ...p.frames[0], items: { rHand: { id: 'phone' } } }, { ...p.frames[1], items: { lHand: { id: 'phone' }, head: { id: 'cup' } } }] });
+      interaction.animation('edit', key);
+      return interaction.anim.items;
+    });
+    assert.deepEqual(legacy, { rHand: { id: 'phone' }, head: { id: 'cup' } }, 'old per-keyframe items become whole-animation items');
+    await page.evaluate(() => { const { interaction, menu } = window.mrHouse; interaction.animation('clear'); menu.close(); });
+    console.log('  ✓ animation items: added later, held in every keyframe, follow the bone while playing');
 
     // Keyframe ghosts on a rigged model: sampled from the model's own bones, nothing moved.
     const ghost = await page.evaluate(() => {

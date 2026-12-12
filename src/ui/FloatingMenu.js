@@ -33,6 +33,7 @@ export class FloatingMenu extends CanvasPanel {
     this.library = library;
     this.tab = 'poses';
     this.animBones = false; // Animate tab showing the Bones filter
+    this.animItems = false; // Animate tab showing the items (for the whole animation)
     this.zone = null;
     this.posePage = 0;
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
@@ -167,8 +168,13 @@ export class FloatingMenu extends CanvasPanel {
     const companion = this.companions.selected;
     if (kind === 'close') return this.close();
     if (kind === 'key') return this.keyboard && this._key(a);
-    if (kind === 'tab') { this.tab = a; this.animBones = false; return this.redraw(); }
-    if (kind === 'animbones') { this.animBones = a === 'open'; this._bonesAt = 0; return this.redraw(); }
+    if (kind === 'tab') { this.tab = a; this.animBones = this.animItems = false; return this.redraw(); }
+    if (kind === 'animbones') { this.animBones = a === 'open'; this.animItems = false; this._bonesAt = 0; return this.redraw(); }
+    if (kind === 'animitems') {
+      this.animItems = a === 'open'; this.animBones = false;
+      if (this.animItems && this.itemSpot === 'room') this.itemSpot = 'rHand';
+      return this.redraw();
+    }
     if (kind === 'select') { this.companions.select(this.companions.items[+a]); return this.redraw(); }
     if (kind === 'addpkg') { this.actions.addCompanion(a); return this.redraw(); }
     if (kind === 'anim') { this.actions.animation(a, b); return this.redraw(); }
@@ -325,9 +331,12 @@ export class FloatingMenu extends CanvasPanel {
   _animate(companion) {
     // The Bones filter, without leaving the animation (Bones filter / ◀ Keyframes, top right).
     if (this.animBones) return this._bones(companion, true);
+    if (this.animItems) return this._items(companion, true);
     const anim = this.actions.anim;
     const { ctx } = this;
     this.button('animbones:open', 'Bones filter', W - 236, 188, 196, 50, { small: true });
+    const held = Object.keys(companion.currentItems()).length;
+    this.button('animitems:open', `Items${held ? ` (${held})` : ''}…`, W - 444, 188, 196, 50, { small: true });
     if (!anim.frames.length) {
       // Saved animations to change.
       const mine = companion.poseOrder.filter(key => companion.poses[key].custom && companion.poses[key].frames);
@@ -337,7 +346,7 @@ export class FloatingMenu extends CanvasPanel {
       }
     }
     const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
-    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224, W - 300);
+    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224, W - 500);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
@@ -409,13 +418,14 @@ export class FloatingMenu extends CanvasPanel {
   }
 
   /** Where items go (hands, head, hip… ; any other bone by letting go of an item next to it) and the shelf of items. */
-  _items(companion) {
+  _items(companion, inAnimate = false) {
     const held = companion.currentItems();
     const library = ItemRig.library;
-    this._label('Put on', 224);
+    if (inAnimate) this.button('animitems:close', '◀ Keyframes', W - 236, 188, 196, 50, { small: true, selected: true });
+    this._label(inAnimate ? 'Items for the whole animation: each follows its bone through every keyframe' : 'Put on', 224, inAnimate ? W - 300 : undefined);
     const cols = 6, gap = 10;
     const w = (W - 80 - gap * (cols - 1)) / cols;
-    [...MENU_SPOTS, 'room'].forEach((spot, i) => {
+    [...MENU_SPOTS, ...(inAnimate ? [] : ['room'])].forEach((spot, i) => {
       const def = SPOTS[spot];
       const room = this.actions.roomItems?.length ?? 0;
       const label = spot === 'room' ? `Room${room ? ` (${room})` : ''}` : `${def.short ?? def.label}${held[spot] ? ' •' : ''}`;
@@ -446,8 +456,8 @@ export class FloatingMenu extends CanvasPanel {
     this.button('itemsclear', 'Put all down', 40, y, 220, 64, { small: true, disabled: !Object.keys(held).length });
     this.ctx.fillStyle = '#94a3b8';
     this.ctx.font = '22px system-ui, sans-serif';
-    this.ctx.fillText(others.length ? `Also on: ${others.map(spotLabel).join(', ')}` : 'Grip an item\'s orange dot to move it. Let go by any bone (hair, tail…)', 280, y + 26, W - 320);
-    this.ctx.fillText('or companion to move it there, away from all to put it in the room.', 280, y + 54, W - 320);
+    this.ctx.fillText(others.length ? `Also on: ${others.map(spotLabel).join(', ')}` : 'Grip an item\'s orange dot to move it; stick ↕ while holding', 280, y + 26, W - 320);
+    this.ctx.fillText('links it to any bone nearby (orange line), keeping where you put it.', 280, y + 54, W - 320);
   }
 
   /** Companions in the room (pick one, remove it) and characters to add. */
