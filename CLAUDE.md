@@ -291,7 +291,7 @@ For a work session (feedback → change → test → PR → deploy) use the
   detail + groups (rename / worn / remove, MAX 24) + filter + list; Save → `onSave(id, parts|null)` (null when same as automatic) →
   main `reloadMyModel(record)` (keeps every companion's full serialize). Edit dialog **Parts…** (my models only), `mrHouse.openParts`,
   `mrHouse.myRecords`. Fixture `clothedModel({ props: true })` adds a rigid Sword on RightHand + skinned Buckle. In test:xr.
-- PR #38 (v0.10.0, animated bone moves + screen-size dots): JointLimits `moves` (storage `boneMoves` {pkgId: {bone: {x|y|z: [min<=0, max>=0]}}} mm,
+- PR #39 (v0.10.0, animated bone moves + screen-size dots): JointLimits `moves` (storage `boneMoves` {pkgId: {bone: {x|y|z: [min<=0, max>=0]}}} mm,
   manifest `boneMoves` under it, `MAX_MOVE` 100, `movesFor/moveOf/setMoveAxis(pkg, bone, axis, range|null)/resetMoves`, export/import `boneMoves`;
   locked = axis absent). GlbHumanoid `_applyOffsets` also adds moves (`_movable` name → {bone, axes, unit per mm in parent space}),
   `movableBones()` (hidden clothes skipped), `moveValues()` (frames lerped + `_heldMove`), `moveFrame(name)` {origin (no move), axes {range,
