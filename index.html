@@ -144,6 +144,33 @@
       </div>
     </section>
 
+    <section id="parts-view" hidden aria-label="Parts view">
+      <header class="rig-head">
+        <b id="parts-title">Parts</b>
+        <button type="button" id="parts-fade" title="Fade every other part so the picked one stands out">Others: shown</button>
+        <button type="button" id="parts-bones" title="Which model bone is which body joint">Bones…</button>
+        <button type="button" id="parts-close" class="quiet" aria-label="Close">✕</button>
+      </header>
+      <div class="rig-body">
+        <div id="parts-stage"><p id="parts-caption">Tap a part to pick it. Drag to turn, pinch to zoom.</p></div>
+        <div class="rig-side">
+          <p class="hint" id="parts-summary"></p>
+          <div id="parts-detail"></div>
+          <p class="rig-section">Clothes &amp; props groups <small>(on / off in the headset's Clothes tab)</small></p>
+          <div id="parts-groups"></div>
+          <button type="button" id="parts-add-group" class="quiet">+ New group</button>
+          <p class="rig-section">Every part</p>
+          <div id="parts-filter"></div>
+          <div id="parts-list"></div>
+          <p class="hint">Body: always shown. Clothes / prop: a group you can take off and put on (a jacket, a sword, a bracelet). Hidden: never shown (spare parts in the file). ⚓ = fixed to that bone (not skinned): moves with it rigidly.</p>
+          <div class="row">
+            <button type="button" id="parts-auto" class="quiet">Automatic</button>
+            <button type="button" id="parts-save" class="primary-small">Save</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <dialog id="edit-dialog">
       <form method="dialog">
         <p class="bone-title" id="edit-title">Edit character</p>
@@ -155,6 +182,7 @@
           <button type="button" id="edit-file">Replace file…</button>
         </div>
         <input type="file" id="edit-file-input" hidden>
+        <button type="button" id="edit-parts" class="wide">Parts: clothes, props, textures…</button>
         <button type="button" id="edit-rig" class="wide">Rig view: joint limits…</button>
         <label class="check"><input type="checkbox" id="edit-autoload"> Load when the app opens</label>
         <div class="row">

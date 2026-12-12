@@ -52,7 +52,7 @@ function box(w, h, d, y, color, name, boneIndex) {
   return Object.assign(new THREE.SkinnedMesh(geometry, material), { name });
 }
 
-export async function clothedModel() {
+export async function clothedModel({ props = false } = {}) {
   const scene = new THREE.Scene();
   const bones = new Map();
   for (const [name, parent, p] of BONES) {
@@ -92,6 +92,14 @@ export async function clothedModel() {
     const hair = box(0.05, 0.1, 0.05, y, 0x3b2a1a, `N00_000_Hair_00_HAIR_${i}`, at(name));
     hair.geometry.translate(0, 0, -0.12 - i * 0.03);
     meshes.push(hair);
+  }
+  if (props) {
+    // A sword fixed to the right hand bone (not skinned) and a belt buckle skinned to the hips (named nothing like clothes).
+    const sword = new THREE.Mesh(new THREE.BoxGeometry(0.03, 0.6, 0.03).translate(0, -0.25, 0), new THREE.MeshStandardMaterial({ color: 0xcccccc, name: 'Blade' }));
+    sword.name = 'Sword';
+    bones.get('RightHand').add(sword);
+    meshes.push(box(0.08, 0.06, 0.03, 0.9, 0xd4af37, 'Buckle', at('Hips')));
+    meshes.at(-1).geometry.translate(0, 0, 0.13);
   }
   const holder = Object.assign(new THREE.Group(), { name: 'Body' });
   for (const mesh of meshes) { holder.add(mesh); mesh.bind(skeleton); }

@@ -280,6 +280,17 @@ For a work session (feedback → change → test → PR → deploy) use the
   (companion or room), stick up/down = `stepLink` through `_linkOptions` (ItemRig `spotsNear` within LINK_REACH 0.5 m on every
   companion, nearest first, + room) → `grab.pick`; `linkTarget(grab)` = pick, else old drop rule; `_drawLinks` orange line + tag
   (`linkLabels` for tests); `_dropItem` / `_dropRoomItem` use linkTarget. In test:xr. Not headset-tested.
+- PR #37 (v0.9.8, Parts view): `src/companions/types/modelParts.js` (`listParts(root)` = every mesh, or material slot on many-material
+  meshes, key "node" / "node:slot" by template traversal index; name, material, triangles, `bone` (skinned: most weight, sampled; rigid:
+  nearest Bone ancestor), `rigid`; `autoTags`, `garmentsFromTags(template, parts)` (sets template visibility: body shown, hidden hidden,
+  group parts shown), `textureThumb`). Record/manifest `parts` = { groups: [{label, worn}], tags: {key: 'body'|'hidden'|groupIndex} }
+  replaces the garment search (`pkg.autoGarments` kept, `pkg.partsTagged`); replace file drops it. findGarments now also finds
+  **props**: non-skinned meshes under a Bone (if the model has skinned meshes; NOT_PROP names skipped). `src/ui/PartsView.js`
+  (#parts-view, rig-view styles; own renderer + `library.create` copy; materials swapped on the copy (orange `highlight` depthTest off,
+  `hiddenLook` wireframe, `ghost` when faded), `pickAt(x, y)` raycast (face.materialIndex for slots), `partScreen(key)` for tests;
+  detail + groups (rename / worn / remove, MAX 24) + filter + list; Save → `onSave(id, parts|null)` (null when same as automatic) →
+  main `reloadMyModel(record)` (keeps every companion's full serialize). Edit dialog **Parts…** (my models only), `mrHouse.openParts`,
+  `mrHouse.myRecords`. Fixture `clothedModel({ props: true })` adds a rigid Sword on RightHand + skinned Buckle. In test:xr.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

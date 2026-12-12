@@ -1853,6 +1853,51 @@ try {
     assert.equal(await addBlank('char_export_v2.vrm', withVrmName(glb, 'Mika')), 'Mika', 'blank name → the VRM\'s own name');
     assert.equal(await addBlank('plain_figure.glb', Buffer.from(glb)), 'plain_figure', 'no name inside → the file name');
     console.log('  ✓ My models: blank name uses the model\'s own name, else the file name');
+
+    // Parts view: what the import made of each part, corrected by hand and saved with the model.
+    const propsGlb = Buffer.from(await clothedModel({ props: true }));
+    assert.equal(await addBlank('swordsman.glb', propsGlb), 'swordsman');
+    await page.waitForFunction(() => [...window.mrHouse.myRecords.values()].some(r => r.name === 'swordsman'));
+    const id = await page.evaluate(() => [...window.mrHouse.myRecords.keys()].find(k => window.mrHouse.myRecords.get(k).name === 'swordsman'));
+    const garments = () => page.evaluate(id => window.mrHouse.library.get(id).garments.map(g => g.label), id);
+    assert.ok((await garments()).includes('Sword'), `a mesh fixed to a hand bone is found as a prop (${await garments()})`);
+    assert.ok(!(await garments()).includes('Buckle'), 'the buckle (no clothes name) is body at first');
+    await page.evaluate(id => window.mrHouse.openParts(id), id);
+    await page.waitForSelector('#parts-view:not([hidden]) .part-row');
+    const rowKey = name => page.evaluate(n => window.mrHouse.partsView.parts.find(p => p.name === n)?.key, name);
+    const sword = await rowKey('Sword'), buckle = await rowKey('Buckle'), tops = await rowKey('N00_002_01_Tops_01_CLOTH'), body = await rowKey('N00_000_00_Body_00_SKIN');
+    const info = await page.evaluate(k => { const p = window.mrHouse.partsView.parts.find(x => x.key === k); return { rigid: p.rigid, bone: p.bone }; }, sword);
+    assert.deepEqual(info, { rigid: true, bone: 'RightHand' }, 'the sword is fixed to the right hand bone');
+    assert.equal(await page.evaluate(k => window.mrHouse.partsView.parts.find(x => x.key === k).bone, buckle), 'Hips', 'the buckle is moved by the hips');
+    // Tap the body on the model: it is picked and shows orange.
+    const at = await page.evaluate(k => window.mrHouse.partsView.partScreen(k), body);
+    const picked = await page.evaluate(([x, y]) => window.mrHouse.partsView.pickAt(x, y), at);
+    assert.ok(picked, 'tapping the model picks a part');
+    await page.click(`#parts-list .part-row[data-key="${buckle}"] .part-pick`);
+    assert.equal(await page.evaluate(() => window.mrHouse.partsView.selected), buckle);
+    assert.ok(await page.evaluate(k => { const v = window.mrHouse.partsView; const p = v.parts.find(x => x.key === k); return v.nodes[p.node].material === v.highlight; }, buckle), 'picked part drawn orange');
+    assert.match(await page.textContent('#parts-detail'), /moved mostly by Hips/);
+    // Buckle → its own group; tops → hidden; sword stays a prop group.
+    await page.click('#parts-own');
+    await page.selectOption(`#parts-list .part-row[data-key="${tops}"] select`, 'hidden');
+    assert.match(await page.textContent('#parts-summary'), /1 hidden/);
+    await page.click('#parts-save');
+    await page.waitForFunction(() => /Parts of "swordsman" saved/.test(document.querySelector('#status').textContent), null, { timeout: 20000 });
+    assert.ok(await page.evaluate(() => document.querySelector('#parts-view').hidden), 'view closed');
+    await page.waitForFunction(id => window.mrHouse.myRecords.get(id)?.parts, id);
+    const saved = await page.evaluate(id => { const pkg = window.mrHouse.library.get(id); return { tagged: pkg.partsTagged, labels: pkg.garments.map(g => g.label), parts: window.mrHouse.myRecords.get(id).parts }; }, id);
+    assert.ok(saved.tagged && saved.parts?.groups, 'tags saved with the model');
+    assert.ok(saved.labels.includes('Buckle') && saved.labels.includes('Sword') && !saved.labels.includes('Tops'), `groups after save: ${saved.labels}`);
+    const topsShown = await page.evaluate(id => { const c = window.mrHouse.companions.items.find(c => c.packageId === id); return c?.model.getObjectByName('N00_002_01_Tops_01_CLOTH')?.visible; }, id);
+    assert.equal(topsShown, false, 'a part tagged hidden never shows');
+    // Automatic puts the import's tags back (and drops the saved ones).
+    await page.evaluate(id => window.mrHouse.openParts(id), id);
+    await page.click('#parts-auto');
+    await page.click('#parts-save');
+    await page.waitForFunction(() => /back to the parts the import found/.test(document.querySelector('#status').textContent), null, { timeout: 20000 });
+    await page.waitForFunction(id => window.mrHouse.myRecords.get(id) && !window.mrHouse.myRecords.get(id).parts, id);
+    assert.ok(!(await page.evaluate(id => window.mrHouse.library.get(id).partsTagged, id)), 'automatic = no saved tags');
+    console.log('  ✓ Parts view: prop on a bone found, parts picked on the model, retagged (group / hidden), saved, back to automatic');
   }
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');

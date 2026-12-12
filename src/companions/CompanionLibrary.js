@@ -76,6 +76,7 @@ export class CompanionLibrary {
     };
     if (record.bones) manifest.bones = { ...record.bones }; // hand mapping from the bone form
     if (record.entry) manifest.entry = record.entry; // which model of a multi-model MMD zip
+    if (record.parts) manifest.parts = record.parts; // body / hidden / clothes tags set in the Parts view
     if (record.mask) {
       const mask = URL.createObjectURL(record.mask);
       manifest.outfit = {

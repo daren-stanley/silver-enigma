@@ -6,6 +6,7 @@ import { JointLimits, compose, decompose } from '../jointLimits.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
 import { FineRig, findFineBones, MOUTH_NAMES } from './fineBones.js';
+import { garmentsFromTags } from './modelParts.js';
 
 const GHOST_MOVED = 1.5 * Math.PI / 180; // a bone turned more than this from rest shows on keyframe ghosts
 
@@ -91,7 +92,10 @@ export class GlbHumanoid extends WireframeHumanoid {
     if (manifest.outfit?.zones?.length) pkg.outfit = await loadOutfit(pkg, model, map);
 
     pkg.template = template;
-    pkg.garments = findGarments(template, manifest.garments);
+    // The automatic search (kept for the Parts view), unless the user tagged the parts there.
+    pkg.autoGarments = findGarments(template, manifest.garments);
+    pkg.garments = manifest.parts ? garmentsFromTags(template, manifest.parts) : pkg.autoGarments;
+    pkg.partsTagged = !!manifest.parts;
     pkg.blinks = await findBlinks(template, gltf);
     pkg.mouth = await findExpression(template, gltf, ['aa', 'a'], MOUTH_NAMES, null);
     pkg.fine = findFineBones(map);
@@ -871,6 +875,7 @@ function garmentZones(model) {
 export function findGarments(root, manual) {
   const nodes = [];
   root.traverse(node => nodes.push(node));
+  const skinned = nodes.some(node => node.isSkinnedMesh); // a model made of rigid pieces has no "props"
   const items = new Map();
   const add = (label, part, worn) => {
     const key = label.toLowerCase();
@@ -894,6 +899,8 @@ export function findGarments(root, manual) {
       return;
     }
     const xps = node.userData.xps;
+    // A mesh that isn't skinned but rides on a bone: a prop or accessory fixed to the model (sword, bracelet, buckle).
+    const prop = skinned && !node.isSkinnedMesh && hasBoneAbove(node) && !NOT_PROP.test(`${node.name} ${list ? '' : node.material.name ?? ''}`);
     if (list && list.length > 1) {
       list.forEach((m, slot) => { if (isGarmentName(m.name)) add(garmentLabel(m.name), { node: index, slot }, m.visible !== false); });
     } else {
@@ -901,6 +908,7 @@ export function findGarments(root, manual) {
       const name = xps?.name ?? node.name;
       if (xps?.hidden || isGarmentName(name)) add(garmentLabel(name), { node: index }, node.visible);
       else if (isGarmentName(material?.name)) add(garmentLabel(material.name), { node: index }, node.visible);
+      else if (prop) add(garmentLabel(name || material?.name || 'Prop'), { node: index }, node.visible);
     }
   });
   const used = new Set();
@@ -912,6 +920,9 @@ export function findGarments(root, manual) {
   });
 }
 const MAX_GARMENTS = 24;
+// Rigid meshes on a bone that are part of the character, not props.
+const NOT_PROP = /eye|iris|pupil|teeth|tooth|tongue|face|head|hair|body|skin|brow|lash|mouth|目|瞳|歯|舌|顔|髪|体/i;
+function hasBoneAbove(node) { for (let p = node.parent; p; p = p.parent) if (p.isBone) return true; return false; }
 
 // English words match the start of a word in the name ("Tops", "ShoesL"), so
 // "elbow" is not a bow; Japanese / Chinese match anywhere.

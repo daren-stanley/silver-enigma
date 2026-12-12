@@ -96,16 +96,16 @@ dialog::backdrop { background: #0008; }
 
 /* Rig view: full screen; on a phone the 3D stage on top, sliders and bone tree below. */
 body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
-#rig-view { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: #0b1020; }
-#rig-view[hidden] { display: none; }
+#rig-view, #parts-view { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; background: #0b1020; }
+#rig-view[hidden], #parts-view[hidden] { display: none; }
 .rig-head { display: flex; gap: 8px; align-items: center; padding: 8px 10px; border-bottom: 1px solid #1e293b; }
 .rig-head b { flex: 1; color: #38e8ff; font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rig-head button { padding: 8px 12px; font-size: 14px; }
-#rig-limits, #rig-dots { background: #334155; white-space: nowrap; } #rig-limits.on, #rig-dots.on { background: #0891b2; }
+#rig-limits, #rig-dots, #parts-fade, #parts-bones { background: #334155; white-space: nowrap; } #rig-limits.on, #rig-dots.on, #parts-fade.on { background: #0891b2; }
 .rig-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
-#rig-stage { position: relative; flex: 0 0 46vh; background: radial-gradient(#16213a, #0b1020); touch-action: none; overflow: hidden; }
-#rig-stage canvas { display: block; touch-action: none; }
-#rig-caption { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 6px 10px; border-radius: 10px; background: #0b1020c8; font-size: 12px; color: #cbd5e1; pointer-events: none; }
+#rig-stage, #parts-stage { position: relative; flex: 0 0 46vh; background: radial-gradient(#16213a, #0b1020); touch-action: none; overflow: hidden; }
+#rig-stage canvas, #parts-stage canvas { display: block; touch-action: none; }
+#rig-caption, #parts-caption { position: absolute; left: 8px; right: 8px; bottom: 6px; margin: 0; padding: 6px 10px; border-radius: 10px; background: #0b1020c8; font-size: 12px; color: #cbd5e1; pointer-events: none; }
 .rig-side { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px 24px; -webkit-overflow-scrolling: touch; }
 .rig-section { margin: 14px 0 4px; color: #38e8ff; font-weight: 600; }
 #rig-clothes { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -132,6 +132,24 @@ body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
 .rig-slider output { text-align: right; font-variant-numeric: tabular-nums; }
 @media (min-width: 900px) {
   .rig-body { flex-direction: row; }
-  #rig-stage { flex: 1 1 auto; }
+  #rig-stage, #parts-stage { flex: 1 1 auto; }
   .rig-side { flex: 0 0 420px; border-left: 1px solid #1e293b; }
 }
+#parts-filter { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 6px; }
+#parts-list { display: flex; flex-direction: column; gap: 3px; }
+.part-row { display: flex; gap: 6px; align-items: center; padding: 4px; border-radius: 8px; background: #111827; }
+.part-row.selected { background: #7c2d12; }
+.part-row.changed .part-pick b { color: #fbbf24; }
+.part-thumb { flex: none; width: 36px; height: 36px; border-radius: 6px; object-fit: cover; background: #334155; display: inline-block; }
+.part-thumb.big { width: 72px; height: 72px; }
+.part-pick { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: 2px 4px; background: none; text-align: left; }
+.part-pick b, .part-pick small { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+.part-pick small { color: #94a3b8; font-weight: 400; font-size: 12px; }
+.part-row select { flex: 0 0 38%; min-width: 0; font-size: 13px; }
+.part-detail { display: flex; gap: 10px; align-items: flex-start; }
+.part-detail .hint { margin: 0; }
+#parts-tag { width: 100%; }
+.parts-group { display: flex; gap: 6px; align-items: center; margin: 3px 0; font-size: 13px; }
+.parts-group .check { margin: 0; white-space: nowrap; }
+.parts-group-name { flex: 1; text-align: left; font-weight: 600; color: #e2e8f0; }
+.parts-group span { color: #94a3b8; }
