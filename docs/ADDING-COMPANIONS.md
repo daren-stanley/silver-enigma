@@ -320,6 +320,34 @@ VRoid parts (`…_Tops_01_CLOTH`, `Bottoms`, `Shoes`, `Accessory`), English name
 start switched off). On MMD models, which keep everything in one mesh, each
 garment material is switched separately.
 
+Meshes that aren't skinned but are fixed to a bone (a sword in the hand, a
+bracelet, a buckle) are listed too, as props you can take off.
+
+### Check and correct the parts (My models → ⋯ → Parts…)
+
+If the import got something wrong (a weapon or belt buckle stuck on the model,
+a piece of clothing treated as body), open the character's ⋯ on its card →
+**Parts: clothes, props, textures…**. The Parts view shows the model and a
+list of every part: each mesh, or each material on one-mesh models (MMD).
+For each part it shows the texture, the triangle count, and the bone that moves
+it. ⚓ means the part is fixed to that bone rather than skinned.
+
+- **Tap a part** on the model or in the list: it shows **orange**, even through
+  whatever is in front of it. **Others: faded** makes everything else faint.
+- Set each part to **Body** (always shown), **Hidden** (never shown, for spare
+  parts in the file), or a **clothes / prop group**. Groups are what the
+  headset's Clothes tab switches. **Own group** makes a group from the picked
+  part ("Sword"). **+ New group** makes an empty one. In the list of groups you
+  can rename a group, choose whether it's on at the start, or remove it (its
+  parts go back to Body).
+- Filters: All, Body, Clothes & props, Hidden, Fixed to a bone. Parts you
+  changed show in yellow.
+- **Save** keeps the tags with the model on this device and reloads it.
+  **Automatic** goes back to what the import found. **Bones…** opens the bone
+  mapping. Replacing the model's file clears the tags.
+
+Textures are shown but not editable yet.
+
 Only clothes that are **separate parts** can be listed. Clothes painted onto the
 body texture (common in game rips and some VRoid body textures) can't be taken
 off, only recoloured. A model whose body was cut away under its clothes shows a

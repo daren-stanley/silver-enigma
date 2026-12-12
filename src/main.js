@@ -22,6 +22,7 @@ import { RoomItems } from './items/RoomItems.js';
 import { JointLimits } from './companions/jointLimits.js';
 import { WireframeHumanoid } from './companions/types/WireframeHumanoid.js';
 import { RigView } from './ui/RigView.js';
+import { PartsView } from './ui/PartsView.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -30,7 +31,7 @@ const ui = {
   credits: $('#credits'), customise: $('#customise'), openRig: $('#open-rig'), editRig: $('#edit-rig'),
   pool: $('#pool'), roomChips: $('#room-chips'), selectedName: $('#selected-name'), showHidden: $('#show-hidden'),
   myModelsSection: $('#my-models-section'), boneStage: $('#bone-stage'),
-  edit: $('#edit-dialog'), editTitle: $('#edit-title'), editName: $('#edit-name'), editInfo: $('#edit-info'), editBones: $('#edit-bones'),
+  edit: $('#edit-dialog'), editTitle: $('#edit-title'), editName: $('#edit-name'), editInfo: $('#edit-info'), editBones: $('#edit-bones'), editParts: $('#edit-parts'),
   editFile: $('#edit-file'), editFileInput: $('#edit-file-input'), editRemove: $('#edit-remove'),
   editAuto: $('#edit-autoload'), editUnload: $('#edit-unload'),
   modelFile: $('#model-file'), modelName: $('#model-name'), maskFile: $('#mask-file'), addModel: $('#add-model'),
@@ -82,6 +83,22 @@ const rigView = new RigView({
   setLimitsOn: on => interaction.setLimits(on),
   garmentsOf: id => companions.items.find(c => c.packageId === id)?.style?.garments
 });
+const partsView = new PartsView({
+  root: $('#parts-view'), library, report,
+  onBones: id => { const record = records.get(id); if (record) remapMyModel(record); },
+  onSave: async (id, parts) => {
+    const record = records.get(id);
+    if (!record) return;
+    if (parts) record.parts = parts; else delete record.parts;
+    report(`Saving the parts of "${record.name}"…`);
+    if (await reloadMyModel(record)) report(parts ? `Parts of "${record.name}" saved: the Clothes tab in the headset now lists ${parts.groups.length} group${parts.groups.length === 1 ? '' : 's'}.` : `"${record.name}" is back to the parts the import found.`);
+  }
+});
+/** Open the Parts view (what the import made of each mesh) for one of my models. */
+function openParts(id) {
+  if (!partsView.show(id)) return report('Load that character first (click its card).');
+  report(`Parts of ${partsView.name}: tap one to see it; set Body, Hidden or a clothes / prop group, then Save.`);
+}
 /** Open the Rig view (joint limits) for a character. */
 function openRig(id) {
   if (!id) return report('Pick a character first.');
@@ -134,7 +151,7 @@ customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { jointLimits, get rigView() { return rigView; }, items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
+window.mrHouse = { partsView, openParts: id => openParts(id), get myRecords() { return records; }, jointLimits, get rigView() { return rigView; }, items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
@@ -433,6 +450,8 @@ function openEditDialog(id) {
   ui.editRemove.textContent = record ? 'Delete from this device' : 'Remove from pool';
   ui.editBones.onclick = () => { ui.edit.close(); remapMyModel(record); };
   ui.editRig.onclick = () => { ui.edit.close(); openRig(id); };
+  ui.editParts.hidden = !record;
+  ui.editParts.onclick = () => { ui.edit.close(); openParts(id); };
   ui.editFile.onclick = () => ui.editFileInput.click();
   ui.editFileInput.value = '';
   ui.editFileInput.onchange = async () => {
@@ -518,6 +537,24 @@ async function renameCharacter(pkg, name, { reset = false } = {}) {
   report(`Renamed to "${name}".`);
 }
 
+/** Rebuild a saved model's package from its record (saved first) and put its companions back as they were. */
+async function reloadMyModel(record) {
+  const id = `local-${record.id}`;
+  const placed = companions.items.filter(item => item.packageId === id).map(item => item.serialize());
+  const selected = companions.selected?.packageId === id;
+  for (const item of companions.items.filter(item => item.packageId === id)) companions.remove(item);
+  library.removePackage(id);
+  thumbnails.forget(id);
+  const ok = await installMyModel(record, { replacing: true, place: !placed.length, quiet: true });
+  if (ok && placed.length) {
+    for (const { packageId, ...state } of placed) companions.add(id, state);
+    if (selected) companions.select(companions.items.find(item => item.packageId === id));
+    companions.changed('add');
+  }
+  if (!companions.items.length) spawnDefault();
+  return ok;
+}
+
 /** Swap a saved model's file (a fixed export, another outfit) and keep its name and place in the room. */
 async function replaceMyModelFile(record, file) {
   const kind = sniffModel(new Uint8Array(await file.slice(0, 32).arrayBuffer()));
@@ -527,7 +564,7 @@ async function replaceMyModelFile(record, file) {
   for (const item of companions.items.filter(item => item.packageId === id)) companions.remove(item);
   library.removePackage(id);
   thumbnails.forget(id);
-  const { bones, entry, ...rest } = record;
+  const { bones, entry, parts, ...rest } = record; // a new file: bones and part tags are found again
   const ok = await installMyModel({ ...rest, model: file }, { replacing: true, place: !placed.length });
   if (ok && placed.length) {
     for (const { position, yaw, pose, style, hidden, held, offset, fine, anchors, extra } of placed) companions.add(id, { position, yaw, pose, style, hidden, held, offset, fine, anchors, extra });
@@ -644,7 +681,7 @@ function chooseZipModel(file, models) {
  * Load a model record, and only if it works save it and put it in the room.
  * If its skeleton isn't recognised, open the bone form instead.
  */
-async function installMyModel(record, { replacing = false, place = true } = {}) {
+async function installMyModel(record, { replacing = false, place = true, quiet = false } = {}) {
   const id = `local-${record.id}`;
   report(`Loading "${record.name}"…`);
   try {
@@ -660,7 +697,7 @@ async function installMyModel(record, { replacing = false, place = true } = {}) 
       companion.faceTowards(runtime.getViewerPosition());
       companions.changed('add');
     }
-    report(replacing ? `Updated the bones of "${record.name}".`
+    if (!quiet) report(replacing ? `Updated the bones of "${record.name}".`
       : `Added "${record.name}" to your characters (top bar). ⋯ on its card renames it or remaps its bones.`);
     return true;
   } catch (error) {
