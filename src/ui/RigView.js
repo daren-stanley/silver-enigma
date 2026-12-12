@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { MAX_OFFSET, LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
+import { MAX_OFFSET, MAX_MOVE, MOVE_AXES, MOVE_NAMES, LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
 
 const AXIS_COLORS = { x: '#f87171', z: '#60a5fa', y: '#4ade80' };
 const AXIS_VECTORS = { x: new THREE.Vector3(1, 0, 0), z: new THREE.Vector3(0, 0, 1), y: new THREE.Vector3(0, 1, 0) };
@@ -62,7 +62,8 @@ export class RigView {
       if (!this.pkg || !confirm(`Put every joint of "${this.name}" back to the default limits?`)) return;
       this.limits.reset(this.pkg.id);
       this.limits.resetOffsets(this.pkg.id);
-      this.report(`Joint limits and bone locations of "${this.name}" back to the defaults.`);
+      this.limits.resetMoves(this.pkg.id);
+      this.report(`Joint limits, bone locations and bone moves of "${this.name}" back to the defaults.`);
     });
     this.$('#rig-untry').addEventListener('click', () => { this.tries = {}; this._pose(); this._refresh(); });
     this.$('#rig-export').addEventListener('click', () => this.exportLimits());
@@ -181,6 +182,7 @@ export class RigView {
     this.camera.position.set(center.x + this.height * 1.3, center.y + this.height * 0.2, center.z + this.height * 1.8); // three-quarter view: bends read
     this.camera.updateProjectionMatrix();
     this.controls.update();
+    this._refDistance = this.camera.position.distanceTo(center);
     this._resize();
   }
 
@@ -252,6 +254,7 @@ export class RigView {
     return e.minor ? e.bone ?? null : this.companion.bones?.[key] ?? null;
   }
   _moved(key) { const b = this._bone(key); return !!b?.name && this.limits.offset(this.pkg, b.name).some(n => n !== 0); }
+  _unlocked(key) { const b = this._bone(key); return !!b?.name && Object.keys(this.limits.moveOf(this.pkg, b.name)).length > 0; }
   _isChanged(key, axis) { const e = this._entry(key); return !!e?.limited && !e.control && this.limits.isChanged(this.pkg, key, axis, this._group(key)); }
   _axisInfo(key, axis) { return isMinor(key) ? MINOR_AXES[axis] : axisInfo(key, axis); }
   _otherSide(key) {
@@ -319,13 +322,19 @@ export class RigView {
       if (entry.control) this.companion.fineRig.pointWorld(joint.slice(2), this.companion.fineValues(), dot.position);
       else if (entry.minor && entry.bone) entry.bone.getWorldPosition(dot.position);
       else this.companion._jointWorld(joint, dot.position);
-      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint);
+      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint) || this._unlocked(joint);
       dot.material.color.setHex(selected ? 0xfde047 : changed ? 0xfbbf24 : sideColor(joint));
       dot.material.opacity = !entry.limited ? 0.45 : 0.9;
       if (entry.control && !selected) dot.material.color.setHex(0xc084fc);
-      const size = entry.minor ? r * 0.55 : entry.control ? r * 0.8 : r;
+      const size = (entry.minor ? r * 0.55 : entry.control ? r * 0.8 : r) * this._viewScale(dot.position);
       dot.scale.setScalar(selected ? size * 1.7 : size);
     }
+  }
+
+  /** Dots keep the size they have at the first framing however far you zoom in or out. */
+  _viewScale(point) {
+    const ref = this._refDistance ?? this.height * 2.2;
+    return THREE.MathUtils.clamp(this.camera.position.distanceTo(point) / ref, 0.05, 8);
   }
 
   _pick(event) {
@@ -392,6 +401,7 @@ export class RigView {
   _drawArcs() {
     this._clearArcs();
     const joint = this.selected;
+    this._drawMoveLines(joint);
     if (!this._entry(joint)?.limited || this._entry(joint).control) return;
     const c = this.companion;
     const frame = new THREE.Group();
@@ -447,6 +457,25 @@ export class RigView {
     needle.renderOrder = 9;
     frame.add(needle);
     this.arcs.add(frame);
+  }
+
+  /** Unlocked moves of the picked bone: a line per axis over its range (red left/right, green up/down, blue back/front). */
+  _drawMoveLines(joint) {
+    const bone = this._bone(joint);
+    if (!bone?.name || !this.companion.moveFrame) return;
+    this.companion._applyOffsets?.();
+    const frame = this.companion.moveFrame(bone.name);
+    if (!frame) return;
+    const colors = { x: AXIS_COLORS.x, y: AXIS_COLORS.y, z: AXIS_COLORS.z };
+    for (const [axis, { range, unit }] of Object.entries(frame.axes)) {
+      const line = new THREE.Line(
+        new THREE.BufferGeometry().setFromPoints([frame.origin.clone().addScaledVector(unit, range[0]), frame.origin.clone().addScaledVector(unit, range[1])]),
+        new THREE.LineBasicMaterial({ color: colors[axis], depthTest: false, transparent: true })
+      );
+      line.renderOrder = 9;
+      line.userData.moveAxis = axis;
+      this.arcs.add(line);
+    }
   }
 
   render() {
@@ -515,7 +544,7 @@ export class RigView {
       button.type = 'button';
       button.className = `rig-node${minor ? ' minor' : ''}`;
       button.dataset.joint = joint;
-      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint);
+      const changed = AXES.some(axis => this._isChanged(joint, axis)) || this._moved(joint) || this._unlocked(joint);
       button.textContent = `${depth ? '└ ' : ''}${label}${!limited ? ' · no limits' : ''}${changed ? ' •' : ''}`;
       button.disabled = !limited;
       button.classList.toggle('selected', joint === this.selected);
@@ -665,6 +694,7 @@ export class RigView {
     head.innerHTML = '<b></b><span></span>';
     head.firstChild.textContent = `Location${this._moved(joint) ? ' (moved)' : ''}`;
     head.lastChild.textContent = `mm, up to ±${MAX_OFFSET} · ${bone.name}`;
+    head.firstChild.textContent += this._unlocked(joint) ? ' · animates' : '';
     const value = [...this.limits.offset(this.pkg, bone.name)];
     const rows = [['Left / right', '+ = its left'], ['Up / down', '+ = up'], ['Back / front', '+ = forward']].map(([label, hint], i) => {
       const row = document.createElement('label');
@@ -699,8 +729,69 @@ export class RigView {
     centre.textContent = 'Back to where the model has it';
     centre.disabled = !this._moved(joint);
     centre.addEventListener('click', () => { this.limits.setOffset(this.pkg.id, bone.name, [0, 0, 0]); this.report(`${bone.name}: back where the model has it.`); });
-    block.append(head, ...rows, centre);
+    block.append(head, ...rows, centre, this._moveBlock(bone));
     return block;
+  }
+
+  /**
+   * Animate moves: every axis locked until unlocked here; then the headset's Animate → Move bones shows this
+   * bone with a line along each unlocked axis, over the range set here (mm from where the bone sits).
+   */
+  _moveBlock(bone) {
+    const wrap = document.createElement('div');
+    wrap.className = 'rig-move';
+    const title = document.createElement('div');
+    title.className = 'rig-axis-head';
+    title.innerHTML = '<b>Animate moves</b><span></span>';
+    title.lastChild.textContent = 'locked unless unlocked · MR: Animate → Move bones';
+    wrap.append(title);
+    const axes = this.limits.moveOf(this.pkg, bone.name);
+    for (const axis of MOVE_AXES) {
+      const range = axes[axis];
+      const row = document.createElement('div');
+      row.className = 'rig-move-axis';
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.id = `rig-move-${axis}`;
+      toggle.className = range ? 'on' : 'quiet';
+      toggle.textContent = `${range ? '🔓' : '🔒'} ${MOVE_NAMES[axis]}`;
+      toggle.style.setProperty('--axis', AXIS_COLORS[axis]);
+      toggle.addEventListener('click', () => {
+        this.limits.setMoveAxis(this.pkg, bone.name, axis, range ? null : [-20, 20]);
+        this.report(range ? `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} locked.` : `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} unlocked (±20 mm). In the headset: Animate → Move bones.`);
+      });
+      row.append(toggle);
+      if (range) {
+        const value = [...range];
+        [['from', -MAX_MOVE, 0, 0], ['to', 0, MAX_MOVE, 1]].forEach(([label, min, max, i]) => {
+          const slider = document.createElement('label');
+          slider.className = 'rig-slider';
+          slider.style.setProperty('--axis', AXIS_COLORS[axis]);
+          const text = document.createElement('span');
+          text.textContent = label === 'from' ? (axis === 'x' ? 'Right' : axis === 'y' ? 'Down' : 'Back') : (axis === 'x' ? 'Left' : axis === 'y' ? 'Up' : 'Front');
+          const input = Object.assign(document.createElement('input'), { type: 'range', min, max, step: 1, value: Math.abs(value[i]) * (i ? 1 : -1) });
+          if (!i) { input.min = 0; input.max = MAX_MOVE; input.value = -value[0]; } // both sliders: further to the right = further
+          input.dataset.move = `${axis}${i}`;
+          const out = document.createElement('output');
+          out.textContent = `${Math.abs(value[i])}`;
+          input.addEventListener('input', () => {
+            value[i] = i ? +input.value : -input.value;
+            out.textContent = `${Math.abs(value[i])}`;
+            const onChange = this.limits.onChange;
+            this.limits.onChange = () => {};
+            this.limits.setMoveAxis(this.pkg, bone.name, axis, value);
+            this.limits.onChange = onChange;
+            this._drawArcs();
+            this.render();
+          });
+          input.addEventListener('change', () => this._refresh());
+          slider.append(text, input, out);
+          row.append(slider);
+        });
+      }
+      wrap.append(row);
+    }
+    return wrap;
   }
 
   /** Chin / eyes: Try sliders for the control's values (what the headset's purple dot sets). */

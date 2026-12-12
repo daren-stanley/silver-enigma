@@ -168,7 +168,12 @@ export class FloatingMenu extends CanvasPanel {
     const companion = this.companions.selected;
     if (kind === 'close') return this.close();
     if (kind === 'key') return this.keyboard && this._key(a);
-    if (kind === 'tab') { this.tab = a; this.animBones = this.animItems = false; return this.redraw(); }
+    if (kind === 'tab') {
+      this.tab = a; this.animBones = this.animItems = false;
+      if (a !== 'animate' && this.actions.moveBones) this.actions.setMoveBones(false); // Move bones belongs to the Animate tab
+      return this.redraw();
+    }
+    if (kind === 'movebones') { this.actions.setMoveBones(!this.actions.moveBones); return this.redraw(); }
     if (kind === 'animbones') { this.animBones = a === 'open'; this.animItems = false; this._bonesAt = 0; return this.redraw(); }
     if (kind === 'animitems') {
       this.animItems = a === 'open'; this.animBones = false;
@@ -334,9 +339,11 @@ export class FloatingMenu extends CanvasPanel {
     if (this.animItems) return this._items(companion, true);
     const anim = this.actions.anim;
     const { ctx } = this;
-    this.button('animbones:open', 'Bones filter', W - 236, 188, 196, 50, { small: true });
+    this.button('animbones:open', 'Bones filter', W - 190, 188, 150, 50, { small: true });
     const held = Object.keys(companion.currentItems()).length;
-    this.button('animitems:open', `Items${held ? ` (${held})` : ''}…`, W - 444, 188, 196, 50, { small: true });
+    this.button('animitems:open', `Items${held ? ` (${held})` : ''}…`, W - 352, 188, 150, 50, { small: true });
+    const movable = companion.movableBones?.().length ?? 0;
+    this.button('movebones', this.actions.moveBones ? 'Moving bones' : `Move bones${movable ? ` (${movable})` : ''}`, W - 514, 188, 150, 50, { small: true, selected: this.actions.moveBones });
     if (!anim.frames.length) {
       // Saved animations to change.
       const mine = companion.poseOrder.filter(key => companion.poses[key].custom && companion.poses[key].frames);
@@ -346,7 +353,8 @@ export class FloatingMenu extends CanvasPanel {
       }
     }
     const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
-    this._label(editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.', 224, W - 500);
+    const moving = this.actions.moveBones ? (movable ? 'Move bones: grip an orange dot, slide it along its line. ' : 'Move bones: none unlocked (2D page → Rig… → Location). ') : '';
+    this._label(moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, W - 570);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });

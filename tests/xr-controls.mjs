@@ -1153,6 +1153,37 @@ try {
       assert.ok(loc.marked && loc.exported, 'marked in the tree and in the export');
       assert.ok(loc.back < 0.001, `Back to where the model has it (${loc.back})`);
       console.log('  ✓ Rig view: bone location moves up to 20 mm, saved for the character');
+      // Animate moves: locked by default; unlock back / front in the Rig view, a line shows its range.
+      const mv = await page.evaluate(() => {
+        const { rigView, jointLimits } = window.mrHouse;
+        rigView.show('local-clothes-test');
+        rigView.select('x:J_Sec_Hair2_01');
+        const lockedAtStart = Object.keys(jointLimits.moveOf(rigView.pkg, 'J_Sec_Hair2_01')).length;
+        document.querySelector('#rig-move-z').click();
+        const unlocked = jointLimits.moveOf(rigView.pkg, 'J_Sec_Hair2_01');
+        const lines = rigView.arcs.children.filter(c => c.userData.moveAxis).map(c => c.userData.moveAxis);
+        const slider = document.querySelector('input[data-move="z1"]');
+        slider.value = 40; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change'));
+        const widened = jointLimits.moveOf(rigView.pkg, 'J_Sec_Hair2_01').z;
+        const exported = jointLimits.export(rigView.pkg).boneMoves?.J_Sec_Hair2_01;
+        const label = document.querySelector('#rig-move-z').textContent;
+        // Dots keep their size on screen: zoom in and they get smaller in the world.
+        rigView.render();
+        const dot = rigView.dots.find(d => d.visible);
+        const far = dot.scale.x;
+        rigView.camera.position.lerp(rigView.controls.target, 0.6);
+        rigView.render();
+        const near = dot.scale.x;
+        rigView.close();
+        return { lockedAtStart, unlocked, lines, widened, exported, label, far, near };
+      });
+      assert.equal(mv.lockedAtStart, 0, 'bone moves locked by default');
+      assert.deepEqual(mv.unlocked, { z: [-20, 20] }, 'unlocking back / front gives ±20 mm');
+      assert.deepEqual(mv.lines, ['z'], 'one line drawn along the unlocked axis');
+      assert.deepEqual(mv.widened, [-20, 40], 'front range widened');
+      assert.ok(mv.exported?.z && mv.label.includes('🔓'), 'in the export; shown unlocked');
+      assert.ok(mv.near < mv.far * 0.6, `Rig view dots shrink in the world as you zoom in (${mv.far.toFixed(4)} → ${mv.near.toFixed(4)})`);
+      console.log('  ✓ Rig view: unlock a bone move per axis with a range; dots keep their screen size');
     }
     {
       const hairQ = () => page.evaluate(() => window.mrHouse.companions.selected.model.getObjectByName('J_Sec_Hair2_01').quaternion.toArray());
@@ -1196,6 +1227,69 @@ try {
       await button('right', 'squeeze', 0); await wait(300);
       await page.evaluate(() => { const { jointLimits, companions, interaction } = window.mrHouse; jointLimits.reset(companions.selected.packageId); interaction.setPose('stand'); });
       await wait(200);
+
+      // Animate → Move bones: only the unlocked bone shows, with its line; grip slides it along back / front only.
+      const menuToggle = await page.evaluate(() => {
+        const { interaction } = window.mrHouse, menu = interaction.menu;
+        menu.tab = 'animate';
+        menu.redraw();
+        const listed = menu.buttons.some(b => b.id === 'movebones');
+        menu._handle('movebones');
+        const on = interaction.moveBones;
+        menu._handle('tab:poses');
+        const offOnTab = !interaction.moveBones;
+        return { listed, on, offOnTab };
+      });
+      assert.ok(menuToggle.listed && menuToggle.on && menuToggle.offOnTab, `Animate → Move bones toggles; leaving the tab turns it off (${JSON.stringify(menuToggle)})`);
+      await page.evaluate(() => window.mrHouse.interaction.setMoveBones(true));
+      await wait(200);
+      const mvInfo = await page.evaluate(() => {
+        const { interaction, companions } = window.mrHouse;
+        const c = companions.selected;
+        const list = c.movableBones().map(m => m.name);
+        const shown = interaction._dots.filter(d => d.visible);
+        const viewer = interaction.runtime.getViewerPosition();
+        const d = shown[0];
+        return { list, dots: shown.length, lines: interaction.moveLineCount, point: c.model.getObjectByName('J_Sec_Hair2_01').getWorldPosition(new d.position.constructor()).toArray(), sizeRatio: d.scale.x / (0.7 * d.position.distanceTo(viewer)) };
+      });
+      assert.deepEqual(mvInfo.list, ['J_Sec_Hair2_01'], 'only the unlocked bone can move');
+      assert.equal(mvInfo.dots, 1, 'one dot in Move bones mode');
+      assert.equal(mvInfo.lines, 1, 'one line (back / front)');
+      assert.ok(Math.abs(mvInfo.sizeRatio - 1) < 0.05, `dot sized by distance to the eyes (${mvInfo.sizeRatio.toFixed(3)})`);
+      const gm = await gripAt(mvInfo.point);
+      await step('Move bones: grip the ponytail dot, pull it sideways and forward', async () => {
+        await button('right', 'squeeze', 1); await wait(250);
+        await moveTo(gm.map((v, i) => v + [0.05, 0, 0.03][i])); // world +Z ≈ the companion's front or back, +X sideways
+        await wait(300);
+        await button('right', 'squeeze', 0); await wait(300);
+      }, async s => {
+        assert.match(s.status, /J_Sec_Hair2_01 stays there/);
+        const mm = await page.evaluate(() => window.mrHouse.companions.selected.moveValues().J_Sec_Hair2_01);
+        assert.ok(mm && mm[0] === 0 && mm[1] === 0 && Math.abs(mm[2]) > 5 && mm[2] >= -20 && mm[2] <= 40, `moved along back / front only, in range (${mm})`);
+        const pose = await page.evaluate(() => window.mrHouse.companions.selected.capturePose());
+        assert.ok(pose.move?.J_Sec_Hair2_01, 'captured in the pose / keyframe');
+      });
+      await step('Move bones: X undoes the move', async () => {
+        await page.evaluate(() => { const { interaction } = window.mrHouse; interaction.undo(); });
+        await wait(200);
+      }, async () => {
+        assert.ok(!(await page.evaluate(() => window.mrHouse.companions.selected.moveValues().J_Sec_Hair2_01)), 'move undone');
+      });
+      {
+        // Keyframes blend the move.
+        const blended = await page.evaluate(() => {
+          const c = window.mrHouse.companions.selected;
+          c.previewPose({ frames: [{ joints: {}, move: { J_Sec_Hair2_01: [0, 0, 0] }, blend: 1, hold: 0 }, { joints: {}, move: { J_Sec_Hair2_01: [0, 0, 30] }, blend: 1, hold: 0 }] });
+          const out = [];
+          for (let i = 0; i < 12; i++) { c.update(0.1); out.push(c.moveValues().J_Sec_Hair2_01?.[2] ?? 0); }
+          c.previewPose(null);
+          return out;
+        });
+        assert.ok(blended.some(v => v > 3 && v < 27), `keyframes blend the move (${blended.map(v => v.toFixed(0))})`);
+      }
+      await page.evaluate(() => { const { interaction, jointLimits, companions } = window.mrHouse; interaction.setMoveBones(false); jointLimits.resetMoves(companions.selected.packageId); interaction.setPose('stand'); });
+      await wait(200);
+      console.log('  ✓ Move bones: unlocked bone only, slides along its line, undo, keyframe blend');
 
       // Pink dots: every bone the auto-detection skipped (finger segments, the ponytail tip, the root…), not the body bones.
       const pink = await page.evaluate(() => {

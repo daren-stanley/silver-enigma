@@ -263,11 +263,35 @@ function cleanOffsets(value) {
   return out;
 }
 
+/** Furthest an animated bone move can go from where the bone sits, per axis (mm). */
+export const MAX_MOVE = 100;
+export const MOVE_AXES = ['x', 'y', 'z']; // the character's left, up, forward
+export const MOVE_NAMES = { x: 'Left / right', y: 'Up / down', z: 'Back / front' };
+
+/** { boneName: { x: [min, max] … } } mm: only unlocked axes are listed; every range includes 0. */
+function cleanMoves(value) {
+  const out = {};
+  for (const [bone, axes] of Object.entries(value ?? {})) {
+    if (!axes || typeof axes !== 'object') continue;
+    const clean = {};
+    for (const axis of MOVE_AXES) {
+      const r = axes[axis];
+      if (!Array.isArray(r) || r.length !== 2) continue;
+      const lo = Math.round(Math.min(0, Math.max(-MAX_MOVE, +r[0] || 0)));
+      const hi = Math.round(Math.max(0, Math.min(MAX_MOVE, +r[1] || 0)));
+      clean[axis] = [lo, hi];
+    }
+    if (Object.keys(clean).length) out[bone] = clean;
+  }
+  return out;
+}
+
 export class JointLimits {
   constructor(storage) {
     this.storage = storage;
     this.overrides = storage?.get('limits') ?? {};
     this.offsets = storage?.get('boneOffsets') ?? {}; // { packageId: { boneName: [x, y, z] mm } } bone locations moved in the Rig view
+    this.moves = storage?.get('boneMoves') ?? {};     // { packageId: { boneName: { x: [min, max] } } } bone moves unlocked for animating
     this.version = 1;
     this._cache = new Map();
     this.onChange = () => {};
@@ -349,10 +373,44 @@ export class JointLimits {
     this._changed();
   }
 
+  // -------------------------------------- animated bone moves (unlocked) --
+  /**
+   * Bones that may be moved (not just turned) while posing / animating: { boneName: { x: [min, max] … } } mm,
+   * along the character's own axes (x = its left, y = up, z = forward), measured from where the bone sits
+   * (its location above included). Every axis is locked unless listed. Manifest "boneMoves" under mine.
+   */
+  movesFor(pkg) {
+    return { ...cleanMoves(pkg?.manifest?.boneMoves), ...(this.moves[pkg?.id] ?? {}) };
+  }
+
+  moveOf(pkg, bone) { return this.movesFor(pkg)[bone] ?? {}; }
+
+  /** Unlock one axis of a bone with a range (mm, min <= 0 <= max), or lock it again (null). */
+  setMoveAxis(pkg, bone, axis, range) {
+    if (!MOVE_AXES.includes(axis)) return;
+    const axes = { ...this.moveOf(pkg, bone) };
+    if (range) axes[axis] = range; else delete axes[axis];
+    const mine = this.moves[pkg.id] ??= {};
+    const clean = cleanMoves({ [bone]: axes })[bone];
+    // Locked everywhere: an empty entry still hides a manifest unlock, so keep {} only when the manifest has one.
+    if (clean) mine[bone] = clean;
+    else if (pkg?.manifest?.boneMoves?.[bone]) mine[bone] = {};
+    else delete mine[bone];
+    if (!Object.keys(mine).length) delete this.moves[pkg.id];
+    this._changed();
+  }
+
+  resetMoves(packageId) {
+    if (!this.moves[packageId]) return;
+    delete this.moves[packageId];
+    this._changed();
+  }
+
   /** What to send to another device: this character's changes, by id and name. */
   export(pkg) {
     const out = { type: 'mr-house-limits', version: 1, packageId: pkg.id, name: pkg.manifest?.name ?? pkg.id, limits: structuredClone(this.overrides[pkg.id] ?? {}) };
     if (this.offsets[pkg.id]) out.boneOffsets = structuredClone(this.offsets[pkg.id]);
+    if (this.moves[pkg.id]) out.boneMoves = structuredClone(this.moves[pkg.id]);
     return out;
   }
 
@@ -370,6 +428,9 @@ export class JointLimits {
     const offsets = cleanOffsets(data.boneOffsets);
     if (Object.keys(offsets).length) this.offsets[pkg.id] = offsets;
     else delete this.offsets[pkg.id];
+    const moves = cleanMoves(data.boneMoves);
+    if (Object.keys(moves).length) this.moves[pkg.id] = moves;
+    else delete this.moves[pkg.id];
     this._changed();
     return Object.keys(limits).length;
   }
@@ -378,6 +439,7 @@ export class JointLimits {
     this.version++;
     this.storage?.set('limits', this.overrides);
     this.storage?.set('boneOffsets', this.offsets);
+    this.storage?.set('boneMoves', this.moves);
     this.onChange();
   }
 }

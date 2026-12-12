@@ -211,19 +211,115 @@ export class GlbHumanoid extends WireframeHumanoid {
       this._offsetVersion = source.version;
       this._offsetPackage = this.package;
       for (const bone of this._offsetBones ?? []) if (bone !== this.bones.hips) bone.position.copy(this._restBasis.get(bone).position);
-      this._offsetList = [];
+      const byBone = new Map();
+      const entry = bone => {
+        if (!byBone.has(bone)) byBone.set(bone, { bone, local: new THREE.Vector3(), axes: null });
+        return byBone.get(bone);
+      };
       for (const [name, mm] of Object.entries(source.offsetsFor(this.package))) {
         const bone = this.model.getObjectByName(name);
         const basis = bone?.isBone && this._restBasis.get(bone);
         if (!basis) continue;
-        this._offsetList.push({ bone, local: new THREE.Vector3(...mm).multiplyScalar(0.001).applyMatrix3(basis.toParent) });
+        entry(bone).local.copy(new THREE.Vector3(...mm).multiplyScalar(0.001).applyMatrix3(basis.toParent));
       }
+      // Unlocked moves: one parent-space vector per mm along each of the character's axes.
+      this._movable = new Map(); // bone name -> { bone, axes: { x: [min, max] }, unit: { x: Vector3 } }
+      for (const [name, axes] of Object.entries(source.movesFor(this.package))) {
+        const bone = this.model.getObjectByName(name);
+        const basis = bone?.isBone && this._restBasis.get(bone);
+        if (!basis || !Object.keys(axes).length) continue;
+        const unit = {};
+        for (const axis of Object.keys(axes)) unit[axis] = new THREE.Vector3(axis === 'x' ? 0.001 : 0, axis === 'y' ? 0.001 : 0, axis === 'z' ? 0.001 : 0).applyMatrix3(basis.toParent);
+        this._movable.set(name, { bone, axes, unit });
+        entry(bone).axes = this._movable.get(name);
+      }
+      this._offsetList = [...byBone.values()];
       this._offsetBones = this._offsetList.map(o => o.bone);
     }
-    for (const { bone, local } of this._offsetList) {
+    const moves = this._movable?.size ? this.moveValues() : null;
+    const local = new THREE.Vector3();
+    for (const { bone, local: offset, axes } of this._offsetList) {
+      local.copy(offset);
+      const mm = axes && moves[bone.name];
+      if (mm) {
+        ['x', 'y', 'z'].forEach((axis, i) => {
+          const range = axes.axes[axis];
+          if (range && mm[i]) local.addScaledVector(axes.unit[axis], THREE.MathUtils.clamp(mm[i], range[0], range[1]));
+        });
+      }
       if (bone === this.bones.hips) bone.position.add(local);
       else bone.position.copy(this._restBasis.get(bone).position).add(local);
     }
+  }
+
+  // ------------------------------------------- animated bone moves (MR) --
+  /** Bones unlocked for moving (Rig view): [{ name, bone, axes: { x: [min, max] } }], clothes taken off left out. */
+  movableBones() {
+    this._applyOffsets();
+    return [...(this._movable?.values() ?? [])].filter(m => this.boneShown?.(m.bone) !== false).map(({ bone, axes }) => ({ name: bone.name, bone, axes }));
+  }
+
+  /** Bone moves now (mm along the character's axes): the pose's (blended between keyframes), then any set by hand. */
+  moveValues() {
+    const pose = this.pose ?? {};
+    const values = {};
+    if (pose.frames?.length) {
+      const { a, b, t } = this._frameBlend(pose, this._clock);
+      for (const name of new Set([...Object.keys(a.move ?? {}), ...Object.keys(b.move ?? {})])) {
+        const va = a.move?.[name] ?? [0, 0, 0], vb = b.move?.[name] ?? [0, 0, 0];
+        values[name] = va.map((v, i) => v + (vb[i] - v) * t);
+      }
+    } else Object.assign(values, pose.move);
+    return Object.assign(values, this._heldMove);
+  }
+
+  /**
+   * A movable bone's line(s) in the world: where it sits with no move (origin) and one world vector per mm
+   * for each unlocked axis. Null if it can't move.
+   */
+  moveFrame(name) {
+    const m = this._movable?.get(name);
+    if (!m) return null;
+    const parent = m.bone.parent;
+    parent.updateWorldMatrix(true, false);
+    const offset = this._offsetList.find(o => o.bone === m.bone)?.local ?? new THREE.Vector3();
+    const base = m.bone === this.bones.hips ? m.bone.position.clone().sub(this._moveLocal(m)) : this._restBasis.get(m.bone).position.clone().add(offset);
+    const origin = base.applyMatrix4(parent.matrixWorld);
+    const linear = new THREE.Matrix3().setFromMatrix4(parent.matrixWorld);
+    const axes = {};
+    for (const [axis, range] of Object.entries(m.axes)) axes[axis] = { range, unit: m.unit[axis].clone().applyMatrix3(linear) };
+    return { origin, axes };
+  }
+
+  _moveLocal(m) {
+    const mm = this.moveValues()[m.bone.name];
+    const out = new THREE.Vector3();
+    if (!mm) return out;
+    ['x', 'y', 'z'].forEach((axis, i) => { if (m.axes[axis] && mm[i]) out.addScaledVector(m.unit[axis], THREE.MathUtils.clamp(mm[i], ...m.axes[axis])); });
+    return out;
+  }
+
+  /** Move a bone by hand to the point nearest worldPoint it can reach (locked axes stay put). Returns mm [x, y, z]. */
+  moveBoneTowards(name, worldPoint) {
+    const frame = this.moveFrame(name);
+    if (!frame) return null;
+    const delta = worldPoint.clone().sub(frame.origin);
+    const mm = [0, 0, 0];
+    // The axes are at right angles in the character's frame, so each is its own projection.
+    ['x', 'y', 'z'].forEach((axis, i) => {
+      const a = frame.axes[axis];
+      if (!a) return;
+      const v = delta.dot(a.unit) / Math.max(a.unit.lengthSq(), 1e-12);
+      mm[i] = Math.round(THREE.MathUtils.clamp(v, a.range[0], a.range[1]) * 10) / 10;
+    });
+    if (mm.every(v => v === 0)) delete this._heldMove[name];
+    else this._heldMove[name] = mm;
+    return mm;
+  }
+
+  _captureMove() {
+    const values = Object.fromEntries(Object.entries(this.moveValues()).filter(([name, v]) => this._movable?.has(name) && v.some(n => Math.abs(n) >= 0.1)).map(([name, v]) => [name, v.map(n => Math.round(n * 10) / 10)]));
+    return Object.keys(values).length ? values : null;
   }
 
   /** Where a bone sits in the character's own frame (root space, metres). */
@@ -303,13 +399,15 @@ export class GlbHumanoid extends WireframeHumanoid {
 
   /** Keyframe values only (nothing set by hand); mouth morphs and extra-bone bookkeeping put back. */
   sampleJoints(pose) {
-    const saved = { fine: this._heldFine, extra: this._heldExtra, applied: new Set(this._extraApplied) };
+    const saved = { fine: this._heldFine, extra: this._heldExtra, move: this._heldMove, applied: new Set(this._extraApplied) };
     const morphs = (this.fineRig?.mouthMorphs ?? []).map(m => [m, m.mesh.morphTargetInfluences[m.index]]);
     this._heldFine = {};
     this._heldExtra = {};
+    this._heldMove = {};
     try { return super.sampleJoints(pose); } finally {
       this._heldFine = saved.fine;
       this._heldExtra = saved.extra;
+      this._heldMove = saved.move;
       this._extraApplied = saved.applied;
       for (const [m, value] of morphs) m.mesh.morphTargetInfluences[m.index] = value;
     }

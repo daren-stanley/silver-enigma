@@ -677,6 +677,13 @@ limits…*), made for the phone:
   straight away for that character, so every copy in the room and in the
   headset uses it; it goes in **Export** too. **Back to where the model has
   it** undoes one bone; **All defaults** undoes every bone and limit.
+- **Animate moves** (under Location): every bone is **locked** from moving
+  (it can only turn) until you unlock an axis here. Tap 🔒 **Left / right**,
+  **Up / down** or **Back / front** to unlock it (starts at ±20 mm), then set
+  how far each way with the two sliders (up to 100 mm, from where the bone
+  sits). A coloured line on the model shows the range (red left / right,
+  green up / down, blue back / front). Tap 🔓 to lock it again. In the headset,
+  **Animate → Move bones** then shows only these bones.
 - **Dots: on / off** (top bar) hides every bone dot so you can see the skin;
   pick joints from the tree instead (the arcs still show the picked one).
   Remembered in this browser. Dots and arcs also hide while you hold any
@@ -733,6 +740,18 @@ groups without leaving the animation: hiding a group hides its dots *and* its
 ghost bones (Face also hides the eye pointer). **◀ Keyframes** goes back.
 **Items…** (next to it) puts items on the companion for the whole animation
 (see Items below).
+
+**Move bones** (top of the Animate tab, rigged models): bones you unlocked
+for moving in the Rig view (Location → Animate moves) get an orange dot and a
+coloured line along each unlocked direction, over its range; every other dot
+hides. Grip a dot (or aim at it) and the bone slides only along its line(s),
+stopping at the ends; a tag shows how far in mm. Add keyframe / Update keeps
+it, keyframes blend between moves, X undoes. Leaving the Animate tab (or
+pressing it again) goes back to the usual joints. Poses with moved bones are
+kept for that character only.
+
+Joint dots keep the same size to your eye however close you get (they are
+sized for about 1 m away), in the headset and in the Rig view when you zoom.
 
 To change a saved animation: pick it in the Poses tab and press **Edit ▶**
 (or, with no keyframes in progress, pick it under "Or change a saved one" in
