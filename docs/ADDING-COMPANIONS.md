@@ -652,7 +652,8 @@ limits…*), made for the phone:
   Rig view only, to see a value; it turns red outside the range. **Stand
   again** clears the Try values.
 - **Default** puts the joint back; **Copy to right …** mirrors it onto the
-  other side; **All defaults** resets the character. Changed joints are
+  other side (its limits, its Location and its unlocked Animate moves; the
+  side-to-side direction flips); **All defaults** resets the character. Changed joints are
   marked • in amber.
 - **Every bone** of a rigged model is in the tree and on the stage, not just the
   body joints: fingers, eyes, jaw, hair, skirt, ribbons… (smaller dots, under

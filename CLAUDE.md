@@ -334,6 +334,8 @@ For a work session (feedback → change → test → PR → deploy) use the
   into `_trackExtra` / `_trackFine` (merged last in extraValues / fineValues, reset every frame). Interaction: track `anchors`
   set at creation, synced in `toggleAnchor`, restored by Edit; panel line "Anchored (saved with it)". In test:xr (wireframe chain +
   hips; GLB hair + mouth). Not headset-tested. Not yet: picking the item up / putting it down part way.
+- v0.12.1: Rig view "Copy to <other side>" also copies the bone's location and unlocked moves (`JointLimits.mirrorBone`: x negated /
+  x range flipped, y/z kept; the other side's own moves replaced). In test:xr.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

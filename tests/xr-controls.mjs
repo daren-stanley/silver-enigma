@@ -1082,7 +1082,21 @@ try {
       assert.equal(minor.selected, 'x:J_Bip_L_Index2');
       assert.ok(minor.arcs >= 7, 'arcs on a minor bone');
       assert.equal(minor.mirror, 'Copy to J_Bip_R_Index2', 'other side found by name');
-      await page.evaluate(() => { const { rigView, jointLimits } = window.mrHouse; jointLimits.reset(rigView.pkg.id); rigView.close(); });
+      // Copy to the other side takes the bone's location and unlocked moves too, mirrored (x = the character's left).
+      const copied = await page.evaluate(() => {
+        const { rigView, jointLimits } = window.mrHouse;
+        const pkg = rigView.pkg;
+        jointLimits.setOffset(pkg.id, 'J_Bip_L_Index2', [4, -2, 3]);
+        jointLimits.setMoveAxis(pkg, 'J_Bip_L_Index2', 'x', [-10, 30]);
+        jointLimits.setMoveAxis(pkg, 'J_Bip_L_Index2', 'z', [-5, 0]);
+        jointLimits.setMoveAxis(pkg, 'J_Bip_R_Index2', 'y', [-8, 8]); // the other side's own unlock goes (it copies)
+        rigView.select('x:J_Bip_L_Index2');
+        document.querySelector('#rig-mirror').click();
+        return { offset: jointLimits.offset(pkg, 'J_Bip_R_Index2'), moves: jointLimits.moveOf(pkg, 'J_Bip_R_Index2') };
+      });
+      assert.deepEqual(copied.offset, [-4, -2, 3], 'location mirrored');
+      assert.deepEqual(copied.moves, { x: [-30, 10], z: [-5, 0] }, 'moves mirrored');
+      await page.evaluate(() => { const { rigView, jointLimits } = window.mrHouse; jointLimits.reset(rigView.pkg.id); jointLimits.resetOffsets(rigView.pkg.id); jointLimits.resetMoves(rigView.pkg.id); rigView.close(); });
       console.log('  ✓ Rig view lists every bone; minor bones have limits, Try, arcs, copy to the other side');
       // Clothes filter in the Rig view: taking the bottoms off hides the skirt flap's bones (this view only).
       const clothes = await page.evaluate(() => {

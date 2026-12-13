@@ -672,7 +672,7 @@ export class RigView {
       mirror.id = 'rig-mirror';
       const otherName = isMinor(other) ? this._name(other) : JOINT_NAMES[other].toLowerCase();
       mirror.textContent = `Copy to ${otherName}`;
-      mirror.addEventListener('click', () => { this.limits.mirrorJoint(this.pkg, joint, other, this._group(joint)); this.report(`${isMinor(other) ? otherName : JOINT_NAMES[other]} now mirrors ${isMinor(joint) ? this._name(joint) : JOINT_NAMES[joint].toLowerCase()}.`); });
+      mirror.addEventListener('click', () => { this.limits.mirrorJoint(this.pkg, joint, other, this._group(joint)); this.limits.mirrorBone(this.pkg, this._bone(joint)?.name, this._bone(other)?.name); this.report(`${isMinor(other) ? otherName : JOINT_NAMES[other]} now mirrors ${isMinor(joint) ? this._name(joint) : JOINT_NAMES[joint].toLowerCase()} (limits, location and moves).`); });
       actions.append(mirror);
     }
     const location = this._locationBlock(joint);

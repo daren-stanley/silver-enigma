@@ -400,6 +400,21 @@ export class JointLimits {
     this._changed();
   }
 
+  /**
+   * Copy a bone's location and its unlocked moves to the bone on the other side, mirrored
+   * (x is the character's left, so it flips; up and forward stay).
+   */
+  mirrorBone(pkg, from, to) {
+    if (!from || !to || from === to) return;
+    const o = this.offset(pkg, from);
+    this.setOffset(pkg.id, to, [-o[0], o[1], o[2]]);
+    const moves = this.moveOf(pkg, from);
+    for (const axis of MOVE_AXES) {
+      const r = moves[axis];
+      this.setMoveAxis(pkg, to, axis, r ? (axis === 'x' ? [-r[1], -r[0]] : [...r]) : null);
+    }
+  }
+
   resetMoves(packageId) {
     if (!this.moves[packageId]) return;
     delete this.moves[packageId];
