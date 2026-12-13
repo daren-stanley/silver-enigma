@@ -46,6 +46,7 @@ export const SPOTS = {
 /** The spots in the Items tab (the rest: let go of an item next to them). */
 export const MENU_SPOTS = ['lHand', 'rHand', 'head', 'neck', 'chest', 'back', 'hips', 'lForearm', 'rForearm', 'lFoot', 'rFoot'];
 const ZERO = n(0, 0, 0);
+export const TRACK = 'track'; // the item track's "spot" (not a bone: it rides on the companion root)
 const NO_TURN = new THREE.Quaternion();
 const DEG = Math.PI / 180;
 
@@ -118,6 +119,7 @@ export class ItemRig {
   /** Per frame: show what `items` says, where it says. */
   sync(items) {
     for (const [spot, shown] of this.shown) {
+      if (spot === TRACK) continue; // the item track: syncTrack
       if (items[spot]?.id !== shown.id || !this.anchor(spot)) this._remove(spot);
     }
     for (const [spot, entry] of Object.entries(items)) {
@@ -137,6 +139,19 @@ export class ItemRig {
       shown.group.matrix.premultiply(this._m2.makeScale(1 / s.x, 1 / s.y, 1 / s.z));
       shown.group.matrixWorldNeedsUpdate = true;
     }
+  }
+
+  /**
+   * The item track's item (Animate → Item track): on the companion's root,
+   * where place says ({ p: figure units, q }, root space); none if id is null.
+   */
+  syncTrack(id, place, scale) {
+    let shown = this.shown.get(TRACK);
+    if (shown && shown.id !== id) { this._remove(TRACK); shown = null; }
+    if (!id || !place) return;
+    shown ??= this._add(TRACK, id, this.companion.root);
+    shown.group.matrix.compose(this._pos.copy(place.p).multiplyScalar(scale), place.q, this._k.setScalar(this.k));
+    shown.group.matrixWorldNeedsUpdate = true;
   }
 
   _add(spot, id, anchor) {
@@ -187,6 +202,7 @@ export class ItemRig {
     let best = null;
     const p = new THREE.Vector3();
     for (const spot of this.spots) {
+      if (spot === TRACK && !this.companion._trackEdit) continue; // a saved animation's item: only while making one
       const distance = this.handleWorld(spot, p).distanceTo(point);
       if (distance <= reach && (!best || distance < best.distance)) best = { spot, distance };
     }

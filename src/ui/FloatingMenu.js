@@ -35,6 +35,7 @@ export class FloatingMenu extends CanvasPanel {
     this.tab = 'poses';
     this.animBones = false; // Animate tab showing the Bones filter
     this.animItems = false; // Animate tab showing the items (for the whole animation)
+    this.animTrack = false; // Animate tab showing the item track (an item keyframed on its own)
     this.zone = null;
     this.posePage = 0;
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
@@ -170,14 +171,20 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'close') return this.close();
     if (kind === 'key') return this.keyboard && this._key(a);
     if (kind === 'tab') {
-      this.tab = a; this.animBones = this.animItems = false;
+      this.tab = a; this.animBones = this.animItems = this.animTrack = false;
       if (a !== 'animate' && this.actions.moveBones) this.actions.setMoveBones(false); // Move bones belongs to the Animate tab
+      if (a !== 'animate' && this.actions.trackLinking) this.actions.setTrackLinking(false);
       return this.redraw();
     }
     if (kind === 'movebones') { this.actions.setMoveBones(!this.actions.moveBones); return this.redraw(); }
-    if (kind === 'animbones') { this.animBones = a === 'open'; this.animItems = false; this._bonesAt = 0; return this.redraw(); }
+    if (kind === 'animbones') { this.animBones = a === 'open'; this.animItems = this.animTrack = false; this._bonesAt = 0; return this.redraw(); }
+    if (kind === 'animtrack') { this.animTrack = a === 'open'; this.animItems = this.animBones = false; return this.redraw(); }
+    if (kind === 'trackitem') { this.actions.setTrackItem(a === 'none' ? null : a); return this.redraw(); }
+    if (kind === 'tracklink') { this.actions.setTrackLinking(!this.actions.trackLinking); return this.redraw(); }
+    if (kind === 'trackunlink') { this.actions.clearTrackLinks(); return this.redraw(); }
+    if (kind === 'trackpage') { this.itemPage += +a; return this.redraw(); }
     if (kind === 'animitems') {
-      this.animItems = a === 'open'; this.animBones = false;
+      this.animItems = a === 'open'; this.animBones = this.animTrack = false;
       if (this.animItems && this.itemSpot === 'room') this.itemSpot = 'rHand';
       return this.redraw();
     }
@@ -245,7 +252,7 @@ export class FloatingMenu extends CanvasPanel {
       ctx.font = '600 22px system-ui, sans-serif';
       const undo = this.actions.undoStack?.length ?? 0;
       ctx.fillText(`X: undo${undo ? ` (${undo})` : ''} · Y: joints ${this.actions.jointsMode}`, 572, 52, W - 116 - 584);
-      ctx.fillText('L-trigger: anchor joint', 572, 84, W - 116 - 584);
+      ctx.fillText(this.actions.trackLinking ? 'Trigger: link / unlink joint' : 'L-trigger: anchor joint', 572, 84, W - 116 - 584);
     }
     this.button('close', '✕', W - 116, 26, 80, 70);
     TABS.forEach(([key, label], i) => this.button(`tab:${key}`, label, 40 + i * TAB_W, 110, TAB_W - 8, 72, { selected: this.tab === key, small: true }));
@@ -340,13 +347,17 @@ export class FloatingMenu extends CanvasPanel {
     // The Bones filter, without leaving the animation (Bones filter / ◀ Keyframes, top right).
     if (this.animBones) return this._bones(companion, true);
     if (this.animItems) return this._items(companion, true);
+    if (this.animTrack) return this._track(companion);
     const anim = this.actions.anim;
     const { ctx } = this;
-    this.button('animbones:open', 'Bones filter', W - 190, 188, 150, 50, { small: true });
+    // Top right, four across: Item track…, Move bones, Items…, Bones filter.
+    const bw = 124, bx = i => W - 40 - bw - i * (bw + 8);
+    this.button('animbones:open', 'Bones filter', bx(0), 188, bw, 50, { small: true });
     const held = Object.keys(companion.currentItems()).length;
-    this.button('animitems:open', `Items${held ? ` (${held})` : ''}…`, W - 352, 188, 150, 50, { small: true });
+    this.button('animitems:open', `Items${held ? ` (${held})` : ''}…`, bx(1), 188, bw, 50, { small: true });
     const movable = companion.movableBones?.().length ?? 0;
-    this.button('movebones', this.actions.moveBones ? 'Moving bones' : `Move bones${movable ? ` (${movable})` : ''}`, W - 514, 188, 150, 50, { small: true, selected: this.actions.moveBones });
+    this.button('movebones', this.actions.moveBones ? 'Moving bones' : `Move bones${movable ? ` (${movable})` : ''}`, bx(2), 188, bw, 50, { small: true, selected: this.actions.moveBones });
+    this.button('animtrack:open', anim.track ? 'Item track ●' : 'Item track…', bx(3), 188, bw, 50, { small: true, selected: !!anim.track });
     if (!anim.frames.length) {
       // Saved animations to change.
       const mine = companion.poseOrder.filter(key => companion.poses[key].custom && companion.poses[key].frames);
@@ -357,7 +368,7 @@ export class FloatingMenu extends CanvasPanel {
     }
     const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
     const moving = this.actions.moveBones ? (movable ? 'Move bones: grip an orange dot, slide it along its line. ' : 'Move bones: none unlocked (2D page → Rig… → Location). ') : '';
-    this._label(moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframes: ${anim.index + 1} picked (pick one to change its times, or to pose from it)` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, W - 570);
+    this._label(moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframe ${anim.index + 1} picked: pick one to retime / pose from it` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, bx(3) - 52);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
@@ -405,6 +416,59 @@ export class FloatingMenu extends CanvasPanel {
     this.button(anim.playing ? 'anim:stop' : 'anim:play', anim.playing ? '■ Stop' : '▶ Play', 302, by, 200, 72, { small: true, disabled: few, selected: anim.playing });
     this.button('anim:save', 'Save animation', 514, by, 270, 72, { small: true, disabled: few });
     this.button('anim:clear', 'Clear', 796, by, 188, 72, { small: true, disabled: !anim.frames.length });
+  }
+
+  /**
+   * Item track: pick the item that moves on its own (one already held comes
+   * off the hand, which stays linked), link / unlink joints, remove it.
+   */
+  _track(companion) {
+    const anim = this.actions.anim;
+    const library = ItemRig.library;
+    const track = anim.track;
+    this.button('animtrack:close', '◀ Keyframes', W - 236, 188, 196, 50, { small: true, selected: true });
+    this._label(track ? `Item track: ${library?.name(track.id) ?? track.id}. Grip its orange dot to move it, then Add keyframe / Update.` : 'Item track: an item you keyframe on its own; linked joints follow it. Pick the item:', 224, W - 300);
+    const gap = 10;
+    if (track) {
+      const links = this.actions.trackLinkNames();
+      this.button('tracklink', this.actions.trackLinking ? 'Linking: trigger on a dot' : 'Link joints', 40, 250, 380, 66, { small: true, selected: this.actions.trackLinking });
+      this.button('trackunlink', 'Unlink all', 432, 250, 200, 66, { small: true, disabled: !links.length });
+      this.button('trackitem:none', 'Remove track', 644, 250, W - 684, 66, { small: true });
+      this.ctx.fillStyle = links.length ? '#fb923c' : '#94a3b8';
+      this.ctx.font = '26px system-ui, sans-serif';
+      this.ctx.fillText(links.length ? `Linked: ${links.join(', ')}` : 'Nothing linked yet: Link joints, then the trigger on a joint dot.', 40, 352, W - 80);
+      this.ctx.fillStyle = '#64748b';
+      this.ctx.font = '22px system-ui, sans-serif';
+      [
+        'Linked joints keep where they were next to the item and follow it as far as they reach.',
+        'Anything not linked animates from the keyframes as usual. Hands, feet and head turn with it.',
+        'Grip a linked joint to move it: it stays linked from its new place. Picking a keyframe puts',
+        'the item back where that keyframe has it.'
+      ].forEach((line, i) => this.ctx.fillText(line, 40, 392 + i * 30, W - 80));
+      this._label('Change to another item (same path and links):', 538);
+    }
+    const items = library?.items ?? [];
+    const per = track ? 5 : ITEMS_PER_PAGE;
+    const pages = Math.max(1, Math.ceil(items.length / per));
+    this.itemPage = Math.min(Math.max(this.itemPage, 0), pages - 1);
+    const icols = 5;
+    const iw = (W - 80 - gap * (icols - 1)) / icols;
+    const y0 = track ? 556 : 250;
+    items.slice(this.itemPage * per, (this.itemPage + 1) * per).forEach((item, i) => {
+      this.button(`trackitem:${item.id}`, item.name, 40 + (i % icols) * (iw + gap), y0 + Math.floor(i / icols) * 70, iw, 60, { small: true, selected: track?.id === item.id });
+    });
+    if (pages > 1) {
+      this.button('trackpage:-1', '◀', W - 300, H - 84, 90, 56, { small: true });
+      this.ctx.fillStyle = '#cbd5e1';
+      this.ctx.font = '28px system-ui, sans-serif';
+      this.ctx.fillText(`${this.itemPage + 1}/${pages}`, W - 196, H - 46);
+      this.button('trackpage:1', '▶', W - 130, H - 84, 90, 56, { small: true });
+    }
+    if (!track) {
+      this.ctx.fillStyle = '#64748b';
+      this.ctx.font = '22px system-ui, sans-serif';
+      this.ctx.fillText('One the companion is holding comes off the hand where it is, and that hand stays linked to it.', 40, H - 120, W - 80);
+    }
   }
 
   /** Hand shapes, mouth, eyes, and the fine-joints switch (fingertips, chin, eyes by grip). */

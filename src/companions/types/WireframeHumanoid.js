@@ -97,6 +97,15 @@ export const ANCHORABLE = Object.keys(GRAB);
 /** Elbow / knee grab point (and the joint it swings) for each hand / foot. */
 const MID_OF = end => LIMBS[end]?.mid;
 const DEFAULT_ANCHORS = ['hips'];
+/**
+ * Item track (Animate → Item track): an item keyframed on its own, in the
+ * companion's space; linked joints follow it. Every body grab point but the
+ * hips can be linked. Hands, feet and the head also turn with the item.
+ */
+export const TRACK_LINKABLE = Object.keys(GRAB).filter(joint => joint !== 'hips');
+const TRACK_TURN = { lHand: 'lHand', rHand: 'rHand', lFoot: 'lFoot', rFoot: 'rFoot', head: 'head' };
+const TRACK_SOLVES = 3; // ghosts: solve passes (rigged models catch up between them)
+const round = (v, k) => Math.round(v * k) / k || 0;
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
 const hasLegs = joints => LEG_JOINTS.some(name => joints?.[name]);
 
@@ -170,6 +179,11 @@ export class WireframeHumanoid {
     this.items = {};          // spot -> { id, at, turn }: items held or worn (see ItemRig)
     this._itemsByHand = false; // items changed by hand since the pose started (beats an animation's keyframes)
     this.itemRig = new ItemRig(this);
+    this._trackEdit = null;   // item track being made (Interaction's anim.track): { id, links }
+    this._trackHeld = null;   // where the track item was put by hand: { p, q } (root space, figure units)
+    this._trackLast = null;   // last place shown (kept when a pose without one is taken mid-edit)
+    this._trackM = new THREE.Matrix4();
+    this._trackPlace = { p: new THREE.Vector3(), q: new THREE.Quaternion() };
 
     this.poseKey = null;
     this.setPose(options.pose ?? this.manifest.defaultPose ?? this.poseOrder[0], true);
@@ -289,6 +303,7 @@ export class WireframeHumanoid {
     this._drags.clear();
     this._pins.clear();
     this._forced.clear();
+    this._trackHeld = null;
     this._preview = null;
     this.poseKey = key;
     this._poseStart = this._clock;
@@ -324,12 +339,32 @@ export class WireframeHumanoid {
     this._offset.fromArray(pose.offset ?? [0, 0, 0]);
     this._writeJoints();
     this._afterSample();
+    // The keyframe's item track: linked joints follow the item where that keyframe has it.
+    const trackHeld = this._trackHeld;
+    this._trackHeld = null;
+    let track = null;
+    if (pose.track?.links && pose.item) {
+      track = this.trackPlace();
+      for (let i = 0; i < TRACK_SOLVES; i++) { this._solveTrack(true); this._afterSample(); }
+    }
     this.root.updateWorldMatrix(true, true);
     const points = {};
     for (const joint of GRAB_JOINTS) points[joint] = this.root.worldToLocal(this.grabJointWorld(joint, new THREE.Vector3()));
     // Not enumerable keys of a joint: which way head / hands / feet point, and the model's other bones.
     points.pointers = this._samplePointers();
     points.bones = this._sampleBones();
+    if (track) {
+      // The item: a pointer along its +Y (the thumb side of a hand holding it) with a stub out of the palm side.
+      const k = this.scale;
+      const from = track.p.clone().multiplyScalar(k);
+      points.pointers.push({
+        key: 'item',
+        from,
+        to: from.clone().addScaledVector(new THREE.Vector3(0, 1, 0).applyQuaternion(track.q), 0.09 * k),
+        palm: from.clone().addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(track.q), 0.045 * k)
+      });
+    }
+    this._trackHeld = trackHeld;
     this._preview = saved.preview;
     for (const name in saved.current) this._current[name].copy(saved.current[name]);
     this._hipsY = saved.hipsY;
@@ -393,6 +428,7 @@ export class WireframeHumanoid {
     this._drags.clear();
     this._pins.clear();
     this._forced.clear();
+    this._trackHeld = null;
     this._poseStart = this._clock;
   }
 
@@ -589,7 +625,7 @@ export class WireframeHumanoid {
     if (!limits) return q;
     const { q: limited, over } = limitRotation(q, limits);
     if (!over) return q;
-    if (over > BREAK) { this._forced.add(name); this._limitHits.set(name, -1); return q; }
+    if (over > BREAK && !this._noBreak) { this._forced.add(name); this._limitHits.set(name, -1); return q; }
     this._limitHits.set(name, Math.max(over, this._limitHits.get(name) ?? 0));
     return limited;
   }
@@ -708,6 +744,12 @@ export class WireframeHumanoid {
       const grip = items[spot]?.id && ItemRig.library?.grip(items[spot].id);
       if (!grip) continue;
       for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
+    }
+    // A hand linked to the item track closes round that item.
+    const track = this.track;
+    for (const spot of ['lHand', 'rHand']) {
+      const grip = track?.links?.[spot] && ItemRig.library?.grip(track.id);
+      if (grip) for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
     }
     return Object.assign(values, this._heldFine);
   }
@@ -1058,11 +1100,12 @@ export class WireframeHumanoid {
   snapshot() {
     const state = this.serialize();
     delete state.style;
-    return { state, preview: this._preview, itemsByHand: this._itemsByHand };
+    const held = this._trackHeld && { p: this._trackHeld.p.clone(), q: this._trackHeld.q.clone() };
+    return { state, preview: this._preview, itemsByHand: this._itemsByHand, trackHeld: held };
   }
 
   /** Put back a snapshot() (and its pose, if a drop changed it, e.g. sat down on a seat). */
-  restoreSnapshot({ state, preview, itemsByHand }) {
+  restoreSnapshot({ state, preview, itemsByHand, trackHeld }) {
     if (preview !== this._preview) this.previewPose(preview);
     else if (!preview && state.pose !== this.poseKey) this.setPose(state.pose, true);
     this._drags.clear();
@@ -1073,6 +1116,7 @@ export class WireframeHumanoid {
     this.setFreeJoints(state.limitsFree);
     this.root.position.fromArray(state.position);
     this.root.rotation.y = state.yaw;
+    this._trackHeld = trackHeld ? { p: trackHeld.p.clone(), q: trackHeld.q.clone() } : null;
     return true;
   }
 
@@ -1256,13 +1300,15 @@ export class WireframeHumanoid {
     this._offset.lerp(this._targetOffset(), blend);
     this._writeJoints();
     if (this._drags.size) this._solveDrags();
+    this._solveTrack();
     this._applyBlink(this._blinkAmount(delta));
     if (this._torso) this._torso.scale.z = 0.75 * this.build * (1 + 0.06 * this.breathAmount);
     // A head placed by hand stays put instead of following you.
-    if (viewerPosition && this.lookAtUser && !this._held.neck) this._lookAt(viewerPosition, delta);
+    if (viewerPosition && this.lookAtUser && !this._held.neck && !this.track?.links?.head) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
     this._updateAccessories(this._clock);
     this.itemRig.sync(this.currentItems());
+    this._syncTrackItem();
     if (this.selected) {
       const pulse = 0.55 + 0.45 * Math.sin(this._clock * 5);
       this.lineMaterial.color.copy(this.color).lerp(this.highlightColor, pulse * 0.6);
@@ -1429,6 +1475,149 @@ export class WireframeHumanoid {
     }
     for (const [zone, color] of Object.entries(style?.outfit ?? {})) this.setOutfitColor(zone, color);
     for (const [id, worn] of Object.entries(style?.garments ?? {})) this.setGarment(id, worn);
+  }
+
+  // ----------------------------------------------------------- item track --
+  /**
+   * The item track in force: the one being made in the Animate tab (set by
+   * Interaction), else the pose's own. { id, links: { joint: { p, q } } }:
+   * each linked joint's place (and turn, for hands / feet / head) in the
+   * item's frame, figure units.
+   */
+  get track() { return this._trackEdit ?? this.pose?.track ?? null; }
+  static canLink(joint) { return TRACK_LINKABLE.includes(joint); }
+
+  /** Animate → Item track: the track being made (null: none; the pose's own plays). */
+  setTrackEdit(track) {
+    this._trackEdit = track ?? null;
+    if (!track) { this._trackHeld = null; this._trackLast = null; }
+  }
+
+  /**
+   * Where the track item is now: { p (root space, figure units), q } —
+   * put there by hand, else the pose's (blended between keyframes), else
+   * where it last was. Null with no place at all.
+   */
+  trackPlace() {
+    if (this._trackHeld) return this._trackHeld;
+    const pose = this.pose ?? {};
+    const out = this._trackPlace;
+    if (pose.frames?.length) {
+      const { a, b, t } = this._frameBlend(pose, this._clock);
+      const pa = a.item ?? b.item, pb = b.item ?? a.item;
+      if (pa) {
+        out.p.fromArray(pa.p).lerp(this._tmp.fromArray(pb.p), t);
+        out.q.fromArray(pa.q).slerp(new THREE.Quaternion().fromArray(pb.q), t);
+        return out;
+      }
+    } else if (pose.item) {
+      out.p.fromArray(pose.item.p);
+      out.q.fromArray(pose.item.q);
+      return out;
+    }
+    return this._trackLast;
+  }
+
+  /** The track item's frame in the world (metres, no scale). */
+  _trackWorld(place, target = new THREE.Matrix4()) {
+    this.root.updateWorldMatrix(true, false);
+    return target.compose(this._tmpB.copy(place.p).multiplyScalar(this.scale), place.q, new THREE.Vector3(1, 1, 1)).premultiply(this.root.matrixWorld);
+  }
+
+  /** Put the track item where a world matrix says (gripped by hand): kept until a keyframe is picked. */
+  setTrackWorld(world) {
+    this.root.updateWorldMatrix(true, false);
+    const local = this.root.matrixWorld.clone().invert().multiply(world);
+    const p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
+    local.decompose(p, q, s);
+    this._trackHeld = { p: p.divideScalar(this.scale), q };
+  }
+
+  /** The track item's place now, to save in a keyframe ({ p: [x, y, z], q: [x, y, z, w] }), or null. */
+  captureTrackPlace() {
+    const place = this.trackPlace();
+    if (!place) return null;
+    return { p: place.p.toArray().map(v => round(v, 1e4)), q: place.q.toArray().map(v => round(v, 1e5)) };
+  }
+
+  /** Where a joint is now, in the track item's frame: a link ({ p, q? }), or null. */
+  trackLinkFor(joint) {
+    const place = this.trackPlace();
+    if (!place || !TRACK_LINKABLE.includes(joint)) return null;
+    const world = this._trackWorld(place, new THREE.Matrix4());
+    const p = this.grabJointWorld(joint, new THREE.Vector3()).applyMatrix4(world.clone().invert()).divideScalar(this.scale);
+    const link = { p: p.toArray().map(v => round(v, 1e4)) };
+    const turn = TRACK_TURN[joint];
+    if (turn) {
+      const itemQ = new THREE.Quaternion().setFromRotationMatrix(world);
+      const q = itemQ.invert().multiply(this._jointWorldQuaternion(turn));
+      link.q = q.toArray().map(v => round(v, 1e5));
+    }
+    return link;
+  }
+
+  /**
+   * Linked joints follow the track item (after drags; a joint being dragged is
+   * left to the hand). Like anchors: hands / feet by IK (elbow / knee keep
+   * their bend), elbows / knees by turning the upper arm / thigh, head and
+   * chest by bending the neck / spine. Joint limits hold, without breaking
+   * through. Nothing sticks: the pose's own angles come back each frame.
+   */
+  _solveTrack(ghost = false) {
+    const links = this.track?.links;
+    if (!links || this.hidden) return;
+    const names = Object.keys(links);
+    if (!names.length) return;
+    const place = this.trackPlace();
+    if (!place) return;
+    const world = this._trackWorld(place, this._trackM);
+    const itemQ = new THREE.Quaternion().setFromRotationMatrix(world);
+    const at = joint => {
+      const link = links[joint];
+      if (!link || (!ghost && this._drags.has(joint))) return null;
+      return {
+        point: new THREE.Vector3().fromArray(link.p).multiplyScalar(this.scale).applyMatrix4(world),
+        quaternion: link.q ? itemQ.clone().multiply(new THREE.Quaternion().fromArray(link.q)) : null
+      };
+    };
+    const keep = this._held, hits = this._limitHits;
+    this._held = { ...keep };
+    this._limitHits = new Map();
+    this._noBreak = true;
+    try {
+      const chest = at('chest');
+      if (chest) this._swingNow('spine', 'chest', chest.point);
+      const head = at('head');
+      if (head) {
+        this._swingNow('neck', 'head', head.point);
+        this._holdWorld('head', head.quaternion);
+      }
+      for (const end of Object.keys(LIMBS)) {
+        const mid = MID_OF(end);
+        const e = at(end), m = at(mid);
+        if (e && m) this._hingeTo(end, m.point, e.point);
+        else if (m) this._swingNow(LIMBS[end].root, mid, m.point);
+        else if (e) this._solveLimb(end, e.point, this._currentPole(end));
+        if (e?.quaternion) this._holdWorld(end, e.quaternion);
+      }
+    } finally {
+      this._noBreak = false;
+      this._held = keep;
+      this._limitHits = hits;
+    }
+    this._writeJoints();
+  }
+
+  /** Show the track item where it is (none without a track). */
+  _syncTrackItem() {
+    const track = this.track;
+    const place = track ? this.trackPlace() : null;
+    if (place && place !== this._trackLast) {
+      this._trackLast ??= { p: new THREE.Vector3(), q: new THREE.Quaternion() };
+      this._trackLast.p.copy(place.p);
+      this._trackLast.q.copy(place.q);
+    }
+    this.itemRig.syncTrack(place ? track.id : null, place, this.scale);
   }
 
   // ---------------------------------------------------------------- items --

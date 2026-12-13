@@ -750,6 +750,30 @@ it, keyframes blend between moves, X undoes. Leaving the Animate tab (or
 pressing it again) goes back to the usual joints. Poses with moved bones are
 kept for that character only.
 
+**Item track…** (top of the Animate tab): keyframe an item on its own and
+let joints follow it, instead of moving the hand and letting the item ride
+along.
+
+1. Pick the item. One the companion is already holding comes off its spot
+   where it is, and the hand that held it is linked to it; any other item
+   appears in front of the chest.
+2. **Link joints**, then point at a joint dot (yellow) and pull the trigger to
+   link it (again: unlink). Hands, feet, elbows, knees, head and chest can be
+   linked (not the hips yet). Each keeps where it is next to the item, and
+   hands, feet and the head also turn with it. An orange line shows each link.
+3. Grip the item's orange dot and move it: linked joints follow as far as
+   they reach (joint limits hold). **Add keyframe** / **Update** keeps where
+   the item is; picking a keyframe puts it back there. Grip a linked joint to
+   move it: it stays linked from its new place.
+
+Everything not linked animates from the keyframes as usual. While playing,
+the item slides between keyframes with the same easing as the joints, and
+the linked joints reach for it every frame. Ghosts show the item (a pointer)
+at the keyframes before and after. **Remove track** takes it away; picking
+another item swaps it and keeps the path and links. The track is saved with
+the animation (Edit ▶ brings it back). For now only the limb bends to reach;
+bending the spine / body up to an anchor comes next.
+
 Joint dots keep the same size to your eye however close you get (they are
 sized for about 1 m away), in the headset and in the Rig view when you zoom.
 
