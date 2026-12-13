@@ -227,8 +227,8 @@ ui.soundFile.addEventListener('change', async () => {
     await sounds.attach(key, file);
     report(`"${customPoses.poses[key].label}" will play "${file.name}".`);
   } catch (error) {
-    console.error(error);
-    report(`Couldn't keep that sound: ${error.message}`);
+    if (error.message.startsWith('"')) console.warn(error.message); else console.error(error); // a refused file isn't a bug
+    report(error.message.startsWith('"') ? error.message : `Couldn't keep that sound: ${error.message}`);
   }
 });
 document.addEventListener('pointerdown', () => sounds.resume(), { once: true });

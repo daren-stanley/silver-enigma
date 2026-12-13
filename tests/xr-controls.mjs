@@ -1259,13 +1259,15 @@ try {
       const gm = await gripAt(mvInfo.point);
       await step('Move bones: grip the ponytail dot, pull it sideways and forward', async () => {
         await button('right', 'squeeze', 1); await wait(250);
-        await moveTo(gm.map((v, i) => v + [0.05, 0, 0.03][i])); // world +Z ≈ the companion's front or back, +X sideways
+        // 30 mm along the bone's own back / front line, plus 4 cm across it (should be ignored).
+        const line = await page.evaluate(() => { const f = window.mrHouse.companions.selected.moveFrame('J_Sec_Hair2_01'); const u = f.axes.z.unit.clone().normalize(); return [u.toArray(), u.clone().cross(new u.constructor(0, 1, 0)).normalize().toArray()]; });
+        await moveTo(gm.map((v, i) => v + line[0][i] * 0.03 + line[1][i] * 0.04));
         await wait(300);
         await button('right', 'squeeze', 0); await wait(300);
       }, async s => {
         assert.match(s.status, /J_Sec_Hair2_01 stays there/);
         const mm = await page.evaluate(() => window.mrHouse.companions.selected.moveValues().J_Sec_Hair2_01);
-        assert.ok(mm && mm[0] === 0 && mm[1] === 0 && Math.abs(mm[2]) > 5 && mm[2] >= -20 && mm[2] <= 40, `moved along back / front only, in range (${mm})`);
+        assert.ok(mm && mm[0] === 0 && mm[1] === 0 && mm[2] > 5 && mm[2] <= 40, `moved forward along back / front only, in range (${mm})`);
         const pose = await page.evaluate(() => window.mrHouse.companions.selected.capturePose());
         assert.ok(pose.move?.J_Sec_Hair2_01, 'captured in the pose / keyframe');
       });
@@ -1415,6 +1417,23 @@ try {
     await (await chooser).setFiles({ name: 'beep.wav', mimeType: 'audio/wav', buffer: wav });
     await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].sound === 'beep.wav', animKey);
     assert.ok(await page.locator('#my-poses .sound-name').count(), 'sound shown');
+    // .mp3 works too (the picker lists every file); a file that isn't sound is refused and the old one kept.
+    {
+      assert.equal(await page.getAttribute('#sound-file', 'accept'), null, 'sound picker lists every file (no audio/* filter)');
+      const mp3 = Buffer.from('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', 'base64');
+      let pick = page.waitForEvent('filechooser');
+      await page.click(`#my-poses .my-pose[data-key="${animKey}"] .pose-sound`);
+      await (await pick).setFiles({ name: 'beep.mp3', mimeType: 'audio/mpeg', buffer: mp3 });
+      await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].sound === 'beep.mp3', animKey);
+      assert.ok(await page.evaluate(async k => (await window.mrHouse.sounds._buffer(k)).duration > 0.2, animKey), '.mp3 decoded');
+      pick = page.waitForEvent('filechooser');
+      await page.click(`#my-poses .my-pose[data-key="${animKey}"] .pose-sound`);
+      await (await pick).setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a sound') });
+      await page.waitForFunction(() => /isn't a sound/.test(document.querySelector('#status')?.textContent ?? window.mrHouse.hud?.message ?? ''), null, { timeout: 5000 }).catch(() => {});
+      assert.match(await page.evaluate(() => document.querySelector('#status')?.textContent ?? ''), /notes\.txt" isn't a sound/, 'a non-sound file is refused with a message');
+      assert.equal(await page.evaluate(k => window.mrHouse.customPoses.poses[k].sound, animKey), 'beep.mp3', 'the pose keeps its sound');
+      console.log('  ✓ pose sounds: .mp3 accepted (every file listed), a non-sound file refused');
+    }
     // Short loop so the test is quick: 0.5 + 0.5 s.
     await page.evaluate(k => {
       const { customPoses, interaction } = window.mrHouse;

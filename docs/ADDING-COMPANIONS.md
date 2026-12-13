@@ -769,7 +769,9 @@ pick a sound already on the headset (any pose's), or **No sound**.
 **On the page** (Exit MR): the **My poses, animations & sounds** section of the side panel
 (under Add a new character; it opens by itself once you have saved something)
 lists everything you saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
-audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). A still pose plays it once
+audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). The file picker lists every
+file (so .mp3s in Downloads aren't hidden); a file that isn't a sound the
+browser can play is refused with a message. A still pose plays it once
 when a companion takes the pose; an animation plays it each time it loops back
 to keyframe 1. The sound comes from the companion's head. **✕♪** removes it.
 Sound files stay in this browser on this device (IndexedDB), like My models.
