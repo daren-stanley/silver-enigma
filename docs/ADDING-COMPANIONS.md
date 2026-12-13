@@ -758,9 +758,12 @@ along.
    where it is, and the hand that held it is linked to it; any other item
    appears in front of the chest.
 2. **Link joints**, then point at a joint dot (yellow) and pull the trigger to
-   link it (again: unlink). Hands, feet, elbows, knees, head and chest can be
-   linked (not the hips yet). Each keeps where it is next to the item, and
-   hands, feet and the head also turn with it. An orange line shows each link.
+   link it (again: unlink). Hands, feet, elbows, knees, head, chest and hips
+   can be linked; on a rigged model also fingertips, mouth, eyes (Joints:
+   Fine) and hair / other bones (Joints: All). Each keeps where it is next to
+   the item, and hands, feet, head and hips also turn with it. Linked hips
+   carry the whole body (sit on a swing, ride a board). An orange line shows
+   each link.
 3. Grip the item's orange dot and move it: linked joints follow as far as
    they reach (joint limits hold). **Add keyframe** / **Update** keeps where
    the item is; picking a keyframe puts it back there. Grip a linked joint to
@@ -771,8 +774,16 @@ the item slides between keyframes with the same easing as the joints, and
 the linked joints reach for it every frame. Ghosts show the item (a pointer)
 at the keyframes before and after. **Remove track** takes it away; picking
 another item swaps it and keeps the path and links. The track is saved with
-the animation (Edit ▶ brings it back). For now only the limb bends to reach;
-bending the spine / body up to an anchor comes next.
+the animation (Edit ▶ brings it back).
+
+**Anchors bound the chain.** A linked hand the arm can't reach bends the
+spine towards the item (unless the chest is anchored); if it still can't
+reach and the hips aren't anchored, the whole body follows, while anchored
+hands / feet / head / chest stay where the keyframes have them (e.g. anchor a
+foot and free the hips: reaching for the item leans and steps the body over
+that planted foot). Anchor with Link joints off: the left trigger on a dot.
+The anchors in force are listed in the Item track panel and saved with the
+animation; Edit ▶ puts them back.
 
 Joint dots keep the same size to your eye however close you get (they are
 sized for about 1 m away), in the headset and in the Rig view when you zoom.
