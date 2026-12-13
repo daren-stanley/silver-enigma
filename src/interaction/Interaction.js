@@ -732,7 +732,16 @@ export class Interaction {
 
   // ---------------------------------------------------------------- items --
   /** Items tab: put an item (id) at a spot of the selected companion, or empty it (null). */
-  setItem(spot, id) {
+/** Colour of an item (every copy of it, held or in the room); null = its own colour. */
+  setItemColor(id, color) {
+    const library = ItemRig.library;
+    if (!library?.get(id)) return;
+    library.setColor(id, color);
+    this._redrawMenu();
+    this.report(color ? `${library.name(id)}: new colour (every ${library.name(id).toLowerCase()} in the room).` : `${library.name(id)}: its own colour again.`);
+  }
+
+    setItem(spot, id) {
     const companion = this.companions.selected;
     if (!companion) return this.report('Select a companion first.');
     if (id && !companion.itemRig.has(spot)) return this.report(`${companion.name} has no ${spotLabel(spot)} to put it on.`);

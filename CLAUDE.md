@@ -303,6 +303,10 @@ For a work session (feedback → change → test → PR → deploy) use the
   `_drawArcs` (`userData.moveAxis`), dots × `_viewScale` (distance / framing distance). All in test:xr. Not headset-tested.
 - v0.10.1: pose sounds take .mp3 too: `#sound-file` has no `accept` (Quest/Android's audio/* media picker hid .mp3s); `PoseSounds.attach`
   decodes first and throws a friendly error for non-sound files (pose keeps its old sound). In test:xr (.mp3 + .txt).
+- v0.10.2 item colours: per item id (not per copy), `ItemLibrary(storage)` `colors` (storage `itemColors`), `color/setColor`; built-ins
+  tag their main material `userData.paint` (repainted), uploads tinted (color × base, texture kept); `instance()` clones materials per
+  copy and tracks copies (`_live`) so a change repaints held + room copies. Items tab: `ITEM_SWATCHES` row (`itemcolor:<id>:<i|own>`)
+  at y 626 when the spot holds something; `interaction.setItemColor`. In test:xr.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

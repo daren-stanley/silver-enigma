@@ -797,6 +797,13 @@ head, neck, chest, back, hip, wrists, feet) → pick the item (**Empty** takes
 it away). A hand closes round what it holds; you can still change the
 fingers (Hands tab, fine joints).
 
+**Colour:** with an item at the picked spot, a row of colour swatches shows
+under the shelf; **Own** puts its own colours back. Built-in items repaint
+their main part (phone case, mug, cup sleeve, book cover, umbrella canopy);
+your own items are tinted, keeping their texture. The colour belongs to the
+item, so every copy of it (on any companion, or in the room) changes
+together. Kept on this headset.
+
 - **Grip an item** by the **orange dot** in its middle to nudge it (move and
   turn it). Only the dot counts, and a joint nearer the controller wins, so
   items don't get in the way when you pose.

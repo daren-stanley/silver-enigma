@@ -28,10 +28,15 @@ export const GRIPS = {
 };
 
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, ...extra });
+/** A built-in item's main material: the part a colour swatch repaints (phone case, mug, cup sleeve, book cover, canopy). */
+const paint = (color, extra = {}) => { const m = mat(color, extra); m.userData.paint = true; return m; };
+
+/** Item colour swatches (Items tab). Built-ins repaint their main part; your own items are tinted (texture kept). */
+export const ITEM_SWATCHES = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#f8fafc', '#1f2937'];
 
 function phone() {
   const g = new THREE.Group();
-  const body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.15, 0.008), mat('#1f2937', { roughness: 0.3 }));
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.072, 0.15, 0.008), paint('#1f2937', { roughness: 0.3 }));
   const screen = new THREE.Mesh(new THREE.PlaneGeometry(0.064, 0.138), mat('#0b1020', { emissive: '#2563eb', emissiveIntensity: 0.35, roughness: 0.15 }));
   screen.position.z = 0.0041;
   g.add(body, screen);
@@ -41,7 +46,7 @@ function phone() {
 
 function mug() {
   const g = new THREE.Group();
-  const white = mat('#f1f5f9');
+  const white = paint('#f1f5f9');
   const body = new THREE.Mesh(new THREE.CylinderGeometry(0.042, 0.04, 0.095, 24, 1, true), white);
   body.material.side = THREE.DoubleSide;
   const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.04, 24), white);
@@ -64,7 +69,7 @@ function mug() {
 function cup() {
   const g = new THREE.Group();
   const paper = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.034, 0.11, 24), mat('#f5f0e6'));
-  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.0445, 0.0395, 0.045, 24, 1, true), mat('#a16207'));
+  const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.0445, 0.0395, 0.045, 24, 1, true), paint('#a16207'));
   const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.047, 0.047, 0.012, 24), mat('#e5e7eb'));
   lid.position.y = 0.06;
   g.add(paper, sleeve, lid);
@@ -73,7 +78,7 @@ function cup() {
 }
 
 function book() {
-  const cover = mat('#7c2d12');
+  const cover = paint('#7c2d12');
   const pages = mat('#fefce8');
   // Faces: +X, -X, +Y, -Y, +Z, -Z.
   const b = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.22, 0.03), [pages, pages, pages, pages, cover, cover]);
@@ -91,7 +96,7 @@ function umbrella() {
   const grip = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 0.12, 12), mat('#78350f'));
   const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.78, 8), mat('#9ca3af', { metalness: 0.6 }));
   shaft.position.y = 0.43;
-  const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.2, 8, 1, true), mat('#dc2626', { side: THREE.DoubleSide }));
+  const canopy = new THREE.Mesh(new THREE.ConeGeometry(0.5, 0.2, 8, 1, true), paint('#dc2626', { side: THREE.DoubleSide }));
   canopy.position.y = 0.72;
   const tip = new THREE.Mesh(new THREE.ConeGeometry(0.008, 0.05, 6), black);
   tip.position.y = 0.845;
@@ -130,10 +135,42 @@ function normalise(model) {
 }
 
 export class ItemLibrary {
-  constructor() {
+  constructor(storage = null) {
     this.items = BUILT_IN_ITEMS.map(item => ({ ...item, builtIn: true }));
     this._templates = new Map(); // id -> Promise<Object3D>
     this.errors = [];
+    this.storage = storage;
+    this.colors = storage?.get('itemColors') ?? {}; // item id -> '#rrggbb': every copy of that item shows it
+    this._live = new Map(); // item id -> Set of shown copies (recoloured when the colour changes)
+  }
+
+  /** The colour picked for an item (null = its own). */
+  color(id) { return this.colors[id] ?? null; }
+
+  /** Pick an item's colour (null = back to its own). Every copy, held or in the room, changes at once. */
+  setColor(id, color) {
+    if (color) this.colors[id] = color; else delete this.colors[id];
+    this.storage?.set('itemColors', this.colors);
+    for (const object of this._live.get(id) ?? []) {
+      if (!isShown(object)) this._live.get(id).delete(object);
+      else this._paint(object, id);
+    }
+  }
+
+  /** Built-ins: their main part takes the colour. Your own items: every material is tinted, textures kept. */
+  _paint(object, id) {
+    const color = this.color(id);
+    const builtIn = !!this.get(id)?.builtIn;
+    object.traverse(node => {
+      if (!node.isMesh) return;
+      for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
+        if (!material?.color) continue;
+        material.userData.base ??= material.color.getHex();
+        if (builtIn && !material.userData.paint) continue;
+        material.color.setHex(material.userData.base);
+        if (color) builtIn ? material.color.set(color) : material.color.multiply(new THREE.Color(color));
+      }
+    });
   }
 
   async load() {
@@ -193,6 +230,7 @@ export class ItemLibrary {
     if (!item || item.builtIn) return;
     this.items = this.items.filter(i => i !== item);
     this._templates.delete(id);
+    if (this.colors[id]) { delete this.colors[id]; this.storage?.set('itemColors', this.colors); }
     if (ItemStore.available) await ItemStore.remove(id);
   }
 
@@ -215,7 +253,22 @@ export class ItemLibrary {
     if (!template) return null;
     const object = cloneSkinned(template);
     object.name = `item:${id}`;
-    object.traverse(node => { if (node.isMesh) node.frustumCulled = false; });
+    object.traverse(node => {
+      if (!node.isMesh) return;
+      node.frustumCulled = false;
+      // Own materials per copy, so a colour change never touches the template.
+      node.material = Array.isArray(node.material) ? node.material.map(m => m.clone()) : node.material.clone();
+    });
+    if (!this._live.has(id)) this._live.set(id, new Set());
+    this._live.get(id).add(object);
+    this._paint(object, id);
     return object;
   }
+}
+
+/** Still in a scene (a removed item copy can be forgotten). */
+function isShown(object) {
+  let node = object;
+  while (node.parent) node = node.parent;
+  return node.isScene === true;
 }

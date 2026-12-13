@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { CanvasPanel } from './CanvasPanel.js';
 import { HAND_SHAPES } from '../companions/types/fineBones.js';
 import { ItemRig, MENU_SPOTS, SPOTS, spotLabel } from '../items/ItemRig.js';
+import { ITEM_SWATCHES } from '../items/ItemLibrary.js';
 
 const TABS = [['room', 'Room'], ['poses', 'Poses'], ['animate', 'Animate'], ['hands', 'Hands'], ['bones', 'Bones'], ['items', 'Items'], ['accessories', 'Extras'], ['outfit', 'Outfit'], ['clothes', 'Clothes']];
 const POSES_PER_PAGE = 16;
@@ -199,6 +200,7 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'item' && this.itemSpot === 'room') { if (a === 'none') this.actions.clearRoomItems(); else this.actions.addRoomItem(a); }
     else if (kind === 'item') this.actions.setItem(this.itemSpot, a === 'none' ? null : a);
     if (kind === 'itempage') this.itemPage += +a;
+    if (kind === 'itemcolor') this.actions.setItemColor(a, b === 'own' ? null : ITEM_SWATCHES[+b]);
     if (kind === 'itemsclear') this.actions.clearItems();
     if (kind === 'shape') this.actions.handShape(this.handSide, a);
     if (kind === 'mouth') this.actions.setFine('mouth', [+a], +a ? `mouth ${+a < 1 ? 'a little ' : ''}open` : 'mouth closed');
@@ -458,6 +460,12 @@ export class FloatingMenu extends CanvasPanel {
       this.ctx.font = '28px system-ui, sans-serif';
       this.ctx.fillText(`${this.itemPage + 1}/${pages}`, W - 196, 662);
       this.button('itempage:1', '▶', W - 130, 624, 90, 56, { small: true });
+    }
+    // Colour of the item at this spot (every copy of that item): swatches, then "Own".
+    if (now?.id) {
+      const picked = library?.color(now.id);
+      ITEM_SWATCHES.forEach((color, i) => this.button(`itemcolor:${now.id}:${i}`, '', 40 + i * 60, 626, 52, 52, { swatch: color, selected: sameColor(color, picked) }));
+      this.button(`itemcolor:${now.id}:own`, 'Own', 640, 626, 74, 52, { small: true, selected: !picked });
     }
     const others = Object.keys(held).filter(spot => !MENU_SPOTS.includes(spot));
     const y = H - 84;
