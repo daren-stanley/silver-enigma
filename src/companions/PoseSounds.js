@@ -40,14 +40,23 @@ export class PoseSounds {
 
   has(key) { return this.files.has(key); }
 
+  /**
+   * Give a pose a sound file (.mp3, .wav, .ogg, .m4a… anything this browser can decode). The file is decoded
+   * first: one that isn't sound, or can't be played here, is refused (throws) and the pose keeps its old sound.
+   */
   async attach(key, file) {
     if (!this.poses.has(key) || !file) return;
+    let buffer;
+    try {
+      buffer = await this._context().decodeAudioData(await file.arrayBuffer());
+    } catch {
+      throw new Error(`"${file.name}" isn't a sound this browser can play. Use an .mp3, .wav, .ogg or .m4a file.`);
+    }
     this.files.set(key, file);
-    this.buffers.delete(key);
+    this.buffers.set(key, Promise.resolve(buffer));
     this.poses.setSound(key, file.name);
     if (SoundStore.available) await SoundStore.put({ id: key, name: file.name, file });
     this.resume();
-    this._buffer(key)?.catch(() => {}); // decode now, so a bad file shows up straight away
   }
 
   async detach(key) {

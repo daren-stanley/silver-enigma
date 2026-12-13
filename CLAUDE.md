@@ -301,6 +301,8 @@ For a work session (feedback → change → test → PR → deploy) use the
   (axis colours) + mm tag; grab `{ move }` (MOVE_REACH 5 cm or ray). `_scaleToView()` multiplies every dot / halo / link end by
   distance to the viewer / VIEW_REF 1 m. RigView: `_moveBlock` (🔒/🔓 per axis `#rig-move-<axis>`, sliders `data-move`), move lines in
   `_drawArcs` (`userData.moveAxis`), dots × `_viewScale` (distance / framing distance). All in test:xr. Not headset-tested.
+- v0.10.1: pose sounds take .mp3 too: `#sound-file` has no `accept` (Quest/Android's audio/* media picker hid .mp3s); `PoseSounds.attach`
+  decodes first and throws a friendly error for non-sound files (pose keeps its old sound). In test:xr (.mp3 + .txt).
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
