@@ -313,6 +313,18 @@ For a work session (feedback → change → test → PR → deploy) use the
   elbow check waits 1.5 s for the pose blend, sound pick waits for the decode). In test:xr.
 - v0.10.4: keyframe Move in / Hold buttons step a fixed 0.1 s (`anim:blend|hold:±1` = steps; whole tenths, an old off-grid value goes
   to the next tenth that way; blend ≥ 0.1, hold ≥ 0; shown with one decimal). In test:xr.
+- v0.11.0 item track (update 1 of 2): Animate tab **Item track…** (`menu.animTrack`, `animtrack:open/close`, `trackitem:<id>|none`,
+  `tracklink`, `trackunlink`). `Interaction.anim.track` = { id, links: {joint: {p, q?}} } (link = joint place / world turn in the item's
+  frame, figure units; q for hands / feet / head, `TRACK_TURN`); keyframes `item` {p: root space figure units, q}. `setTrackItem` (a held
+  item comes off its spot, holding hand auto-linked; frames without `item` get the current place), `setTrackLinking` (trigger on a
+  `_highlighted()` dot → `toggleTrackLink`; `TRACK_LINKABLE` = GRAB minus hips), `clearTrackLinks`, `_relink` after a linked joint drag,
+  `_endTrack` on save / clear, `_drawTrackLinks` (`trackLinkLines`). Companion: `setTrackEdit` (`_trackEdit` beats `pose.track`),
+  `trackPlace()` (`_trackHeld` by hand → frames blended → `_trackLast`), `setTrackWorld`, `captureTrackPlace`, `trackLinkFor`,
+  `_solveTrack` after `_solveDrags` (pin-style IK/swings, `_held` swapped so nothing sticks, `_noBreak` = limits never break through),
+  head link stops look-at, linked hands take the item's grip; `sampleJoints` solves it for ghosts + `item` pointer. ItemRig
+  `syncTrack` (spot `TRACK` on the root; `itemNear` only while `_trackEdit`). Grab `{ track: true, spot: TRACK }`. Saved pose `track`,
+  frames `item`. Not yet: anchors saved with the animation, chain / spine bending up to anchors, fine / extra bone links, hips link,
+  pick up / put down (update 2). In test:xr. Not headset-tested.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

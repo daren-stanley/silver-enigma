@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { ItemRig, spotLabel } from '../items/ItemRig.js';
+import { ItemRig, SPOTS, TRACK, spotLabel } from '../items/ItemRig.js';
 import { GhostSkeletons } from '../ui/GhostSkeletons.js';
 import { WireframeHumanoid } from '../companions/types/WireframeHumanoid.js';
 
@@ -67,6 +67,7 @@ export class Interaction {
     this.fine = false; // fine mode: grab fingers, chin, eyes of the selected companion instead of limbs
     this.all = false;  // "All" mode: limbs + fingers / chin / eyes + every other bone (hair, skirt…) of the selected companion
     this.anim = { frames: [], index: -1, playing: false }; // animation being made (Animate tab)
+    this.trackLinking = false; // Animate → Item track → Link joints: the trigger on a joint dot links / unlinks it
     this.moveBones = false; // Animate → Move bones: only bones unlocked for moving show; grip slides them along their lines
     this.ghosts = 'both';   // keyframe ghosts: 'both' (before + after) / 'prev' / 'off'
     this._ghostCache = new WeakMap(); // keyframe -> { companion, points }
@@ -95,7 +96,12 @@ export class Interaction {
     const editing = left && this.editing;
     switch (button) {
       // Left trigger: anchor the highlighted joint (yellow dot), else in edit mode the one last moved; else it places.
-      case 'trigger': return left && !this.grabs.get(hand)?.joint && (editing || this._highlighted()) ? this.anchorSelected() : this.trigger(hand);
+      case 'trigger':
+        if (this.trackLinking && this.anim.track && !this.grabs.get(hand)?.joint) {
+          const pick = this._highlighted();
+          if (pick) return this.toggleTrackLink(pick.companion, pick.joint);
+        }
+        return left && !this.grabs.get(hand)?.joint && (editing || this._highlighted()) ? this.anchorSelected() : this.trigger(hand);
       case 'grip': return this.startGrab(hand);
       // Left X / Y: next / previous companion (edit mode: undo / joint dots). Right A / B: next / previous pose.
       case 'primary': return editing ? this.undo() : left ? this.selectStep(1) : this.cyclePose(1);
@@ -357,7 +363,7 @@ export class Interaction {
       case 'add': {
         if (anim.playing) this.animation('stop');
         const { label, custom, items, ...pose } = companion.capturePose();
-        anim.frames.push({ ...pose, blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
+        anim.frames.push({ ...pose, ...this._trackFrame(companion), blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
         anim.index = anim.frames.length - 1;
         anim.adding = true; // ghost = the keyframe just added, while posing the next
         return this.report(`Keyframe ${anim.frames.length} added. Move joints, then add the next one.`);
@@ -370,7 +376,7 @@ export class Interaction {
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
       case 'update':
         if (!frame) return;
-        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, blend: frame.blend, hold: frame.hold }; }
+        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), blend: frame.blend, hold: frame.hold }; }
         return this.report(`Keyframe ${anim.index + 1} updated.`);
       case 'blend':
       case 'hold': {
@@ -407,7 +413,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, move, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, move, item, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item ? { item } : {}), blend, hold })));
         // Older animations kept items per keyframe: now each item rides through all of them, where it first was.
         const items = cloneItems(saved.items);
         for (const frame of saved.frames) {
@@ -415,7 +421,10 @@ export class Interaction {
             if (entry?.id && !items[spot] && !Object.values(items).some(e => e.id === entry.id)) items[spot] = structuredClone(entry);
           }
         }
-        this.anim = { frames, index: 0, playing: false, editing: key, items };
+        const track = saved.track ? structuredClone(saved.track) : null;
+        this.anim = { frames, index: 0, playing: false, editing: key, items, track };
+        companion.setTrackEdit(track);
+        this._ghostCache = new WeakMap();
         companion.previewPose(this._framePose(frames[0]));
         return this.report(`Editing "${saved.label}": pick a keyframe, move joints, Update; then Save changes.`);
       }
@@ -430,6 +439,7 @@ export class Interaction {
           if (!this.customPoses.poses[key].only && this._ownedBy(pose, companion).only) this.customPoses.setOnly(key, companion.packageId);
         } else key = this.customPoses.add(this._ownedBy(this._animationPose(), companion));
         this.anim = { frames: [], index: -1, playing: false };
+        this._endTrack(companion);
         for (const item of this.companions.items) if (item.poseKey === key && item !== companion) item.setPose(key);
         companion.setPose(key, true);
         this.companions.changed('pose');
@@ -442,6 +452,7 @@ export class Interaction {
       }
       case 'clear':
         this.anim = { frames: [], index: -1, playing: false };
+        this._endTrack(companion);
         companion.previewPose(null);
         return this.report('Animation cleared.');
     }
@@ -510,7 +521,7 @@ export class Interaction {
   /** A keyframe as a still pose, to keep editing from it. */
   _framePose(frame) {
     const { blend, hold, ...pose } = frame;
-    return { ...noItems(pose), ...(this.anim.items ? { items: this.anim.items } : {}), label: 'Keyframe' };
+    return { ...noItems(pose), ...(this.anim.items ? { items: this.anim.items } : {}), ...(this.anim.track ? { track: this.anim.track } : {}), label: 'Keyframe' };
   }
 
   /** Animate tab: one line on what the joint limits do to the animation being made ('' if nothing). */
@@ -529,11 +540,146 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), blend, hold })) };
+    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, item, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item && this.anim.track ? { item } : {}), blend, hold })) };
+    if (this.anim.track) pose.track = structuredClone(this.anim.track);
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
     if (this.anim.frames.some(f => f.lookWeight === 0)) pose.lookWeight = 0;
     return pose;
+  }
+
+  // ------------------------------------------------------------ item track --
+  /**
+   * Animate → Item track: an item keyframed on its own (grip its orange dot,
+   * move it, Add keyframe / Update), in the companion's space. Linked joints
+   * follow it, keeping where they were next to it when linked; the rest of
+   * the body animates from the keyframes as usual.
+   */
+  _trackFrame(companion) {
+    const item = this.anim.track && companion.captureTrackPlace();
+    return item ? { item } : {};
+  }
+
+  _endTrack(companion) {
+    this.trackLinking = false;
+    for (const item of this.companions.items) if (item._trackEdit || item === companion) item.setTrackEdit(null);
+  }
+
+  /** Re-show what is being edited (after the track appears / goes). */
+  _refreshPreview(companion) {
+    const anim = this.anim;
+    if (anim.playing) companion.previewPose(this._animationPose());
+    else if (anim.frames[anim.index]) companion.previewPose(this._framePose(anim.frames[anim.index]));
+  }
+
+  /**
+   * Use an item (id) as the animation's item track, or change it to another
+   * item; null removes the track. An item the companion holds comes off its
+   * spot where it is, and the hand holding it is linked to it.
+   */
+  setTrackItem(id) {
+    const companion = this.companions.selected;
+    if (!companion) return this.report('Select a companion first.');
+    const anim = this.anim;
+    if (anim.playing) this.animation('stop');
+    this._ghostCache = new WeakMap();
+    const name = id && (ItemRig.library?.name(id) ?? id);
+    if (!id) {
+      if (!anim.track) return;
+      anim.track = null;
+      for (const frame of anim.frames) delete frame.item;
+      this._endTrack(companion);
+      this._refreshPreview(companion);
+      this._redrawMenu();
+      return this.report('Item track removed.');
+    }
+    if (anim.track) {
+      anim.track.id = id;
+      this._redrawMenu();
+      return this.report(`Item track: now the ${name} (same path and links).`);
+    }
+    this._remember();
+    anim.track = { id, links: {} };
+    const items = companion.currentItems();
+    const spot = Object.keys(items).find(s => items[s]?.id === id && companion.itemRig.worldMatrix(s));
+    let world;
+    if (spot) {
+      world = companion.itemRig.worldMatrix(spot);
+      companion.setItem(spot, null);
+      anim.items = cloneItems(companion.currentItems());
+    } else {
+      // In front of the chest, facing the way the companion faces.
+      companion.root.updateWorldMatrix(true, false);
+      const chest = companion.grabJointWorld('chest');
+      const q = companion.root.getWorldQuaternion(new THREE.Quaternion());
+      chest.addScaledVector(new THREE.Vector3(0, 0, 1).applyQuaternion(q), 0.35 * companion.scale);
+      world = new THREE.Matrix4().compose(chest, q, new THREE.Vector3(1, 1, 1));
+    }
+    companion.setTrackEdit(anim.track);
+    companion.setTrackWorld(world);
+    const joint = spot && SPOTS[spot]?.hand ? spot : null;
+    if (joint) anim.track.links[joint] = companion.trackLinkFor(joint);
+    // Keyframes made before the track: the item starts where it is now in each of them.
+    const here = companion.captureTrackPlace();
+    for (const frame of anim.frames) frame.item ??= structuredClone(here);
+    this._redrawMenu();
+    this.report(`Item track: the ${name}${joint ? `, linked to the ${companion.constructor.limbLabel(joint)}` : ''}. Grip its orange dot to move it; "Link joints" then the trigger on a dot links / unlinks joints; Add keyframe / Update keeps where it is.`);
+  }
+
+  /** Link joints mode (trigger on a joint dot links / unlinks it). */
+  setTrackLinking(on) {
+    if (on && !this.anim.track) return this.report('Pick the item for the track first.');
+    this.trackLinking = !!on;
+    if (on && !this.showJoints) this.showJoints = true;
+    this._redrawMenu();
+    this.report(on ? 'Link joints: point at a joint (yellow dot) and pull the trigger to link it to the item (again: unlink). It keeps where it is next to the item.' : 'Link joints off: the trigger anchors / places again.');
+  }
+
+  /** Link a joint to the track item where it is now, or unlink it. */
+  toggleTrackLink(companion, joint) {
+    const track = this.anim.track;
+    if (!track) return this.report('Pick the item for the track first.');
+    if (companion !== this.companions.selected) return this.report(`The item track is ${this.companions.selected?.name ?? 'the selected companion'}'s: select ${companion.name} to make one for them.`);
+    if (this.anim.playing) return this.report('Stop playing first, then link joints.');
+    const label = companion.constructor.limbLabel(joint);
+    if (!companion.constructor.canLink?.(joint)) return this.report(joint === 'hips' ? 'The hips (whole body) can\'t be linked yet: link hands, feet, elbows, knees, head or chest.' : `Only body joints (white dots) can be linked, not the ${label}.`);
+    this._remember();
+    this._ghostCache = new WeakMap();
+    if (track.links[joint]) {
+      delete track.links[joint];
+      this._redrawMenu();
+      return this.report(`${companion.name}'s ${label} unlinked: it follows the keyframes again.`);
+    }
+    const link = companion.trackLinkFor(joint);
+    if (!link) return this.report('The item has no place yet: grip its orange dot first.');
+    track.links[joint] = link;
+    this._redrawMenu();
+    this.report(`${companion.name}'s ${label} linked: it follows the ${ItemRig.library?.name(track.id) ?? 'item'}, as far as it reaches.`);
+  }
+
+  clearTrackLinks() {
+    if (!this.anim.track) return;
+    this._remember();
+    this.anim.track.links = {};
+    this._ghostCache = new WeakMap();
+    this._redrawMenu();
+    this.report('Every joint unlinked from the item.');
+  }
+
+  /** A joint moved by hand while linked: it keeps its new place next to the item. */
+  _relink(companion, joint) {
+    const track = this.anim.track;
+    if (!track?.links[joint] || companion._trackEdit !== track) return false;
+    const link = companion.trackLinkFor(joint);
+    if (link) track.links[joint] = link;
+    this._ghostCache = new WeakMap();
+    return true;
+  }
+
+  /** Names of the linked joints (menu). */
+  trackLinkNames() {
+    const companion = this.companions.selected;
+    return Object.keys(this.anim.track?.links ?? {}).map(joint => companion?.constructor.limbLabel(joint) ?? joint);
   }
 
   swapCompanion() {
@@ -830,6 +976,14 @@ export class Interaction {
       return true;
     }
     const { companion, spot } = found;
+    if (spot === TRACK) {
+      for (const [other, grab] of this.grabs) if (grab.companion === companion && grab.track) this.grabs.delete(other);
+      if (this.anim.playing) this.animation('stop');
+      const rel = controllerMatrix(hand).invert().multiply(companion.itemRig.worldMatrix(TRACK));
+      this.grabs.set(hand, { companion, track: true, spot: TRACK, rel });
+      this.report(`Moving the ${ItemRig.library?.name(companion.track?.id) ?? 'item'}: linked joints follow it. Let go, then Add keyframe / Update keeps where it is.`);
+      return true;
+    }
     for (const [other, grab] of this.grabs) if (grab.companion === companion && grab.item === spot) this.grabs.delete(other);
     const before = structuredClone(companion.currentItems()[spot]);
     companion.setItemPlace(spot, { ...(before.at ? { at: before.at } : {}), ...(before.turn ? { turn: before.turn } : {}) }); // by hand now: an animation won't take it back
@@ -1101,7 +1255,7 @@ export class Interaction {
     this.lastJoint = { companion, joint };
     // The other controller can keep hold of a different joint of the same companion.
     for (const [other, grab] of this.grabs) {
-      if (grab.companion !== companion || grab.item || (grab.joint && grab.joint !== joint)) continue;
+      if (grab.companion !== companion || grab.item || grab.track || (grab.joint && grab.joint !== joint)) continue;
       this.grabs.delete(other);
       if (grab.joint) companion.endLimbDrag(grab.joint);
     }
@@ -1121,6 +1275,10 @@ export class Interaction {
     if (!grab) return;
     this.grabs.delete(hand);
     if (grab.room !== undefined) return this._dropRoomItem(grab);
+    if (grab.track) {
+      const frame = this.anim.frames[this.anim.index];
+      return this.report(`The item stays there. ${frame && !this.anim.adding ? `Update keeps it in keyframe ${this.anim.index + 1}` : 'Add keyframe keeps it'}; picking a keyframe puts it back where that one has it.`);
+    }
     if (grab.move) {
       this.companions.changed('pose');
       const mm = grab.companion.moveValues?.()[grab.move];
@@ -1133,6 +1291,7 @@ export class Interaction {
     if (grab.joint) {
       grab.companion.endLimbDrag(grab.joint);
       this.companions.changed('pose');
+      if (this._relink(grab.companion, grab.joint)) return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there next to the item (still linked).`);
       const pinned = grab.companion.isAnchored?.(grab.joint) && grab.joint !== 'hips' ? ' and is anchored (blue ring; left trigger frees it)' : '';
       return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there${pinned}. Poses menu → Save pose keeps it; A/B resets.`);
     }
@@ -1168,6 +1327,10 @@ export class Interaction {
       if (!hand.source) { this.grabs.delete(hand); if (grab.joint) grab.companion.endLimbDrag?.(grab.joint); continue; }
       if (grab.room !== undefined) {
         this.roomItems.setMatrix(grab.room, controllerMatrix(hand).multiply(grab.rel));
+        continue;
+      }
+      if (grab.track) {
+        grab.companion.setTrackWorld(controllerMatrix(hand).multiply(grab.rel));
         continue;
       }
       if (grab.item) {
@@ -1208,6 +1371,7 @@ export class Interaction {
       }
     }
     this._drawLinks();
+    this._drawTrackLinks();
     this._updateJointMarkers();
     this._scaleToView();
     this._updateGhosts();
@@ -1514,6 +1678,29 @@ export class Interaction {
     for (; n < this._links.length; n++) for (const part of Object.values(this._links[n])) part.visible = false;
   }
 
+  /** Item track being made: an orange line from the item to each joint linked to it (not while playing). */
+  _drawTrackLinks() {
+    if (!this.markers) return;
+    if (!this._trackLines) {
+      this._trackLines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#fb923c', depthTest: false, transparent: true, opacity: 0.85 }));
+      this._trackLines.renderOrder = 1000;
+      this._trackLines.frustumCulled = false;
+      this.markers.add(this._trackLines);
+    }
+    const companion = this.companions.selected;
+    const links = Object.keys(this.anim.track?.links ?? {});
+    const from = companion && !companion.hidden && !this.anim.playing && links.length && companion._trackEdit === this.anim.track
+      ? companion.itemRig.handleWorld(TRACK) : null;
+    this.trackLinkLines = 0;
+    if (!from) { this._trackLines.visible = false; return; }
+    const points = [];
+    const p = new THREE.Vector3();
+    for (const joint of links) points.push(from.x, from.y, from.z, ...companion.grabJointWorld(joint, p).toArray());
+    this._trackLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3));
+    this._trackLines.visible = true;
+    this.trackLinkLines = links.length;
+  }
+
   /** Text of the link tags shown now (tests). */
   get linkLabels() { return (this._links ?? []).filter(link => link.label.visible).map(link => link.label.userData.text); }
 
@@ -1598,7 +1785,7 @@ export class Interaction {
     const hot = new Set();
     for (const hand of hands) {
       const grab = this.grabs.get(hand);
-      const found = grab ? (grab.room !== undefined || grab.item ? grab : null) : this.findItem(hand);
+      const found = grab ? (grab.room !== undefined || grab.item || grab.track ? grab : null) : this.findItem(hand);
       if (!found) continue;
       hot.add(found.room !== undefined ? `room:${found.room}` : `${this.companions.items.indexOf(found.companion)}:${found.item ?? found.spot}`);
     }

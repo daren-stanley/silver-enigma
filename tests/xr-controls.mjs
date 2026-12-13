@@ -1650,6 +1650,106 @@ try {
     await page.evaluate(() => { const { interaction, menu } = window.mrHouse; interaction.animation('clear'); menu.close(); });
     console.log('  ✓ animation items: added later, held in every keyframe, follow the bone while playing');
 
+    // Item track: an item keyframed on its own; linked joints follow it (Animate → Item track).
+    {
+      const trackHandle = () => page.evaluate(() => window.mrHouse.companions.selected.itemRig.handleWorld('track')?.toArray() ?? null);
+      const jointAt = joint => page.evaluate(j => window.mrHouse.companions.selected.grabJointWorld(j).toArray(), joint);
+      await page.evaluate(() => {
+        const { interaction, menu } = window.mrHouse;
+        interaction.clearItems();
+        interaction.setPose('stand');
+        interaction.setItem('rHand', 'mug');
+      });
+      await loaded('rHand');
+      await wait(600);
+      const held = await itemWorld('rHand');
+      await page.evaluate(() => {
+        const { menu } = window.mrHouse;
+        menu.open('animate', window.mrHouse.runtime.getViewerPosition().clone(), window.mrHouse.runtime.getViewerForward());
+        menu._handle('animtrack:open');
+        menu._handle('trackitem:mug');
+      });
+      assert.ok(await page.evaluate(() => window.mrHouse.menu.buttons.some(b => b.id === 'tracklink')), 'Item track panel: Link joints');
+      const made = await page.evaluate(() => { const { interaction, companions } = window.mrHouse; return { track: structuredClone(interaction.anim.track), items: structuredClone(companions.selected.currentItems()) }; });
+      assert.equal(made.track.id, 'mug', 'the mug is the item track');
+      assert.deepEqual(Object.keys(made.track.links), ['rHand'], 'the hand that held it is linked');
+      assert.deepEqual(made.items, {}, 'it came off the hand');
+      await page.waitForFunction(() => window.mrHouse.companions.selected.itemRig.handleWorld('track'), null, { timeout: 10000 });
+      assert.ok(dist(await trackHandle(), held) < 0.02, 'it stays where it was held');
+      await page.evaluate(() => window.mrHouse.interaction.animation('add'));
+      const gap0 = dist(await trackHandle(), await jointAt('rHand'));
+      // Grip the mug's dot and lift it 20 cm, 10 cm forward: the linked hand comes with it.
+      const start = await trackHandle();
+      const g = await gripAt(start);
+      await button('right', 'squeeze', 1); await wait(250);
+      assert.match((await state()).status, /Moving the Mug: linked joints follow/);
+      await moveTo(g.map((v, i) => v + [0, 0.2, 0.1][i]));
+      await wait(700);
+      const lifted = await trackHandle();
+      assert.ok(dist(lifted, start) > 0.15, `the mug moved (${dist(lifted, start).toFixed(2)} m)`);
+      const gap1 = dist(lifted, await jointAt('rHand'));
+      assert.ok(Math.abs(gap1 - gap0) < 0.03, `the hand follows it (${gap0.toFixed(3)} → ${gap1.toFixed(3)} m)`);
+      await button('right', 'squeeze', 0); await wait(300);
+      assert.match((await state()).status, /The item stays there/);
+      await page.evaluate(() => window.mrHouse.interaction.animation('add'));
+      const frames = await page.evaluate(() => window.mrHouse.interaction.anim.frames.map(f => f.item));
+      assert.ok(frames.every(Boolean) && dist(frames[0].p, frames[1].p) > 0.1, 'each keyframe keeps where the mug is');
+      // Link joints: the trigger on a joint dot links / unlinks it.
+      await page.evaluate(() => window.mrHouse.menu._handle('tracklink'));
+      assert.ok(await page.evaluate(() => window.mrHouse.interaction.trackLinking), 'Link joints mode on');
+      await gripAt(await jointAt('lForearm'));
+      await tap('right', 'trigger');
+      assert.ok(await page.evaluate(() => !!window.mrHouse.interaction.anim.track.links.lForearm), 'trigger on the left elbow links it');
+      assert.match((await state()).status, /left elbow linked/);
+      await tap('right', 'trigger');
+      assert.ok(await page.evaluate(() => !window.mrHouse.interaction.anim.track.links.lForearm), 'again: unlinked');
+      assert.equal(await page.evaluate(() => window.mrHouse.interaction.trackLinkLines), 1, 'an orange line to the linked hand');
+      await page.evaluate(() => window.mrHouse.menu._handle('tracklink'));
+      await moveTo([g[0], g[1], g[2] + 0.6]);
+      // Ghost of keyframe 1 (from keyframe 2): the item pointer, and the hand next to it there.
+      const ghost = await page.evaluate(() => {
+        const { interaction, companions } = window.mrHouse;
+        const c = companions.selected;
+        interaction.animation('sel', 1);
+        const pts = c.sampleJoints(interaction._framePose(interaction.anim.frames[0]));
+        const item = pts.pointers.find(p => p.key === 'item');
+        return item && { from: c.root.localToWorld(item.from.clone()).toArray(), hand: c.root.localToWorld(pts.rHand.clone()).toArray() };
+      });
+      assert.ok(ghost, 'ghosts show the item');
+      assert.ok(dist(ghost.from, start) < 0.03, 'at keyframe 1\'s place');
+      assert.ok(Math.abs(dist(ghost.from, ghost.hand) - gap0) < 0.03, 'with the linked hand next to it');
+      // Save, then play fast: the hand stays with the mug as it goes up and down.
+      const key = await page.evaluate(() => {
+        const { interaction, companions, customPoses } = window.mrHouse;
+        interaction.animation('save');
+        const c = companions.selected;
+        const k = c.poseKey, p = customPoses.poses[k];
+        customPoses.update(k, { ...p, frames: p.frames.map(f => ({ ...f, blend: 0.5, hold: 0.2 })) });
+        interaction.setPose(k);
+        return k;
+      });
+      const saved = await page.evaluate(k => structuredClone(window.mrHouse.customPoses.poses[k]), key);
+      assert.equal(saved.track?.id, 'mug', 'saved with its track');
+      assert.ok(saved.frames.every(f => f.item), 'and the mug\'s place per keyframe');
+      assert.ok(!(await page.evaluate(() => window.mrHouse.companions.selected._trackEdit)), 'editing over');
+      const ys = [], gaps = [];
+      for (let i = 0; i < 14; i++) {
+        await wait(110);
+        const m = await trackHandle();
+        if (!m) continue;
+        ys.push(m[1]);
+        gaps.push(dist(m, await jointAt('rHand')));
+      }
+      assert.ok(ys.length > 10 && Math.max(...ys) - Math.min(...ys) > 0.1, `the mug goes up and down while playing (${(Math.max(...ys) - Math.min(...ys)).toFixed(2)} m)`);
+      assert.ok(Math.max(...gaps.map(v => Math.abs(v - gap0))) < 0.05, `the hand stays with it (${gaps.map(v => v.toFixed(3))})`);
+      // Edit brings the track back; Clear ends it.
+      const editing = await page.evaluate(k => { const { interaction, companions } = window.mrHouse; interaction.animation('edit', k); return { track: interaction.anim.track?.id, edit: !!companions.selected._trackEdit, items: interaction.anim.frames.every(f => f.item) }; }, key);
+      assert.deepEqual(editing, { track: 'mug', edit: true, items: true }, 'Edit ▶ brings the track back');
+      await page.evaluate(() => { const { interaction, menu } = window.mrHouse; interaction.animation('clear'); menu.close(); interaction.setPose('stand'); });
+      assert.equal(await trackHandle(), null, 'no item track after clearing');
+      console.log('  ✓ item track: comes off the hand, keyframed by grip, linked hand follows (also playing), link by trigger, ghosts, save / edit');
+    }
+
     // Keyframe ghosts on a rigged model: sampled from the model's own bones, nothing moved.
     const ghost = await page.evaluate(() => {
       const { companions } = window.mrHouse;
