@@ -804,6 +804,10 @@ your own items are tinted, keeping their texture. The colour belongs to the
 item, so every copy of it (on any companion, or in the room) changes
 together. Kept on this headset.
 
+**Size:** next to the item's name, **−** / **+** step its size from ×0.1 to
+×2 (×1 puts it back). It shrinks or grows about the hand, so it stays held.
+Like colour, the size belongs to the item: every copy changes together.
+
 - **Grip an item** by the **orange dot** in its middle to nudge it (move and
   turn it). Only the dot counts, and a joint nearer the controller wins, so
   items don't get in the way when you pose.

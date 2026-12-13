@@ -731,8 +731,16 @@ export class Interaction {
   }
 
   // ---------------------------------------------------------------- items --
-  /** Items tab: put an item (id) at a spot of the selected companion, or empty it (null). */
-/** Colour of an item (every copy of it, held or in the room); null = its own colour. */
+  /** Size of an item (every copy): step = ±1 through ITEM_SCALES, or 0 = back to its own size. */
+  stepItemScale(id, step) {
+    const library = ItemRig.library;
+    if (!library?.get(id)) return;
+    const value = step ? library.stepScale(id, step) : library.setScale(id, 1);
+    this._redrawMenu();
+    this.report(`${library.name(id)}: size ×${value} (every ${library.name(id).toLowerCase()} in the room).`);
+  }
+
+  /** Colour of an item (every copy of it, held or in the room); null = its own colour. */
   setItemColor(id, color) {
     const library = ItemRig.library;
     if (!library?.get(id)) return;
@@ -741,7 +749,8 @@ export class Interaction {
     this.report(color ? `${library.name(id)}: new colour (every ${library.name(id).toLowerCase()} in the room).` : `${library.name(id)}: its own colour again.`);
   }
 
-    setItem(spot, id) {
+  /** Items tab: put an item (id) at a spot of the selected companion, or empty it (null). */
+  setItem(spot, id) {
     const companion = this.companions.selected;
     if (!companion) return this.report('Select a companion first.');
     if (id && !companion.itemRig.has(spot)) return this.report(`${companion.name} has no ${spotLabel(spot)} to put it on.`);

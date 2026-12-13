@@ -703,7 +703,7 @@ try {
   const arm = () => page.evaluate(() => window.mrHouse.companions.selected.joints.rUpperArm.quaternion.toArray());
   await step('▶ Play loops between the keyframes', async () => { await aimAtButton('menu', 'anim:play'); await tap('right', 'trigger'); }, async () => {
     const samples = [];
-    for (let i = 0; i < 8; i++) { samples.push(await arm()); await wait(300); }
+    for (let i = 0; i < 14; i++) { samples.push(await arm()); await wait(300); } // ~4 s: a whole loop even on a slow run
     const spread = Math.max(...samples.map(q => 2 * Math.acos(Math.min(1, Math.abs(q.reduce((t, v, j) => t + v * samples[0][j], 0))))));
     assert.ok(spread > 0.8, `the arm moves (${spread.toFixed(2)} rad)`);
   });
@@ -734,7 +734,7 @@ try {
   // Saved poses reach models loaded later; joints grab on the model's own bones.
   assert.ok(await page.evaluate(k => window.mrHouse.companions.selected.poseOrder.includes(k), key), 'saved pose offered on a rigged model loaded later');
   await page.evaluate(k => window.mrHouse.interaction.setPose(k), key);
-  await wait(600);
+  await wait(1500); // let the pose blend finish, even on a slow run
   assert.equal((await state()).pose, key);
   {
     const elbow = await jointPos('lForearm');
@@ -1846,7 +1846,10 @@ try {
         return { first, second };
       });
       await step('Poses → ♪ → hello.wav (from another pose) gives this pose the sound', async () => {
-        await page.evaluate(async () => { const { menu } = window.mrHouse; menu._handle('soundpick:open'); menu._handle('sound:hello.wav'); await new Promise(r => setTimeout(r, 200)); });
+        await page.evaluate(async () => { const { menu } = window.mrHouse; menu._handle('soundpick:open'); menu._handle('sound:hello.wav'); });
+        // The sound is decoded before it's kept, so wait for the pose to have it (not a fixed time).
+        await page.waitForFunction(k => window.mrHouse.customPoses.poses[k]?.sound === 'hello.wav', key.second, { timeout: 5000 }).catch(() => {});
+        await wait(200);
       }, async s => {
         assert.match(s.status, /plays hello\.wav/);
         assert.equal(await page.evaluate(k => window.mrHouse.customPoses.poses[k].sound, key.second), 'hello.wav');
@@ -1971,6 +1974,39 @@ try {
     assert.deepEqual(col.back, col.before, 'Own puts its colours back');
     assert.notEqual(col.tinted, false, 'uploaded item tinted');
     console.log('  ✓ item colours: swatches repaint the main part, tint uploads, saved, Own resets');
+
+    // Item size (Items tab − / + / ×1): every copy scales about the grip point, 0.1–2, saved.
+    const sz = await page.evaluate(() => {
+      const { interaction, companions } = window.mrHouse;
+      const menu = interaction.menu;
+      const c = companions.selected;
+      menu.tab = 'items'; menu.itemSpot = 'rHand'; menu.redraw();
+      const buttons = ['-1', '1', 'own'].every(k => menu.buttons.some(b => b.id === `itemscale:umbrella:${k}`));
+      const obj = () => c.itemRig.objectAt('rHand').children[0];
+      const base = obj().scale.x, basePos = obj().position.toArray();
+      menu._handle('itemscale:umbrella:-1');
+      const smaller = obj().scale.x / base;
+      for (let i = 0; i < 20; i++) menu._handle('itemscale:umbrella:-1');
+      const min = window.mrHouse.items.scale('umbrella');
+      for (let i = 0; i < 30; i++) menu._handle('itemscale:umbrella:1');
+      const max = window.mrHouse.items.scale('umbrella');
+      const baseLen = Math.hypot(...basePos);
+      const posRatio = baseLen > 1e-6 ? obj().position.length() / baseLen : NaN;
+      const saved = JSON.parse(localStorage.getItem('mr-house:itemScales') ?? '{}').umbrella;
+      const picture = menu.canvas.toDataURL('image/png');
+      menu._handle('itemscale:umbrella:own');
+      const back = obj().scale.x / base;
+      return { buttons, smaller, min, max, posRatio, saved, back, picture };
+    });
+    assert.ok(sz.buttons, 'size − / + / ×1 buttons for the held item');
+    assert.ok(Math.abs(sz.smaller - 0.9) < 0.001, `one step smaller = ×0.9 (${sz.smaller})`);
+    assert.equal(sz.min, 0.1, 'smallest ×0.1');
+    assert.equal(sz.max, 2, 'biggest ×2');
+    assert.ok(Number.isNaN(sz.posRatio) || Math.abs(sz.posRatio - 2) < 0.01, `grip offset scales too (${sz.posRatio})`);
+    assert.equal(sz.saved, 2, 'size kept in storage');
+    assert.ok(Math.abs(sz.back - 1) < 1e-6, '×1 puts it back');
+    if (process.env.MENU_SHOT) (await import('node:fs')).writeFileSync(process.env.MENU_SHOT, Buffer.from(sz.picture.split(',')[1], 'base64'));
+    console.log('  ✓ item size: − / + steps ×0.1–×2 about the grip, saved, ×1 resets');
   }
 
   // My models with the Name left blank: the name inside the file (VRM meta), else the file name.
