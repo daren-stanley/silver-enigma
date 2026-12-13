@@ -311,6 +311,8 @@ For a work session (feedback → change → test → PR → deploy) use the
   `_size(copy)` scales position + scale (about the grip) from `userData.basePosition/baseScale`; Items tab `itemscale:<id>:-1|1|own`
   at y 372 right of the spot label; `interaction.stepItemScale`. test:xr timing made sturdier on a slow machine (arm play sampled ~4 s,
   elbow check waits 1.5 s for the pose blend, sound pick waits for the decode). In test:xr.
+- v0.10.4: keyframe Move in / Hold buttons step a fixed 0.1 s (`anim:blend|hold:±1` = steps; whole tenths, an old off-grid value goes
+  to the next tenth that way; blend ≥ 0.1, hold ≥ 0; shown with one decimal). In test:xr.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

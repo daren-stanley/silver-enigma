@@ -375,8 +375,12 @@ export class Interaction {
       case 'blend':
       case 'hold': {
         if (!frame) return;
-        const min = command === 'blend' ? 0.1 : 0;
-        frame[command] = Math.round(THREE.MathUtils.clamp((frame[command] ?? 0) + +arg, min, 10) * 100) / 100;
+        // Fixed 0.1 s steps (arg = number of steps, ±1), in whole tenths so every press moves it the same.
+        const min = command === 'blend' ? 1 : 0;
+        // An old off-grid time (e.g. 0.65 s) goes to the next tenth that way (0.7 / 0.6), never a bigger jump.
+        const now = (frame[command] ?? (command === 'blend' ? 0.8 : 0.4)) * 10;
+        const tenths = +arg > 0 ? Math.floor(now + 1e-6) + 1 : Math.ceil(now - 1e-6) - 1;
+        frame[command] = THREE.MathUtils.clamp(tenths, min, 100) / 10;
         if (anim.playing) companion.previewPose(this._animationPose());
         return;
       }
