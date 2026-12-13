@@ -717,7 +717,7 @@ Make your own looping movement, like the built-in wave:
 3. Change the pose, **Add keyframe** again. Repeat for as many as you like.
 4. Pick a keyframe number to set its times: **Move in** is how long the move
    into it takes (keyframe 1's is the move back from the last one, so it
-   loops), **Hold** how long it stays still. ± changes them by 0.25 s.
+   loops), **Hold** how long it stays still. ± changes them by 0.1 s.
    Picking a keyframe also shows it, so you can re-pose it and press
    **Update from pose**, or **Delete keyframe**.
 5. **▶ Play** to watch it (change times while it plays), **■ Stop**,

@@ -368,11 +368,11 @@ export class FloatingMenu extends CanvasPanel {
     if (frame) {
       const row = (label, key, value, hint) => {
         this._label(label, y + 46);
-        this.button(`anim:${key}:-0.25`, '−', 300, y, 90, 66);
+        this.button(`anim:${key}:-1`, '−', 300, y, 90, 66);
         ctx.fillStyle = '#f8fafc';
         ctx.font = '700 32px system-ui, sans-serif';
-        ctx.fillText(`${value.toFixed(2)} s`, 410, y + 45);
-        this.button(`anim:${key}:0.25`, '+', 540, y, 90, 66);
+        ctx.fillText(`${value.toFixed(1)} s`, 410, y + 45);
+        this.button(`anim:${key}:1`, '+', 540, y, 90, 66);
         ctx.fillStyle = '#64748b';
         ctx.font = '22px system-ui, sans-serif';
         ctx.fillText(hint, 650, y + 42, W - 690);

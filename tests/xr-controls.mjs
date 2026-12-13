@@ -655,12 +655,31 @@ try {
   await wait(300);
   await step('keyframe 2, longer move-in', async () => {
     await aimAtButton('menu', 'anim:add'); await tap('right', 'trigger');
-    await aimAtButton('menu', 'anim:blend:0.25'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'anim:blend:1'); await tap('right', 'trigger');
   }, async () => {
     const anim = await page.evaluate(() => window.mrHouse.interaction.anim);
     assert.equal(anim.frames.length, 2);
-    assert.equal(anim.frames[1].blend, 1.25);
+    assert.equal(anim.frames[1].blend, 1.1);
   });
+  {
+    // Every press is exactly 0.1 s; old off-grid times go to the next tenth; move-in stops at 0.1 s, hold at 0.
+    const steps = await page.evaluate(() => {
+      const { interaction } = window.mrHouse;
+      const f = interaction.anim.frames[1];
+      const out = [];
+      for (let i = 0; i < 5; i++) { interaction.animation('blend', 1); out.push(f.blend); }
+      f.blend = 0.65; interaction.animation('blend', 1); out.push(f.blend);
+      f.blend = 0.65; interaction.animation('blend', -1); out.push(f.blend);
+      for (let i = 0; i < 20; i++) interaction.animation('blend', -1);
+      out.push(f.blend);
+      const hold = f.hold; for (let i = 0; i < 10; i++) interaction.animation('hold', -1);
+      out.push(f.hold);
+      f.blend = 1.1; f.hold = hold;
+      return out;
+    });
+    assert.deepEqual(steps, [1.2, 1.3, 1.4, 1.5, 1.6, 0.7, 0.6, 0.1, 0], `0.1 s steps (${steps})`);
+    console.log('  ✓ keyframe times step a fixed 0.1 s');
+  }
   await step('ghost of the keyframe just added while posing the next', async () => { await wait(200); }, async () => {
     const g = await page.evaluate(() => {
       const { interaction, companions } = window.mrHouse;
@@ -764,12 +783,12 @@ try {
     assert.equal(await page.evaluate(() => window.mrHouse.menu.tab), 'animate');
   });
   await step('change a time, Save changes', async () => {
-    await aimAtButton('menu', 'anim:hold:0.25'); await tap('right', 'trigger');
+    await aimAtButton('menu', 'anim:hold:1'); await tap('right', 'trigger');
     await aimAtButton('menu', 'anim:save'); await tap('right', 'trigger');
   }, async s => {
     assert.equal(s.pose, animKey, 'same animation, not a new one');
     const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('mr-house:poses')));
-    assert.equal(saved.poses[animKey].frames[0].hold, 0.65, 'keyframe 1 hold changed');
+    assert.equal(saved.poses[animKey].frames[0].hold, 0.5, 'keyframe 1 hold changed');
     assert.equal(saved.poses[animKey].label, 'My animation 1');
     assert.equal(saved.order.filter(k => saved.poses[k].frames).length, 1, 'still one animation');
   });
