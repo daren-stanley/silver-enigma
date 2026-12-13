@@ -32,6 +32,8 @@ const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, rough
 const paint = (color, extra = {}) => { const m = mat(color, extra); m.userData.paint = true; return m; };
 
 /** Item colour swatches (Items tab). Built-ins repaint their main part; your own items are tinted (texture kept). */
+/** Item sizes (Items tab − / +), as a multiple of the item's own size. */
+export const ITEM_SCALES = [0.1, 0.15, 0.2, 0.25, 0.33, 0.5, 0.67, 0.75, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2];
 export const ITEM_SWATCHES = ['#ef4444', '#f97316', '#facc15', '#22c55e', '#06b6d4', '#3b82f6', '#a855f7', '#ec4899', '#f8fafc', '#1f2937'];
 
 function phone() {
@@ -141,7 +143,39 @@ export class ItemLibrary {
     this.errors = [];
     this.storage = storage;
     this.colors = storage?.get('itemColors') ?? {}; // item id -> '#rrggbb': every copy of that item shows it
-    this._live = new Map(); // item id -> Set of shown copies (recoloured when the colour changes)
+    this.scales = storage?.get('itemScales') ?? {}; // item id -> size multiple (0.1–2): every copy of that item
+    this._live = new Map(); // item id -> Set of shown copies (recoloured / resized when changed)
+  }
+
+  /** Size picked for an item, as a multiple of its own size (1 = as made). */
+  scale(id) { return this.scales[id] ?? 1; }
+
+  /** Resize an item (every copy, held or in the room); 1 = its own size. Kept between 0.1 and 2. */
+  setScale(id, scale) {
+    const value = Math.round(Math.min(2, Math.max(0.1, +scale || 1)) * 100) / 100;
+    if (value === 1) delete this.scales[id]; else this.scales[id] = value;
+    this.storage?.set('itemScales', this.scales);
+    for (const object of this._live.get(id) ?? []) {
+      if (!isShown(object)) this._live.get(id).delete(object);
+      else this._size(object, id);
+    }
+    return value;
+  }
+
+  /** One step bigger (+1) or smaller (-1) through ITEM_SCALES. */
+  stepScale(id, step) {
+    const now = this.scale(id);
+    const index = ITEM_SCALES.reduce((best, v, i) => Math.abs(v - now) < Math.abs(ITEM_SCALES[best] - now) ? i : best, 0);
+    return this.setScale(id, ITEM_SCALES[Math.min(ITEM_SCALES.length - 1, Math.max(0, index + step))]);
+  }
+
+  /** Scale a copy about the grip point (its offset from the hand shrinks / grows with it). */
+  _size(object, id) {
+    const s = this.scale(id);
+    object.userData.basePosition ??= object.position.clone();
+    object.userData.baseScale ??= object.scale.clone();
+    object.position.copy(object.userData.basePosition).multiplyScalar(s);
+    object.scale.copy(object.userData.baseScale).multiplyScalar(s);
   }
 
   /** The colour picked for an item (null = its own). */
@@ -231,6 +265,7 @@ export class ItemLibrary {
     this.items = this.items.filter(i => i !== item);
     this._templates.delete(id);
     if (this.colors[id]) { delete this.colors[id]; this.storage?.set('itemColors', this.colors); }
+    if (this.scales[id]) { delete this.scales[id]; this.storage?.set('itemScales', this.scales); }
     if (ItemStore.available) await ItemStore.remove(id);
   }
 
@@ -262,6 +297,7 @@ export class ItemLibrary {
     if (!this._live.has(id)) this._live.set(id, new Set());
     this._live.get(id).add(object);
     this._paint(object, id);
+    this._size(object, id);
     return object;
   }
 }

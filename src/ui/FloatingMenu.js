@@ -200,6 +200,7 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'item' && this.itemSpot === 'room') { if (a === 'none') this.actions.clearRoomItems(); else this.actions.addRoomItem(a); }
     else if (kind === 'item') this.actions.setItem(this.itemSpot, a === 'none' ? null : a);
     if (kind === 'itempage') this.itemPage += +a;
+    if (kind === 'itemscale') this.actions.stepItemScale(a, b === 'own' ? 0 : +b);
     if (kind === 'itemcolor') this.actions.setItemColor(a, b === 'own' ? null : ITEM_SWATCHES[+b]);
     if (kind === 'itemsclear') this.actions.clearItems();
     if (kind === 'shape') this.actions.handShape(this.handSide, a);
@@ -443,7 +444,19 @@ export class FloatingMenu extends CanvasPanel {
     });
     const inRoom = this.itemSpot === 'room';
     const now = inRoom ? null : held[this.itemSpot];
-    this._label(inRoom ? 'Room: pick an item to put it down in front of you (Empty clears the room)' : `${spotLabel(this.itemSpot)}: ${now ? library?.name(now.id) ?? now.id : 'empty'}`, 400);
+    this._label(inRoom ? 'Room: pick an item to put it down in front of you (Empty clears the room)' : `${spotLabel(this.itemSpot)}: ${now ? library?.name(now.id) ?? now.id : 'empty'}`, 400, now?.id ? W - 520 : undefined);
+    // Size of the item at this spot (every copy of it): − ×n + and ×1.
+    if (now?.id) {
+      const size = library?.scale(now.id) ?? 1;
+      this.button(`itemscale:${now.id}:-1`, '−', W - 470, 372, 64, 38, { small: true, disabled: size <= 0.1 });
+      this.ctx.fillStyle = '#e2e8f0';
+      this.ctx.font = '26px system-ui, sans-serif';
+      this.ctx.textAlign = 'center';
+      this.ctx.fillText(`Size ×${size}`, W - 330, 400);
+      this.ctx.textAlign = 'left';
+      this.button(`itemscale:${now.id}:1`, '+', W - 254, 372, 64, 38, { small: true, disabled: size >= 2 });
+      this.button(`itemscale:${now.id}:own`, '×1', W - 180, 372, 140, 38, { small: true, selected: size === 1 });
+    }
     const items = library?.items ?? [];
     const pages = Math.max(1, Math.ceil(items.length / ITEMS_PER_PAGE));
     this.itemPage = Math.min(Math.max(this.itemPage, 0), pages - 1);
