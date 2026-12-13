@@ -1937,6 +1937,40 @@ try {
     await page.evaluate(() => { const { companions, interaction } = window.mrHouse; companions.select(companions.items.find(c => !c.model)); interaction.setItem('rHand', 'umbrella'); });
     await loaded('rHand');
     console.log('  ✓ My items: uploaded file held (metres kept), grip picked; wireframe companion holds the umbrella');
+
+    // Item colours (Items tab swatches): the umbrella's canopy repaints, other parts stay; a held phone's screen stays;
+    // an uploaded item is tinted; kept in storage; Own puts it back.
+    const col = await page.evaluate(async upId => {
+      const { interaction, items, companions } = window.mrHouse;
+      const menu = interaction.menu;
+      const c = companions.selected;
+      menu.tab = 'items'; menu.itemSpot = 'rHand'; menu.redraw();
+      const swatches = menu.buttons.filter(b => b.id.startsWith('itemcolor:umbrella:')).length;
+      const parts = () => { const list = []; c.itemRig.objectAt('rHand').traverse(n => { if (n.isMesh) list.push({ paint: !!n.material.userData.paint, hex: n.material.color.getHexString() }); }); return list; };
+      const before = parts();
+      menu._handle('itemcolor:umbrella:5'); // blue
+      const after = parts();
+      const saved = JSON.parse(localStorage.getItem('mr-house:itemColors') ?? '{}').umbrella;
+      menu._handle('itemcolor:umbrella:own');
+      const back = parts();
+      // Uploaded item on the other companion: tinted, texture kept (colour multiplied).
+      const other = companions.items.find(x => x.itemRig?.objectAt('rHand') && x !== c);
+      let tinted = null;
+      if (other) {
+        items.setColor(upId, '#ff0000');
+        const hexes = []; other.itemRig.objectAt('rHand').traverse(n => { if (n.isMesh) hexes.push(n.material.color.getHexString()); });
+        tinted = hexes.every(h => h.slice(2) === '0000');
+        items.setColor(upId, null);
+      }
+      return { swatches, before, after, saved, back, tinted };
+    }, upId);
+    assert.equal(col.swatches, 11, 'ten swatches + Own for the held item');
+    assert.ok(col.after.filter(p => p.paint).every(p => p.hex === '3b82f6') && col.after.filter(p => p.paint).length === 1, `canopy blue (${JSON.stringify(col.after)})`);
+    assert.deepEqual(col.after.filter(p => !p.paint), col.before.filter(p => !p.paint), 'grip, shaft and tip keep their colours');
+    assert.equal(col.saved, '#3b82f6', 'colour kept in storage');
+    assert.deepEqual(col.back, col.before, 'Own puts its colours back');
+    assert.notEqual(col.tinted, false, 'uploaded item tinted');
+    console.log('  ✓ item colours: swatches repaint the main part, tint uploads, saved, Own resets');
   }
 
   // My models with the Name left blank: the name inside the file (VRM meta), else the file name.

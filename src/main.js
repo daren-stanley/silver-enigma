@@ -51,7 +51,7 @@ const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
 const library = new CompanionLibrary(`${import.meta.env.BASE_URL}companions/`);
 const customPoses = new CustomPoses(storage, library); // saved poses, shared by every companion
-const items = new ItemLibrary(); // things companions hold or wear
+const items = new ItemLibrary(storage); // things companions hold or wear (storage: picked colours)
 ItemRig.library = items;
 const accessories = new AccessoryLibrary(`${import.meta.env.BASE_URL}accessories/`);
 const companions = new CompanionManager(runtime.scene, library, storage, accessories);
