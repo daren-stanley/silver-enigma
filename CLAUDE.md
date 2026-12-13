@@ -323,8 +323,17 @@ For a work session (feedback → change → test → PR → deploy) use the
   `_solveTrack` after `_solveDrags` (pin-style IK/swings, `_held` swapped so nothing sticks, `_noBreak` = limits never break through),
   head link stops look-at, linked hands take the item's grip; `sampleJoints` solves it for ghosts + `item` pointer. ItemRig
   `syncTrack` (spot `TRACK` on the root; `itemNear` only while `_trackEdit`). Grab `{ track: true, spot: TRACK }`. Saved pose `track`,
-  frames `item`. Not yet: anchors saved with the animation, chain / spine bending up to anchors, fine / extra bone links, hips link,
-  pick up / put down (update 2). In test:xr. Not headset-tested.
+  frames `item`. In test:xr. Not headset-tested.
+- v0.12.0 item track update 2: `TRACK_LINKABLE` = every GRAB joint (hips link = `_trackShiftBody` to the item + hips turn);
+  instance `canLink(joint)` (GlbHumanoid adds fine + `_extraDots` keys). `_solveTrack(ghost, pins)`: snaps `_current` to `_target`
+  first (from the keyframes each frame), pins = anchored joints' spots (`_trackAnchors()`: live `anchors` while editing, else
+  `track.anchors`, default hips); linked hand out of reach → `_swingPoint('spine', shoulder, shoulder + over)` unless chest anchored /
+  linked, then body shift (hips free) with anchored hands / feet pulling back; anchored chest / head / limbs re-held when anything
+  moved. Body shift kept in `_trackShift` (taken off `_offset` at the next update, so never kept). GlbHumanoid `_solveTrackBones`
+  (after retarget / fine / extra in update; ghosts too): x: bones aimed by `_aimExtra` (root to tip), fine dots via `fineRig.solve`
+  into `_trackExtra` / `_trackFine` (merged last in extraValues / fineValues, reset every frame). Interaction: track `anchors`
+  set at creation, synced in `toggleAnchor`, restored by Edit; panel line "Anchored (saved with it)". In test:xr (wireframe chain +
+  hips; GLB hair + mouth). Not headset-tested. Not yet: picking the item up / putting it down part way.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

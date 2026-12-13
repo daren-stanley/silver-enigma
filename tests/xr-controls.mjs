@@ -959,6 +959,50 @@ try {
       assert.equal(saved.companions[saved.selected].boneGroupsOff, undefined, 'nothing hidden in the layout');
       await page.evaluate(() => window.mrHouse.menu.close());
       console.log('  ✓ bone groups hide / show, nearest first');
+      // Item track on a rigged model: hair (purple dot) and mouth (chin dot) linked to the item follow it.
+      const tl = await page.evaluate(async () => {
+        const { interaction, menu, companions, runtime } = window.mrHouse;
+        const c = companions.selected;
+        const sleep = ms => new Promise(res => setTimeout(res, ms));
+        interaction.setPose('stand');
+        await sleep(400);
+        menu.open('animate', runtime.getViewerPosition().clone(), runtime.getViewerForward());
+        menu._handle('animtrack:open');
+        menu._handle('trackitem:book');
+        const at = v => c.setTrackWorld(c.root.matrixWorld.clone().makeTranslation(v.x, v.y, v.z));
+        const hair = 'x:J_Sec_Hair1_01';
+        const dot0 = c.grabJointWorld(hair), chin0 = c.grabJointWorld('mouth');
+        const local = () => c.bones.head.worldToLocal(c.grabJointWorld(hair)); // the head may turn to look at you
+        const local0 = local();
+        at(dot0);
+        await sleep(200);
+        interaction.toggleTrackLink(c, hair);
+        const linked = !!interaction.anim.track.links[hair];
+        const side = c.grabJointWorld(hair).set(0.06, 0, 0);
+        const target = dot0.clone().add(side);
+        at(target);
+        await sleep(500);
+        const hairMoved = c.grabJointWorld(hair).distanceTo(dot0), hairGap = c.grabJointWorld(hair).distanceTo(target);
+        interaction.toggleTrackLink(c, hair);
+        at(chin0);
+        await sleep(200);
+        interaction.toggleTrackLink(c, 'mouth');
+        at(chin0.clone().add(side.set(0, -0.03, 0)));
+        await sleep(500);
+        const mouth = c.fineValues().mouth?.[0] ?? 0, kept = c._heldFine.mouth;
+        const torso = c.canLink('spine'), finger = c.canLink('lIndex');
+        interaction.animation('clear');
+        menu._handle('animtrack:close');
+        menu.close();
+        await sleep(400);
+        return { linked, hairMoved, hairGap, mouth, kept: kept ?? null, after: c.fineValues().mouth?.[0] ?? 0, back: local().distanceTo(local0) * c.bones.head.getWorldScale(dot0).x, torso, finger };
+      });
+      console.log('    track bones:', JSON.stringify(tl, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v));
+      assert.ok(tl.linked && tl.finger && !tl.torso, 'purple bone dots, fingertips and face dots can be linked (not unknown names)');
+      assert.ok(tl.hairMoved > 0.02 && tl.hairGap < 0.04, `the linked hair follows the item (moved ${tl.hairMoved.toFixed(3)}, ${tl.hairGap.toFixed(3)} m off)`);
+      assert.ok(tl.mouth > 0.3 && tl.kept === null, `the linked chin opens the mouth as the item goes down (${tl.mouth.toFixed(2)}), not kept by hand`);
+      assert.ok(tl.after < 0.05 && tl.back < 0.01, 'track gone: mouth and hair back');
+      console.log('  ✓ item track 2 on a rigged model: hair bone and mouth linked to the item');
       // Keyframe ghosts of a rigged model: moved fingers / hair show as thin sticks, pointers for head, hands, feet, eyes.
       const gb = await page.evaluate(() => {
         const { companions, interaction } = window.mrHouse;
@@ -1748,6 +1792,83 @@ try {
       await page.evaluate(() => { const { interaction, menu } = window.mrHouse; interaction.animation('clear'); menu.close(); interaction.setPose('stand'); });
       assert.equal(await trackHandle(), null, 'no item track after clearing');
       console.log('  ✓ item track: comes off the hand, keyframed by grip, linked hand follows (also playing), link by trigger, ghosts, save / edit');
+    }
+
+    // Item track, update 2: a linked hand that can't reach bends the spine (hips anchored), then pulls the body
+    // (hips free, a foot anchored stays); linked hips carry the body; anchors saved with the animation.
+    {
+      const r = await page.evaluate(async () => {
+        const { interaction, menu, companions, runtime } = window.mrHouse;
+        const c = companions.selected;
+        const sleep = ms => new Promise(res => setTimeout(res, ms));
+        interaction.clearItems();
+        interaction.setPose('stand');
+        c.setAnchors(null);
+        await sleep(500);
+        menu.open('animate', runtime.getViewerPosition().clone(), runtime.getViewerForward());
+        menu._handle('animtrack:open');
+        menu._handle('trackitem:mug');
+        const out = { anchors0: [...interaction.anim.track.anchors] };
+        const hand = c.grabJointWorld('rHand');
+        const at = v => c.setTrackWorld(c.root.matrixWorld.clone().makeTranslation(v.x, v.y, v.z));
+        const mug = hand.clone().add(c.grabJointWorld('rHand').set(0.05, 0, 0));
+        at(mug);
+        await sleep(200);
+        interaction.toggleTrackLink(c, 'rHand');
+        interaction.animation('add');
+        const hips0 = c.grabJointWorld('hips'), foot0 = c.grabJointWorld('lFoot'), spine0 = c.joints.spine.quaternion.clone();
+        const fwd = c.root.getWorldDirection(hand.clone());
+        const far = mug.clone().addScaledVector(fwd, 1.2);
+        at(far);
+        await sleep(600);
+        out.bend = spine0.angleTo(c.joints.spine.quaternion) / Math.PI * 180;
+        out.hipsStill = c.grabJointWorld('hips').distanceTo(hips0);
+        out.gapAnchored = c.grabJointWorld('rHand').distanceTo(far);
+        interaction.toggleAnchor(c, 'hips');
+        interaction.toggleAnchor(c, 'lFoot');
+        out.anchors1 = [...interaction.anim.track.anchors];
+        await sleep(600);
+        out.hipsMoved = c.grabJointWorld('hips').distanceTo(hips0);
+        out.footStays = c.grabJointWorld('lFoot').distanceTo(foot0);
+        out.gapFree = c.grabJointWorld('rHand').distanceTo(far);
+        interaction.animation('add');
+        // Linked hips: the body rides the item.
+        interaction.toggleTrackLink(c, 'hips');
+        const hipsAt = c.grabJointWorld('hips');
+        at(far.clone().add(c.grabJointWorld('hips').set(0, 0.15, 0)));
+        await sleep(600);
+        out.hipsUp = c.grabJointWorld('hips').y - hipsAt.y;
+        interaction.animation('add');
+        interaction.animation('save');
+        const key = c.poseKey;
+        const saved = structuredClone(window.mrHouse.customPoses.poses[key]);
+        out.saved = { anchors: saved.track.anchors, links: Object.keys(saved.track.links).sort() };
+        c.setAnchors(null);
+        interaction.animation('edit', key);
+        out.editAnchors = [...c.anchors].sort();
+        // Not sticky: once the track is gone the body is back where the pose has it.
+        interaction.animation('clear');
+        menu._handle('animtrack:close');
+        menu.close();
+        interaction.setPose('stand');
+        c.setAnchors(null);
+        await sleep(900);
+        out.back = c.grabJointWorld('hips').distanceTo(hips0);
+        return out;
+      });
+      console.log('    track chain:', JSON.stringify(r, (k, v) => typeof v === 'number' ? +v.toFixed(3) : v));
+      assert.deepEqual(r.anchors0, ['hips'], 'a new track starts with the companion\'s anchors');
+      assert.ok(r.bend > 5 && r.gapAnchored > 0.2, `out of reach: the spine bends towards the item (${r.bend.toFixed(1)}°)`);
+      assert.ok(r.hipsStill < 0.01, 'anchored hips stay');
+      assert.deepEqual(r.anchors1, ['lFoot'], 'anchor changes go into the track');
+      assert.ok(r.hipsMoved > 0.05, `hips free: the body follows (${r.hipsMoved.toFixed(2)} m)`);
+      assert.ok(r.footStays < 0.03, `the anchored foot stays (${r.footStays.toFixed(3)} m)`);
+      assert.ok(r.gapFree < r.gapAnchored - 0.05 && r.gapFree < 0.12, `the hand gets to the item (${r.gapAnchored.toFixed(2)} → ${r.gapFree.toFixed(2)} m)`);
+      assert.ok(Math.abs(r.hipsUp - 0.15) < 0.03, `linked hips ride the item up (${r.hipsUp.toFixed(3)} m)`);
+      assert.deepEqual(r.saved, { anchors: ['lFoot'], links: ['hips', 'rHand'] }, 'anchors and links saved with the animation');
+      assert.deepEqual(r.editAnchors, ['lFoot'], 'Edit puts the animation\'s anchors back');
+      assert.ok(r.back < 0.01, `nothing sticks after the track (${r.back.toFixed(3)} m)`);
+      console.log('  ✓ item track 2: spine bends, body follows up to anchors (saved), linked hips ride the item');
     }
 
     // Keyframe ghosts on a rigged model: sampled from the model's own bones, nothing moved.

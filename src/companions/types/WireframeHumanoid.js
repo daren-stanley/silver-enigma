@@ -99,11 +99,15 @@ const MID_OF = end => LIMBS[end]?.mid;
 const DEFAULT_ANCHORS = ['hips'];
 /**
  * Item track (Animate → Item track): an item keyframed on its own, in the
- * companion's space; linked joints follow it. Every body grab point but the
- * hips can be linked. Hands, feet and the head also turn with the item.
+ * companion's space; linked joints follow it. Every body grab point can be
+ * linked (hips = the whole body rides on the item); rigged models also link
+ * fingertips, mouth, eyes and their other bones. Hands, feet, head and hips
+ * also turn with the item. A linked hand / foot that can't reach bends the
+ * spine, then pulls the body, up to the first anchored joint (anchors are
+ * saved with the animation).
  */
-export const TRACK_LINKABLE = Object.keys(GRAB).filter(joint => joint !== 'hips');
-const TRACK_TURN = { lHand: 'lHand', rHand: 'rHand', lFoot: 'lFoot', rFoot: 'rFoot', head: 'head' };
+export const TRACK_LINKABLE = Object.keys(GRAB);
+const TRACK_TURN = { lHand: 'lHand', rHand: 'rHand', lFoot: 'lFoot', rFoot: 'rFoot', head: 'head', hips: 'hips' };
 const TRACK_SOLVES = 3; // ghosts: solve passes (rigged models catch up between them)
 const round = (v, k) => Math.round(v * k) / k || 0;
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
@@ -329,7 +333,7 @@ export class WireframeHumanoid {
     // Exactly what is shown now (look-at, fingers, extra bones...) goes back afterwards.
     const nodes = [];
     this.root.traverse(node => nodes.push([node, node.position.clone(), node.quaternion.clone()]));
-    const saved = { preview: this._preview, hipsY: this._hipsY, offset: this._offset.clone(), current: {} };
+    const saved = { preview: this._preview, hipsY: this._hipsY, offset: this._offset.clone(), shift: this._trackShift?.clone() ?? null, current: {} };
     const quats = {};
     for (const name in this._current) { saved.current[name] = this._current[name].clone(); quats[name] = new THREE.Quaternion(); }
     this._preview = pose;
@@ -345,7 +349,9 @@ export class WireframeHumanoid {
     let track = null;
     if (pose.track?.links && pose.item) {
       track = this.trackPlace();
-      for (let i = 0; i < TRACK_SOLVES; i++) { this._solveTrack(true); this._afterSample(); }
+      let pins = null;
+      for (let i = 0; i < TRACK_SOLVES; i++) { pins = this._solveTrack(true, pins); this._afterSample(); }
+      if (this._solveTrackBones(true)) this._afterSample();
     }
     this.root.updateWorldMatrix(true, true);
     const points = {};
@@ -369,6 +375,7 @@ export class WireframeHumanoid {
     for (const name in saved.current) this._current[name].copy(saved.current[name]);
     this._hipsY = saved.hipsY;
     this._offset.copy(saved.offset);
+    this._trackShift = saved.shift;
     for (const [node, position, quaternion] of nodes) { node.position.copy(position); node.quaternion.copy(quaternion); }
     this.root.updateWorldMatrix(true, true);
     return points;
@@ -751,7 +758,7 @@ export class WireframeHumanoid {
       const grip = track?.links?.[spot] && ItemRig.library?.grip(track.id);
       if (grip) for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
     }
-    return Object.assign(values, this._heldFine);
+    return Object.assign(values, this._heldFine, this._trackFine);
   }
 
   get fineGrabJoints() { return this.fineRig?.points ?? []; }
@@ -1216,9 +1223,14 @@ export class WireframeHumanoid {
    * models whose bones are longer or shorter than the driver's.
    */
   _solveSwing(pivot, end, worldTarget) {
+    this._swingPoint(pivot, this.grabJointWorld(end, new THREE.Vector3()), worldTarget);
+  }
+
+  /** Turn joint `pivot` so a world point it carries (nowWorld) heads for wantWorld. */
+  _swingPoint(pivot, nowWorld, wantWorld) {
     const from = this._jointWorld(pivot, new THREE.Vector3());
-    const now = this.grabJointWorld(end, new THREE.Vector3()).sub(from);
-    const want = worldTarget.clone().sub(from);
+    const now = nowWorld.clone().sub(from);
+    const want = wantWorld.clone().sub(from);
     if (now.lengthSq() < 1e-8 || want.lengthSq() < 1e-8) return;
     const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
     const joint = this.joints[pivot];
@@ -1297,6 +1309,8 @@ export class WireframeHumanoid {
     const blend = 1 - Math.exp(-9 * delta);
     for (const name in this._current) this._current[name].slerp(this._target[name], blend);
     this._hipsY = THREE.MathUtils.lerp(this._hipsY, this._targetHipsY(), blend);
+    // Last frame's pull by the item track goes; it is worked out again below.
+    if (this._trackShift) { this._offset.sub(this._trackShift); this._trackShift.set(0, 0, 0); }
     this._offset.lerp(this._targetOffset(), blend);
     this._writeJoints();
     if (this._drags.size) this._solveDrags();
@@ -1304,7 +1318,7 @@ export class WireframeHumanoid {
     this._applyBlink(this._blinkAmount(delta));
     if (this._torso) this._torso.scale.z = 0.75 * this.build * (1 + 0.06 * this.breathAmount);
     // A head placed by hand stays put instead of following you.
-    if (viewerPosition && this.lookAtUser && !this._held.neck && !this.track?.links?.head) this._lookAt(viewerPosition, delta);
+    if (viewerPosition && this.lookAtUser && !this._held.neck && !this._trackHoldsHead()) this._lookAt(viewerPosition, delta);
     this._updateHitProxy();
     this._updateAccessories(this._clock);
     this.itemRig.sync(this.currentItems());
@@ -1486,6 +1500,15 @@ export class WireframeHumanoid {
    */
   get track() { return this._trackEdit ?? this.pose?.track ?? null; }
   static canLink(joint) { return TRACK_LINKABLE.includes(joint); }
+  /** Whether this joint / dot can be linked to the track item (GlbHumanoid adds fingertips, face and other bones). */
+  canLink(joint) { return TRACK_LINKABLE.includes(joint); }
+  /** Anchors in force for the item track: the live ones while it is being made, else the animation's own. */
+  _trackAnchors(track = this.track) { return this._trackEdit ? this.anchors : new Set(track?.anchors ?? DEFAULT_ANCHORS); }
+  /** The track turns the head (linked, or anchored while the body is pulled): no looking at you. */
+  _trackHoldsHead() {
+    const track = this.track;
+    return !!track?.links && (!!track.links.head || (Object.keys(track.links).length > 0 && this._trackAnchors(track).has('head')));
+  }
 
   /** Animate → Item track: the track being made (null: none; the pose's own plays). */
   setTrackEdit(track) {
@@ -1543,7 +1566,7 @@ export class WireframeHumanoid {
   /** Where a joint is now, in the track item's frame: a link ({ p, q? }), or null. */
   trackLinkFor(joint) {
     const place = this.trackPlace();
-    if (!place || !TRACK_LINKABLE.includes(joint)) return null;
+    if (!place || !this.canLink(joint)) return null;
     const world = this._trackWorld(place, new THREE.Matrix4());
     const p = this.grabJointWorld(joint, new THREE.Vector3()).applyMatrix4(world.clone().invert()).divideScalar(this.scale);
     const link = { p: p.toArray().map(v => round(v, 1e4)) };
@@ -1560,41 +1583,103 @@ export class WireframeHumanoid {
    * Linked joints follow the track item (after drags; a joint being dragged is
    * left to the hand). Like anchors: hands / feet by IK (elbow / knee keep
    * their bend), elbows / knees by turning the upper arm / thigh, head and
-   * chest by bending the neck / spine. Joint limits hold, without breaking
-   * through. Nothing sticks: the pose's own angles come back each frame.
+   * chest by bending the neck / spine, hips by moving (and turning) the whole
+   * body. A linked hand that can't reach bends the spine towards it (unless
+   * the chest is anchored); a hand / foot still short pulls the body (hips not
+   * anchored), and anchored hands / feet / head / chest hold where the
+   * keyframes have them. Joint limits hold, without breaking through. Nothing
+   * sticks: the pose's own angles and place come back each frame.
+   * pins: anchored joints' spots from an earlier ghost pass (returned).
    */
-  _solveTrack(ghost = false) {
-    const links = this.track?.links;
-    if (!links || this.hidden) return;
-    const names = Object.keys(links);
-    if (!names.length) return;
+  _solveTrack(ghost = false, pins = null) {
+    const track = this.track;
+    const links = track?.links;
+    if (!links || this.hidden) return pins;
+    if (!Object.keys(links).some(joint => GRAB[joint])) return pins; // only finger / face / bone links (GlbHumanoid)
     const place = this.trackPlace();
-    if (!place) return;
+    if (!place) return pins;
     const world = this._trackWorld(place, this._trackM);
     const itemQ = new THREE.Quaternion().setFromRotationMatrix(world);
+    const held = joint => !ghost && this._drags.has(joint);
     const at = joint => {
       const link = links[joint];
-      if (!link || (!ghost && this._drags.has(joint))) return null;
+      if (!link || !GRAB[joint] || held(joint)) return null;
       return {
         point: new THREE.Vector3().fromArray(link.p).multiplyScalar(this.scale).applyMatrix4(world),
         quaternion: link.q ? itemQ.clone().multiply(new THREE.Quaternion().fromArray(link.q)) : null
       };
     };
+    const anchors = this._trackAnchors(track);
+    if (!ghost) {
+      // Start from the keyframes every frame (not last frame's answer), so
+      // anchored joints are held where the animation has them.
+      for (const name in this._current) this._current[name].copy(this._target[name]);
+      this._writeJoints();
+      this._afterSample();
+    }
+    if (!pins) {
+      pins = new Map();
+      for (const joint of anchors) {
+        if (joint === 'hips' || links[joint] || held(joint) || !GRAB[joint]) continue;
+        pins.set(joint, (!ghost && this._pins.get(joint)) || this._pinHere(joint));
+      }
+    }
+    const free = joint => !links[joint] && !anchors.has(joint) && !held(joint);
     const keep = this._held, hits = this._limitHits;
     this._held = { ...keep };
     this._limitHits = new Map();
     this._noBreak = true;
     try {
+      let moved = false; // the body moved or bent: anchored joints go back to their spots
+      const hips = at('hips');
+      if (hips) {
+        if (hips.quaternion) this._holdWorld('hips', hips.quaternion);
+        this._trackShiftBody(hips.point.clone().sub(this.grabJointWorld('hips', new THREE.Vector3())));
+        this._afterSample();
+        moved = true;
+      }
       const chest = at('chest');
-      if (chest) this._swingNow('spine', 'chest', chest.point);
-      const head = at('head');
+      if (chest) { this._swingNow('spine', 'chest', chest.point); this._afterSample(); moved = true; }
+      // A hand / foot that can't reach: the spine bends towards it, then the body follows.
+      for (const end of Object.keys(LIMBS)) {
+        const e = at(end);
+        if (!e || links[MID_OF(end)]) continue;
+        let over = this._overReach(end, e.point);
+        if (over && end.endsWith('Hand') && free('chest')) {
+          const shoulder = this._jointWorld(LIMBS[end].root, new THREE.Vector3());
+          this._swingPoint('spine', shoulder, shoulder.clone().add(over));
+          this._writeJoints();
+          this._afterSample();
+          moved = true;
+          over = this._overReach(end, e.point);
+        }
+        if (over && free('hips')) {
+          this._trackShiftBody(over);
+          // Anchored hands / feet pull it back until they reach their spots again (they win).
+          for (let i = 0; i < 4; i++) {
+            let back = false;
+            this._afterSample();
+            for (const [pin, { point }] of pins) {
+              if (!LIMBS[pin]) continue;
+              const pull = this._overReach(pin, point);
+              if (pull && pull.length() > 0.002) { this._trackShiftBody(pull); back = true; }
+            }
+            if (!back) break;
+          }
+          this._afterSample();
+          moved = true;
+        }
+      }
+      if (moved && pins.has('chest')) { this._swingNow('spine', 'chest', pins.get('chest').point); this._afterSample(); }
+      const head = at('head') ?? (moved && pins.get('head'));
       if (head) {
         this._swingNow('neck', 'head', head.point);
-        this._holdWorld('head', head.quaternion);
+        if (head.quaternion) this._holdWorld('head', head.quaternion);
       }
       for (const end of Object.keys(LIMBS)) {
         const mid = MID_OF(end);
-        const e = at(end), m = at(mid);
+        const e = at(end) ?? (moved && pins.get(end)), m = at(mid) ?? (moved && pins.get(mid));
+        if (held(end) || held(mid)) continue; // the hand has it (anchors already solved with that drag)
         if (e && m) this._hingeTo(end, m.point, e.point);
         else if (m) this._swingNow(LIMBS[end].root, mid, m.point);
         else if (e) this._solveLimb(end, e.point, this._currentPole(end));
@@ -1606,7 +1691,18 @@ export class WireframeHumanoid {
       this._limitHits = hits;
     }
     this._writeJoints();
+    return pins;
   }
+
+  /** Move the body for the item track (worked out again each frame, never kept). */
+  _trackShiftBody(worldVector) {
+    const before = this._offset.clone();
+    this._shiftBody(worldVector);
+    (this._trackShift ??= new THREE.Vector3()).add(this._offset.clone().sub(before));
+  }
+
+  /** GlbHumanoid: fingertips, mouth, eyes and other bones linked to the track item. True if any moved. */
+  _solveTrackBones() { return false; }
 
   /** Show the track item where it is (none without a track). */
   _syncTrackItem() {

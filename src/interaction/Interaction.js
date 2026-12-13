@@ -422,6 +422,7 @@ export class Interaction {
           }
         }
         const track = saved.track ? structuredClone(saved.track) : null;
+        if (track?.anchors) companion.setAnchors(track.anchors); // the animation's anchors (the body bends / moves up to them)
         this.anim = { frames, index: 0, playing: false, editing: key, items, track };
         companion.setTrackEdit(track);
         this._ghostCache = new WeakMap();
@@ -599,7 +600,7 @@ export class Interaction {
       return this.report(`Item track: now the ${name} (same path and links).`);
     }
     this._remember();
-    anim.track = { id, links: {} };
+    anim.track = { id, links: {}, anchors: [...companion.anchors] };
     const items = companion.currentItems();
     const spot = Object.keys(items).find(s => items[s]?.id === id && companion.itemRig.worldMatrix(s));
     let world;
@@ -642,7 +643,7 @@ export class Interaction {
     if (companion !== this.companions.selected) return this.report(`The item track is ${this.companions.selected?.name ?? 'the selected companion'}'s: select ${companion.name} to make one for them.`);
     if (this.anim.playing) return this.report('Stop playing first, then link joints.');
     const label = companion.constructor.limbLabel(joint);
-    if (!companion.constructor.canLink?.(joint)) return this.report(joint === 'hips' ? 'The hips (whole body) can\'t be linked yet: link hands, feet, elbows, knees, head or chest.' : `Only body joints (white dots) can be linked, not the ${label}.`);
+    if (!companion.canLink?.(joint)) return this.report(`The ${label} can't be linked: link body joints (white dots), or on a rigged model fingertips, mouth, eyes and other bones (Joints: Fine / All).`);
     this._remember();
     this._ghostCache = new WeakMap();
     if (track.links[joint]) {
@@ -674,6 +675,13 @@ export class Interaction {
     if (link) track.links[joint] = link;
     this._ghostCache = new WeakMap();
     return true;
+  }
+
+  /** Names of the joints anchored for the item track (menu). */
+  trackAnchorNames() {
+    const companion = this.companions.selected;
+    if (!this.anim.track || !companion) return [];
+    return [...companion.anchors].map(joint => joint === 'hips' ? 'hips' : companion.constructor.limbLabel(joint));
   }
 
   /** Names of the linked joints (menu). */
@@ -1143,6 +1151,8 @@ export class Interaction {
     this._remember();
     const on = companion.toggleAnchor?.(joint);
     if (on === null || on === undefined) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
+    // Making an item track: its anchors are saved with the animation.
+    if (this.anim.track && companion._trackEdit === this.anim.track) { this.anim.track.anchors = [...companion.anchors]; this._ghostCache = new WeakMap(); }
     this.companions.changed('anchor');
     this._redrawMenu();
     const what = joint === 'hips' ? 'hips' : label;

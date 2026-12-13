@@ -399,14 +399,18 @@ export class GlbHumanoid extends WireframeHumanoid {
 
   /** Keyframe values only (nothing set by hand); mouth morphs and extra-bone bookkeeping put back. */
   sampleJoints(pose) {
-    const saved = { fine: this._heldFine, extra: this._heldExtra, move: this._heldMove, applied: new Set(this._extraApplied) };
+    const saved = { fine: this._heldFine, extra: this._heldExtra, move: this._heldMove, applied: new Set(this._extraApplied), trackFine: this._trackFine, trackExtra: this._trackExtra };
     const morphs = (this.fineRig?.mouthMorphs ?? []).map(m => [m, m.mesh.morphTargetInfluences[m.index]]);
     this._heldFine = {};
     this._heldExtra = {};
     this._heldMove = {};
+    this._trackFine = {};
+    this._trackExtra = {};
     try { return super.sampleJoints(pose); } finally {
       this._heldFine = saved.fine;
       this._heldExtra = saved.extra;
+      this._trackFine = saved.trackFine;
+      this._trackExtra = saved.trackExtra;
       this._heldMove = saved.move;
       this._extraApplied = saved.applied;
       for (const [m, value] of morphs) m.mesh.morphTargetInfluences[m.index] = value;
@@ -568,7 +572,7 @@ export class GlbHumanoid extends WireframeHumanoid {
         values[name] = qa.slerp(qb, t).toArray();
       }
     } else Object.assign(values, pose.extra);
-    return Object.assign(values, this._heldExtra);
+    return Object.assign(values, this._heldExtra, this._trackExtra);
   }
 
   _applyExtra() {
@@ -588,21 +592,69 @@ export class GlbHumanoid extends WireframeHumanoid {
   /** Swing the bone so its dot heads for the controller. */
   _solveExtra(drag) {
     const dot = this._extraDots.get(drag.end);
+    if (drag.raw) dot.bone.quaternion.copy(drag.raw); // aim from where the hand asked, not where the limit held it
+    const aimed = this._aimExtra(drag.end, drag.target);
+    if (!aimed) return;
+    drag.raw = aimed.raw;
+    this._heldExtra[dot.bone.name] = aimed.q.toArray().map(v => +v.toFixed(5));
+  }
+
+  /** Swing an extra dot's bone so the dot heads for a world point (within its limits); sets it, returns { q, raw } or null. */
+  _aimExtra(key, target) {
+    const dot = this._extraDots.get(key);
     const bone = dot.bone;
-    if (drag.raw) bone.quaternion.copy(drag.raw); // aim from where the hand asked, not where the limit held it
     bone.updateWorldMatrix(true, false);
     const from = bone.getWorldPosition(new THREE.Vector3());
     const now = this._extraDotWorld(dot).sub(from);
-    const want = drag.target.clone().sub(from);
-    if (now.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return;
+    const want = target.clone().sub(from);
+    if (now.lengthSq() < 1e-10 || want.lengthSq() < 1e-10) return null;
     const delta = new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.normalize());
     const up = bone.parent.getWorldQuaternion(new THREE.Quaternion());
-    let q = up.clone().invert().multiply(delta).multiply(up).multiply(bone.quaternion).normalize();
-    drag.raw = q.clone();
-    q = this._limitMinor(drag.end, q);
+    const raw = up.clone().invert().multiply(delta).multiply(up).multiply(bone.quaternion).normalize();
+    const q = this._limitMinor(key, raw.clone());
     bone.quaternion.copy(q);
     bone.updateMatrixWorld(true);
-    this._heldExtra[bone.name] = q.toArray().map(v => +v.toFixed(5));
+    return { q, raw };
+  }
+
+  canLink(joint) { return super.canLink(joint) || !!this.fineRig?.has(joint) || !!this._extraDots?.has(joint); }
+
+  /**
+   * Fingertips, mouth, eyes and other (purple / pink) bones linked to the item
+   * track: each follows it like a hand-dragged dot would (bones nearest the
+   * body first, so a hair chain aims root to tip). Worked out again every
+   * frame into _trackFine / _trackExtra (never kept).
+   */
+  _solveTrackBones(ghost = false) {
+    const links = this.track?.links;
+    if (!links || this.hidden) return false;
+    const keys = Object.keys(links).filter(key => (this.fineRig?.has(key) || this._extraDots.has(key)) && (ghost || !this._drags.has(key)));
+    if (!keys.length) return false;
+    const place = this.trackPlace();
+    if (!place) return false;
+    const world = this._trackWorld(place, new THREE.Matrix4());
+    const target = key => new THREE.Vector3().fromArray(links[key].p).multiplyScalar(this.scale).applyMatrix4(world);
+    const depth = key => { let d = 0; for (let n = this._extraDots.get(key)?.bone; n; n = n.parent) d++; return d; };
+    const bones = keys.filter(key => this._extraDots.has(key)).sort((a, b) => depth(a) - depth(b));
+    this._trackFine ??= {};
+    this._trackExtra ??= {};
+    this._noBreak = true;
+    try {
+      for (const key of bones) {
+        const aimed = this._aimExtra(key, target(key));
+        if (aimed) this._trackExtra[this._extraDots.get(key).bone.name] = aimed.q.toArray();
+      }
+    } finally { this._noBreak = false; }
+    const fine = keys.filter(key => this.fineRig?.has(key));
+    if (fine.length) {
+      const values = this.fineValues();
+      for (const key of fine) {
+        const point = this.fineRig.pointWorld(key, values, new THREE.Vector3());
+        const value = this.fineRig.solve(key, target(key), this.fineRig.startDrag(key, values, point), values);
+        if (value) { this._trackFine[key] = value; values[key] = value; }
+      }
+    }
+    return true;
   }
 
   _captureExtra() {
@@ -703,9 +755,15 @@ export class GlbHumanoid extends WireframeHumanoid {
 
   update(delta, viewerPosition) {
     super.update(delta, viewerPosition);
+    this._trackFine = {};
+    this._trackExtra = {};
     this._retarget();
     this.fineRig?.apply(this.fineValues());
     this._applyExtra();
+    if (this._solveTrackBones()) {
+      this.fineRig?.apply(this.fineValues());
+      this._applyExtra();
+    }
     this._applyOffsets();
     this._breatheChest();
     this._updateAnchors();

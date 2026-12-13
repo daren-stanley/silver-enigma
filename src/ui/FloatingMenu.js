@@ -437,14 +437,17 @@ export class FloatingMenu extends CanvasPanel {
       this.ctx.fillStyle = links.length ? '#fb923c' : '#94a3b8';
       this.ctx.font = '26px system-ui, sans-serif';
       this.ctx.fillText(links.length ? `Linked: ${links.join(', ')}` : 'Nothing linked yet: Link joints, then the trigger on a joint dot.', 40, 352, W - 80);
+      const anchors = this.actions.trackAnchorNames?.() ?? [];
+      this.ctx.fillStyle = '#60a5fa';
+      this.ctx.font = '24px system-ui, sans-serif';
+      this.ctx.fillText(anchors.length ? `Anchored (saved with it): ${anchors.join(', ')}` : 'Nothing anchored: the whole body follows a linked hand / foot.', 40, 386, W - 80);
       this.ctx.fillStyle = '#64748b';
       this.ctx.font = '22px system-ui, sans-serif';
       [
-        'Linked joints keep where they were next to the item and follow it as far as they reach.',
-        'Anything not linked animates from the keyframes as usual. Hands, feet and head turn with it.',
-        'Grip a linked joint to move it: it stays linked from its new place. Picking a keyframe puts',
-        'the item back where that keyframe has it.'
-      ].forEach((line, i) => this.ctx.fillText(line, 40, 392 + i * 30, W - 80));
+        'Linked joints keep their place next to the item. One that can\'t reach bends the spine,',
+        'then pulls the body, up to anchors (Link off, L-trigger on a dot). Linked hips: body rides it.',
+        'Fine / All joints: link fingertips, mouth, eyes, hair and other bones too.'
+      ].forEach((line, i) => this.ctx.fillText(line, 40, 422 + i * 30, W - 80));
       this._label('Change to another item (same path and links):', 538);
     }
     const items = library?.items ?? [];
