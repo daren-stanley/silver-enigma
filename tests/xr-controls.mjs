@@ -7,7 +7,7 @@
  *
  * Needs Playwright with Chromium (`npx playwright install chromium`).
  */
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
 import { preview } from 'vite';
@@ -2335,6 +2335,51 @@ try {
     await page.waitForFunction(id => window.mrHouse.myRecords.get(id) && !window.mrHouse.myRecords.get(id).parts, id);
     assert.ok(!(await page.evaluate(id => window.mrHouse.library.get(id).partsTagged, id)), 'automatic = no saved tags');
     console.log('  ✓ Parts view: prop on a bone found, parts picked on the model, retagged (group / hidden), saved, back to automatic');
+  }
+  // Offline + install (src/core/Offline.js, dist/sw.js): a fresh browser saves the build, opens with no
+  // connection, then a new build shows "Update ready" and Reload now switches to it.
+  {
+    const swPath = new URL('../dist/sw.js', import.meta.url);
+    const swText = readFileSync(swPath, 'utf8');
+    const context = await browser.newContext({ viewport: { width: 1000, height: 700 } });
+    const off = await context.newPage();
+    const offErrors = [];
+    off.on('pageerror', error => offErrors.push(error.message));
+    try {
+      await off.goto(url);
+      await off.waitForFunction(() => window.mrHouse?.offline.state === 'ready' && navigator.serviceWorker.controller, null, { timeout: 30000 });
+      assert.match(await off.textContent('#offline-state'), /works offline/);
+      const manifest = await off.evaluate(async () => { const href = document.querySelector('link[rel=manifest]').href; return (await fetch(href)).json(); });
+      assert.equal(manifest.short_name, 'MR House');
+      assert.equal(manifest.display, 'standalone');
+      const files = await off.evaluate(async () => (await caches.keys()).length && (await (await caches.open((await caches.keys())[0])).keys()).length);
+      assert.ok(files >= 15, `build saved for offline (${files} files)`);
+      await context.setOffline(true);
+      await off.reload();
+      await off.waitForFunction(() => window.mrHouse?.companions.items.length >= 1 && window.mrHouse.library.get('wire-scout'), null, { timeout: 30000 });
+      assert.match(await off.textContent('#version'), /^v\d+\.\d+\.\d+/);
+      console.log('  ✓ offline: build saved, app opens with no connection (companions, registry, poses)');
+      await context.setOffline(false);
+      writeFileSync(swPath, swText.replace(/const VERSION = "[^"]+";/, 'const VERSION = "99.0.0";'));
+      await off.evaluate(() => window.mrHouse.offline.check());
+      await off.waitForSelector('#update-bar:not([hidden])', { timeout: 30000 });
+      assert.match(await off.textContent('#update-text'), /Update ready: v99\.0\.0/);
+      await Promise.all([off.waitForEvent('load', { timeout: 30000 }), off.click('#update-apply')]);
+      await off.waitForFunction(() => window.mrHouse?.offline.state === 'ready', null, { timeout: 30000 });
+      const running = await off.evaluate(() => new Promise(resolve => {
+        const channel = new MessageChannel();
+        channel.port1.onmessage = event => resolve(event.data.version);
+        navigator.serviceWorker.controller.postMessage('version', [channel.port2]);
+      }));
+      assert.equal(running, '99.0.0', 'Reload now switched to the new build');
+      assert.ok(await off.evaluate(() => document.querySelector('#update-bar').hidden), 'bar gone after the switch');
+      assert.equal((await off.evaluate(() => caches.keys())).length, 1, 'old build removed');
+      assert.deepEqual(offErrors, [], 'no page errors offline');
+      console.log('  ✓ update: new build found, "Update ready" bar, Reload now switches, old copy removed');
+    } finally {
+      writeFileSync(swPath, swText);
+      await context.close();
+    }
   }
   assert.deepEqual(errors, [], 'no console errors');
   console.log('All controller checks passed.');

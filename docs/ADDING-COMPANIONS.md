@@ -941,3 +941,22 @@ Sit & wave, Sit back, Lie down.
 | Menu tabs (on the wrist) | **Room** (pick a companion, Hide / Show, Show all, Rename, remove from the room, add a chosen character), **Poses**, **Animate**, **Hands** (hand shapes, mouth, eyes, fine joints), **Extras** (accessories), **Outfit**, **Clothes** |
 | Right ray + trigger on the menu | Choose; **✕** goes back to the wrist panel. Put both controllers down and the wrist panel and menu hide; pick a controller up to get them back |
 | Rename (Room / Poses tabs) | A keyboard on the menu: ABC/abc, Space, ⌫, Clear, OK |
+
+## 8. Offline and installing on the Quest
+
+The app keeps a copy of itself in the browser (a service worker), so after the first visit it opens with no
+connection. Everything you add (My models, items, poses, sounds, limits) already lives on the headset.
+
+- **Install as an app:** open the page in Quest Browser, wait for **· works offline** next to the version, then
+  use the browser's **Install** option (address bar / ⋯ menu). It appears in your app library as **MR House**
+  and opens full screen. Mixed reality works the same.
+- **Updates:** when you're online the app checks for a new build at start, when you come back to it and every
+  30 minutes. A new build downloads in the background and a green **Update ready: vX.Y.Z** bar appears on the
+  2D page; **Reload now** switches to it. Nothing switches on its own, and never while you're in MR.
+- **Storage:** the app asks the browser to keep its storage even when space runs low. An installed app may keep
+  its own storage separate from the browser tab; if My models look empty in the installed app, add them there.
+- **Offline limits:** only the app itself is saved. New character files still come from the headset's own storage
+  (that works offline too).
+- For developers: `tools/offline-plugin.js` writes `dist/sw.js` after each build (file list + version);
+  `src/core/Offline.js` is the page side; `?nosw` on the URL skips the service worker. Icons:
+  `node tools/make-icons.mjs` → `public/icons/`.
