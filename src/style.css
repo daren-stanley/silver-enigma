@@ -157,3 +157,5 @@ body.rig-open #panel, body.rig-open #roster { visibility: hidden; }
 .rig-move-axis { margin: 6px 0; }
 .rig-move-axis > button { font-size: 13px; padding: 4px 10px; border-left: 4px solid var(--axis); }
 .rig-move-axis > button.on { background: #1e293b; color: #f8fafc; }
+#update-bar { margin: 8px 0; padding: 8px 10px; border-radius: 8px; background: #134e4a; color: #ccfbf1; font-size: 14px; }
+#update-bar button { margin-left: 6px; }

@@ -5,11 +5,15 @@
   <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
   <meta name="theme-color" content="#0b1020">
   <title>MR House Companions</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/png" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" href="./icons/icon-192.png">
 </head>
 <body>
   <main id="app">
     <section id="panel">
-      <h1>MR House <span id="version" class="version"></span></h1>
+      <h1>MR House <span class="version"><span id="version"></span><span id="offline-state"></span></span></h1>
+      <div id="update-bar" hidden><span id="update-text"></span> <button id="update-apply">Reload now</button></div>
       <p class="lede">Wireframe companions for your room · Quest 3 / 3S</p>
       <button id="enter-ar" class="primary">Enter mixed reality</button>
       <p id="status" role="status">Loading companions…</p>

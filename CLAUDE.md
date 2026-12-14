@@ -336,6 +336,15 @@ For a work session (feedback → change → test → PR → deploy) use the
   hips; GLB hair + mouth). Not headset-tested. Not yet: picking the item up / putting it down part way.
 - v0.12.1: Rig view "Copy to <other side>" also copies the bone's location and unlocked moves (`JointLimits.mirrorBone`: x negated /
   x range flipped, y/z kept; the other side's own moves replaced). In test:xr.
+- v0.13.0 offline + install: `tools/offline-plugin.js` (vite `closeBundle`) lists every dist file (skips maps, `_glb-template`) into
+  `tools/sw-template.js` → `dist/sw.js` (VERSION + BUILD baked in, so each build is a new worker). SW: precache on install
+  (`cache: 'reload'`), cache-first with `ignoreSearch` + `ignoreVary` (crossorigin script sends Origin), navigate fallback to
+  index.html, old `mr-house-*` caches deleted on activate, `skipWaiting` only on message, `version` via MessageChannel.
+  `src/core/Offline.js` (`mrHouse.offline`: state off/installing/ready/update, `check()` at start / visible / 30 min,
+  `navigator.storage.persist`; PROD only, `?nosw` skips). Page: `#offline-state` ("works offline"), `#update-bar` + **Reload now**
+  (ignored while presenting). `public/manifest.webmanifest` (standalone, `./` scope) + `public/icons/` (from `tools/make-icons.mjs`).
+  test:xr: fresh context saves build, opens offline, rewritten sw.js → bar → switch. Not headset-tested: Quest Browser Install, and
+  whether the installed app shares IndexedDB / localStorage with the browser tab.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

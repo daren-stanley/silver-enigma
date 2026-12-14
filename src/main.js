@@ -23,6 +23,7 @@ import { JointLimits } from './companions/jointLimits.js';
 import { WireframeHumanoid } from './companions/types/WireframeHumanoid.js';
 import { RigView } from './ui/RigView.js';
 import { PartsView } from './ui/PartsView.js';
+import { Offline } from './core/Offline.js';
 import './style.css';
 
 const $ = selector => document.querySelector(selector);
@@ -46,6 +47,21 @@ const ui = {
 $('#version').textContent = `v${__APP_VERSION__} · ${__APP_BUILD__}`;
 $('#version').title = `Built ${__APP_BUILD__}`;
 console.info(`[mr-house] v${__APP_VERSION__} built ${__APP_BUILD__}`);
+// Offline copy + "Update ready" bar (src/core/Offline.js, dist/sw.js).
+const OFFLINE_TEXT = { off: '', installing: 'saving for offline…', ready: 'works offline', update: 'works offline' };
+const offline = new Offline({
+  onState: state => { $('#offline-state').textContent = OFFLINE_TEXT[state] ? ` · ${OFFLINE_TEXT[state]}` : ''; },
+  onUpdate: update => {
+    $('#update-text').textContent = `Update ready${update.version ? `: v${update.version}` : ''}. It's downloaded; reload to use it (your characters, poses and settings stay).`;
+    $('#update-bar').hidden = false;
+  }
+});
+$('#update-apply').addEventListener('click', () => {
+  if (runtime.presenting) return; // never swap builds in the middle of MR
+  $('#update-apply').disabled = true;
+  offline.update?.apply();
+});
+offline.start();
 const runtime = createRuntime($('#app'));
 const storage = new StorageManager();
 // public/ is copied to the site root by Vite, so this works on GitHub Pages too.
@@ -151,7 +167,7 @@ customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
-window.mrHouse = { partsView, openParts: id => openParts(id), get myRecords() { return records; }, jointLimits, get rigView() { return rigView; }, items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
+window.mrHouse = { offline, partsView, openParts: id => openParts(id), get myRecords() { return records; }, jointLimits, get rigView() { return rigView; }, items, sounds, get tags() { return tags; }, get thumbnails() { return thumbnails; }, renderRoster: () => renderRoster(), runtime, library, customPoses, accessories, companions, input, interaction, preview, hud, menu, roomItems, get bonePicker() { return bonePicker; } };
 
 function refreshUi() {
   const selected = companions.selected;
