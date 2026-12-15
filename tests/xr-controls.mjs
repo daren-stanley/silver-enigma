@@ -1852,6 +1852,12 @@ try {
         at(far.clone().add(c.grabJointWorld('hips').set(0, 0.15, 0)));
         await sleep(600);
         out.hipsUp = c.grabJointWorld('hips').y - hipsAt.y;
+        out.footPlanted = c.grabJointWorld('lFoot').distanceTo(foot0);
+        // The planted foot holds the body down; freed, the linked hips ride the item up.
+        interaction.toggleAnchor(c, 'lFoot');
+        await sleep(600);
+        out.hipsUpFree = c.grabJointWorld('hips').y - hipsAt.y;
+        interaction.toggleAnchor(c, 'lFoot');
         interaction.animation('add');
         interaction.animation('save');
         const key = c.poseKey;
@@ -1878,11 +1884,134 @@ try {
       assert.ok(r.hipsMoved > 0.05, `hips free: the body follows (${r.hipsMoved.toFixed(2)} m)`);
       assert.ok(r.footStays < 0.03, `the anchored foot stays (${r.footStays.toFixed(3)} m)`);
       assert.ok(r.gapFree < r.gapAnchored - 0.05 && r.gapFree < 0.12, `the hand gets to the item (${r.gapAnchored.toFixed(2)} → ${r.gapFree.toFixed(2)} m)`);
-      assert.ok(Math.abs(r.hipsUp - 0.15) < 0.03, `linked hips ride the item up (${r.hipsUp.toFixed(3)} m)`);
+      assert.ok(r.hipsUp < 0.1 && r.footPlanted < 0.03, `an anchored foot holds the linked hips down (${r.hipsUp.toFixed(3)} m up, foot ${r.footPlanted.toFixed(3)} m)`);
+      assert.ok(Math.abs(r.hipsUpFree - 0.15) < 0.03, `foot freed: linked hips ride the item up (${r.hipsUpFree.toFixed(3)} m)`);
       assert.deepEqual(r.saved, { anchors: ['lFoot'], links: ['hips', 'rHand'] }, 'anchors and links saved with the animation');
       assert.deepEqual(r.editAnchors, ['lFoot'], 'Edit puts the animation\'s anchors back');
       assert.ok(r.back < 0.01, `nothing sticks after the track (${r.back.toFixed(3)} m)`);
       console.log('  ✓ item track 2: spine bends, body follows up to anchors (saved), linked hips ride the item');
+    }
+
+    // Item track with anchored feet (Daren's report: feet flew over the head, and jumped back there when let go).
+    // Keyframes for a turning item, feet anchored in keyframe 1, hands + knees + hips linked: the feet stay on
+    // their spots in every keyframe, ghost and while playing, legs never fold over, a foot dragged and let go stays.
+    for (const kind of ['rigged', 'wireframe']) {
+      const r = await page.evaluate(async kind => {
+        const { interaction, menu, companions, runtime } = window.mrHouse;
+        const before = companions.selected;
+        const c = kind === 'rigged' ? before : companions.items.find(item => !item.model && !item.hidden);
+        if (!c) return null;
+        companions.select(c);
+        const sleep = ms => new Promise(res => setTimeout(res, ms));
+        const V = () => c.grabJointWorld('hips').set(0, 0, 0);
+        interaction.clearItems();
+        interaction.setPose('stand');
+        c.setAnchors(null);
+        await sleep(500);
+        menu.open('animate', runtime.getViewerPosition().clone(), runtime.getViewerForward());
+        menu._handle('animtrack:open');
+        menu._handle('trackitem:mug');
+        const fwd = c.root.getWorldDirection(V());
+        const at = (v, ax) => {
+          const m = c.root.matrixWorld.clone().setPosition(0, 0, 0).multiply(c.root.matrixWorld.clone().makeRotationX(ax));
+          c.setTrackWorld(m.setPosition(v));
+        };
+        const A = c.grabJointWorld('chest').addScaledVector(fwd, 0.3);
+        at(A, 0); await sleep(150);
+        interaction.animation('add');
+        at(A.clone().addScaledVector(fwd, 0.12).add(V().set(0, 0.12, 0)), 0.5); await sleep(150);
+        interaction.animation('add');
+        at(A.clone().addScaledVector(fwd, 0.05).add(V().set(0, 0.6, 0)), 1.6); await sleep(150);
+        interaction.animation('add');
+        interaction.animation('sel', 0);
+        await sleep(500);
+        interaction.toggleAnchor(c, 'lFoot');
+        interaction.toggleAnchor(c, 'rFoot');
+        const spot = { lFoot: c.grabJointWorld('lFoot'), rFoot: c.grabJointWorld('rFoot') };
+        for (const joint of ['rHand', 'lHand', 'lShin', 'rShin', 'hips']) interaction.toggleTrackLink(c, joint);
+        const out = { kind, spots: Object.keys(interaction.anim.track.spots ?? {}).sort(), frames: [], play: [] };
+        const up = V();
+        const check = () => {
+          const err = Math.max(...['lFoot', 'rFoot'].map(j => c.grabJointWorld(j).distanceTo(spot[j])));
+          const hips = c.grabJointWorld('hips').y;
+          // Knee between foot and hips (height), hips upright: the legs are not folded over or twisted up.
+          const fold = Math.max(...['l', 'r'].map(s => {
+            const knee = c.grabJointWorld(`${s}Shin`).y, foot = c.grabJointWorld(`${s}Foot`).y;
+            return Math.max(foot - knee, knee - hips);
+          }));
+          const upright = up.set(0, 1, 0).applyQuaternion(c.joints.hips.getWorldQuaternion(c.root.quaternion.clone())).y;
+          return { err, fold, upright, footY: Math.max(c.grabJointWorld('lFoot').y, c.grabJointWorld('rFoot').y) - c.root.getWorldPosition(V()).y, head: c.grabJointWorld('head').y };
+        };
+        for (const i of [1, 2, 0]) {
+          interaction.animation('sel', i);
+          await sleep(450);
+          out.frames.push(check());
+        }
+        // Ghost of keyframe 3 (the turned item), from keyframe 2.
+        interaction.animation('sel', 1);
+        await sleep(300);
+        const g = c.sampleJoints(interaction._framePose(interaction.anim.frames[2]));
+        out.ghostErr = Math.max(...['lFoot', 'rFoot'].map(j => c.root.localToWorld(g[j].clone()).distanceTo(spot[j])));
+        // Keyframe 2: drag the left foot out a little and let go: it stays there (its new spot) from then on.
+        const want = spot.lFoot.clone().add(V().set(0.05, 0, 0.06).applyQuaternion(c.root.quaternion));
+        const hand = {};
+        const dragFoot = async () => {
+          interaction._remember(); // as a grip on a joint does
+          c.startLimbDrag('lFoot', null);
+          c.dragLimb(want, null, 'lFoot');
+          await sleep(450);
+          const held = c.grabJointWorld('lFoot');
+          interaction.grabs.set(hand, { companion: c, joint: 'lFoot' });
+          interaction.endGrab(hand);
+          await sleep(400);
+          return held;
+        };
+        let held = await dragFoot();
+        out.letGo = c.grabJointWorld('lFoot').distanceTo(held);
+        // Undo puts the old spot back (and the foot on it).
+        interaction.undo();
+        await sleep(400);
+        const back = interaction.anim.track.spots.lFoot;
+        out.undoSpot = c.root.localToWorld(V().fromArray(back.p).multiplyScalar(c.scale)).distanceTo(spot.lFoot);
+        out.undoFoot = c.grabJointWorld('lFoot').distanceTo(spot.lFoot);
+        held = await dragFoot();
+        spot.lFoot = held;
+        interaction.animation('sel', 2);
+        await sleep(400);
+        out.newSpot = check().err;
+        interaction.animation('play');
+        for (let i = 0; i < 10; i++) { await sleep(250); out.play.push(check()); }
+        interaction.animation('save');
+        const saved = structuredClone(window.mrHouse.customPoses.poses[c.poseKey]);
+        out.savedSpots = Object.keys(saved.track.spots ?? {}).sort();
+        await sleep(600);
+        out.savedPlay = check();
+        interaction.animation('clear');
+        menu._handle('animtrack:close');
+        menu.close();
+        interaction.setPose('stand');
+        c.setAnchors(null);
+        companions.select(before);
+        await sleep(300);
+        return out;
+      }, kind);
+      if (!r) continue;
+      const fx = (k, v) => typeof v === 'number' ? +v.toFixed(3) : v;
+      console.log(`    track anchors (${kind}):`, JSON.stringify({ ...r, play: undefined, playErr: Math.max(...r.play.map(p => p.err)), playFold: Math.max(...r.play.map(p => p.fold)) }, fx));
+      assert.deepEqual(r.spots, ['lFoot', 'rFoot'], 'anchoring a foot while making a track keeps its spot');
+      for (const [i, f] of r.frames.entries()) {
+        assert.ok(f.err < 0.02, `${kind}: anchored feet stay on their spots in keyframe ${[2, 3, 1][i]} (${f.err.toFixed(3)} m)`);
+        assert.ok(f.fold < 0, `${kind}: knees between feet and hips, keyframe ${[2, 3, 1][i]} (${f.fold.toFixed(3)})`);
+        assert.ok(f.upright > 0.9 && f.footY < 0.15, `${kind}: body upright, feet on the floor (${f.upright.toFixed(2)}, ${f.footY.toFixed(2)} m)`);
+      }
+      assert.ok(r.ghostErr < 0.02, `${kind}: ghost keeps the feet planted (${r.ghostErr.toFixed(3)} m)`);
+      assert.ok(r.letGo < 0.01, `${kind}: a dragged anchored foot stays where it was let go (${r.letGo.toFixed(3)} m)`);
+      assert.ok(r.newSpot < 0.02, `${kind}: its new spot holds in the other keyframes (${r.newSpot.toFixed(3)} m)`);
+      assert.ok(r.undoSpot < 0.005 && r.undoFoot < 0.02, `${kind}: undo puts the old spot back (${r.undoSpot.toFixed(3)} / ${r.undoFoot.toFixed(3)} m)`);
+      for (const p of r.play) assert.ok(p.err < 0.02 && p.fold < 0 && p.footY < 0.15, `${kind}: planted while playing (${JSON.stringify(p, fx)})`);
+      assert.deepEqual(r.savedSpots, ['lFoot', 'rFoot'], 'spots saved with the animation');
+      assert.ok(r.savedPlay.err < 0.02 && r.savedPlay.fold < 0, `${kind}: saved animation keeps them planted (${r.savedPlay.err.toFixed(3)} m)`);
+      console.log(`  ✓ item track (${kind}): anchored feet stay planted in every keyframe, ghost and playback; let go stays`);
     }
 
     // Keyframe ghosts on a rigged model: sampled from the model's own bones, nothing moved.

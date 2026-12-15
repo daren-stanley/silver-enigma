@@ -110,6 +110,13 @@ export const TRACK_LINKABLE = Object.keys(GRAB);
 const TRACK_TURN = { lHand: 'lHand', rHand: 'rHand', lFoot: 'lFoot', rFoot: 'rFoot', head: 'head', hips: 'hips' };
 const TRACK_SOLVES = 3; // ghosts: solve passes (rigged models catch up between them)
 const round = (v, k) => Math.round(v * k) / k || 0;
+/** A world turn reduced to its heading (about the vertical); null if it faces straight up / down. */
+const uprightTurn = q => {
+  const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+  forward.y = 0;
+  if (forward.lengthSq() < 1e-6) return null;
+  return new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.atan2(forward.x, forward.z));
+};
 const LEG_JOINTS = ['lThigh', 'lShin', 'lFoot', 'rThigh', 'rShin', 'rFoot'];
 const hasLegs = joints => LEG_JOINTS.some(name => joints?.[name]);
 
@@ -968,13 +975,13 @@ export class WireframeHumanoid {
   }
 
   /** How far (world metres, and which way) a target lies beyond what the limb can reach from where the body is now. */
-  _overReach(end, worldTarget) {
+  _overReach(end, worldTarget, k = 0.98) {
     const { root } = LIMBS[end];
     const rootJ = this.joints[root], midJ = this.joints[LIMBS[end].mid], endJ = this.joints[end];
     const from = rootJ.getWorldPosition(new THREE.Vector3());
     const to = this._driverTarget(end, worldTarget).sub(from);
     const scale = rootJ.getWorldScale(new THREE.Vector3()).x;
-    const reach = (midJ.position.length() + endJ.position.length()) * scale * 0.98;
+    const reach = (midJ.position.length() + endJ.position.length()) * scale * k;
     const length = to.length();
     return length > reach ? to.multiplyScalar((length - reach) / length) : null;
   }
@@ -1580,15 +1587,45 @@ export class WireframeHumanoid {
   }
 
   /**
+   * Where an anchored joint is now, kept as its spot for the whole item track
+   * (every keyframe and playback): { p (root space, figure units), q (world
+   * turn in root space) }. Null for the hips (anchored hips = the body's place).
+   */
+  trackSpotFor(joint) {
+    if (!GRAB[joint] || joint === 'hips') return null;
+    this.root.updateWorldMatrix(true, true);
+    const { point, quaternion } = this._pinHere(joint);
+    const p = this.root.worldToLocal(point).divideScalar(this.scale);
+    const q = this.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(quaternion);
+    return { p: p.toArray().map(v => round(v, 1e4)), q: q.toArray().map(v => round(v, 1e5)) };
+  }
+
+  /** An anchored joint's spot for the track, in the world ({ point, quaternion }), or null if it has none saved. */
+  _trackSpot(track, joint) {
+    const spot = track?.spots?.[joint];
+    if (!spot) return null;
+    this.root.updateWorldMatrix(true, false);
+    return {
+      point: new THREE.Vector3().fromArray(spot.p).multiplyScalar(this.scale).applyMatrix4(this.root.matrixWorld),
+      quaternion: this.root.getWorldQuaternion(new THREE.Quaternion()).multiply(new THREE.Quaternion().fromArray(spot.q))
+    };
+  }
+
+  /**
    * Linked joints follow the track item (after drags; a joint being dragged is
    * left to the hand). Like anchors: hands / feet by IK (elbow / knee keep
    * their bend), elbows / knees by turning the upper arm / thigh, head and
    * chest by bending the neck / spine, hips by moving (and turning) the whole
    * body. A linked hand that can't reach bends the spine towards it (unless
    * the chest is anchored); a hand / foot still short pulls the body (hips not
-   * anchored), and anchored hands / feet / head / chest hold where the
-   * keyframes have them. Joint limits hold, without breaking through. Nothing
-   * sticks: the pose's own angles and place come back each frame.
+   * anchored). Anchored joints stay on their spots (`track.spots`: where they
+   * were anchored or last let go, the same in every keyframe; older tracks
+   * without spots: where the keyframe has them) and win: the body is pulled
+   * back until anchored hands / feet reach them, linked hips only turn the body
+   * about the vertical while a foot is anchored, and a linked elbow / knee of an
+   * anchored hand / foot only sets which way it bends. Joint limits hold,
+   * without breaking through. Nothing sticks: the pose's own angles and place
+   * come back each frame.
    * pins: anchored joints' spots from an earlier ghost pass (returned).
    */
   _solveTrack(ghost = false, pins = null) {
@@ -1611,8 +1648,7 @@ export class WireframeHumanoid {
     };
     const anchors = this._trackAnchors(track);
     if (!ghost) {
-      // Start from the keyframes every frame (not last frame's answer), so
-      // anchored joints are held where the animation has them.
+      // Start from the keyframes every frame (not last frame's answer).
       for (const name in this._current) this._current[name].copy(this._target[name]);
       this._writeJoints();
       this._afterSample();
@@ -1621,25 +1657,40 @@ export class WireframeHumanoid {
       pins = new Map();
       for (const joint of anchors) {
         if (joint === 'hips' || links[joint] || held(joint) || !GRAB[joint]) continue;
-        pins.set(joint, (!ghost && this._pins.get(joint)) || this._pinHere(joint));
+        pins.set(joint, this._trackSpot(track, joint) || (!ghost && this._pins.get(joint)) || this._pinHere(joint));
       }
     }
     const free = joint => !links[joint] && !anchors.has(joint) && !held(joint);
+    // Anchored hands / feet pull the body back until they reach their spots again (they win).
+    const pullBack = () => {
+      for (let i = 0; i < 4; i++) {
+        let back = false;
+        this._afterSample();
+        for (const [pin, { point }] of pins) {
+          if (!LIMBS[pin]) continue;
+          const pull = this._overReach(pin, point, 0.995); // only as far as it must: a planted leg may stay straight
+          if (pull && pull.length() > 0.002) { this._trackShiftBody(pull); back = true; }
+        }
+        if (!back) break;
+      }
+      this._afterSample();
+    };
     const keep = this._held, hits = this._limitHits;
     this._held = { ...keep };
     this._limitHits = new Map();
     this._noBreak = true;
     try {
-      let moved = false; // the body moved or bent: anchored joints go back to their spots
       const hips = at('hips');
       if (hips) {
-        if (hips.quaternion) this._holdWorld('hips', hips.quaternion);
+        // Feet planted: the body turns with the item only about the vertical (tipping it would lift / twist the legs).
+        const planted = pins.has('lFoot') || pins.has('rFoot');
+        const turn = hips.quaternion && (planted ? uprightTurn(hips.quaternion) : hips.quaternion);
+        if (turn) this._holdWorld('hips', turn);
         this._trackShiftBody(hips.point.clone().sub(this.grabJointWorld('hips', new THREE.Vector3())));
-        this._afterSample();
-        moved = true;
+        pullBack();
       }
       const chest = at('chest');
-      if (chest) { this._swingNow('spine', 'chest', chest.point); this._afterSample(); moved = true; }
+      if (chest) { this._swingNow('spine', 'chest', chest.point); this._afterSample(); }
       // A hand / foot that can't reach: the spine bends towards it, then the body follows.
       for (const end of Object.keys(LIMBS)) {
         const e = at(end);
@@ -1650,37 +1701,28 @@ export class WireframeHumanoid {
           this._swingPoint('spine', shoulder, shoulder.clone().add(over));
           this._writeJoints();
           this._afterSample();
-          moved = true;
           over = this._overReach(end, e.point);
         }
         if (over && free('hips')) {
           this._trackShiftBody(over);
-          // Anchored hands / feet pull it back until they reach their spots again (they win).
-          for (let i = 0; i < 4; i++) {
-            let back = false;
-            this._afterSample();
-            for (const [pin, { point }] of pins) {
-              if (!LIMBS[pin]) continue;
-              const pull = this._overReach(pin, point);
-              if (pull && pull.length() > 0.002) { this._trackShiftBody(pull); back = true; }
-            }
-            if (!back) break;
-          }
-          this._afterSample();
-          moved = true;
+          pullBack();
         }
       }
-      if (moved && pins.has('chest')) { this._swingNow('spine', 'chest', pins.get('chest').point); this._afterSample(); }
-      const head = at('head') ?? (moved && pins.get('head'));
+      if (pins.has('chest')) { this._swingNow('spine', 'chest', pins.get('chest').point); this._afterSample(); }
+      const head = at('head') ?? pins.get('head');
       if (head) {
         this._swingNow('neck', 'head', head.point);
         if (head.quaternion) this._holdWorld('head', head.quaternion);
       }
       for (const end of Object.keys(LIMBS)) {
         const mid = MID_OF(end);
-        const e = at(end) ?? (moved && pins.get(end)), m = at(mid) ?? (moved && pins.get(mid));
         if (held(end) || held(mid)) continue; // the hand has it (anchors already solved with that drag)
-        if (e && m) this._hingeTo(end, m.point, e.point);
+        const linkEnd = at(end), linkMid = at(mid);
+        const pinEnd = !linkEnd && pins.get(end), pinMid = !linkMid && pins.get(mid);
+        const e = linkEnd || pinEnd, m = linkMid || pinMid;
+        // Anchored hand / foot: it stays on its spot; a linked elbow / knee only says which way the limb bends.
+        if (pinEnd && !pinMid) this._solveLimbToSpot(end, pinEnd.point, linkMid?.point ?? this._currentPole(end));
+        else if (e && m) this._hingeTo(end, m.point, e.point);
         else if (m) this._swingNow(LIMBS[end].root, mid, m.point);
         else if (e) this._solveLimb(end, e.point, this._currentPole(end));
         if (e?.quaternion) this._holdWorld(end, e.quaternion);
@@ -1692,6 +1734,31 @@ export class WireframeHumanoid {
     }
     this._writeJoints();
     return pins;
+  }
+
+  /**
+   * IK an anchored hand / foot onto its spot, bending towards poleWorld; if the
+   * joint limits then keep it off the spot (e.g. a pole behind a knee would
+   * need the hip to twist round), bend the limb its usual way instead.
+   */
+  _solveLimbToSpot(end, point, poleWorld) {
+    this._solveLimb(end, point, poleWorld);
+    if (!poleWorld) return;
+    this._afterSample();
+    const miss = this.grabJointWorld(end, new THREE.Vector3()).distanceTo(point);
+    if (miss < 0.01 * this.scale) return;
+    const { root, mid } = LIMBS[end];
+    const saved = [root, mid].map(name => [name, this._current[name].clone(), this._target[name].clone(), this._held[name]?.clone()]);
+    this._solveLimb(end, point, null);
+    this._afterSample();
+    if (this.grabJointWorld(end, new THREE.Vector3()).distanceTo(point) < miss - 1e-4) return;
+    for (const [name, current, target, held] of saved) {
+      this._current[name].copy(current);
+      this._target[name].copy(target);
+      if (held) this._held[name] = held; else delete this._held[name];
+    }
+    this._writeJoints();
+    this._afterSample();
   }
 
   /** Move the body for the item track (worked out again each frame, never kept). */

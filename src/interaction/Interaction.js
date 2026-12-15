@@ -163,7 +163,8 @@ export class Interaction {
   _remember() {
     this.undoStack.push({
       companions: new Map(this.companions.items.map(companion => [companion, companion.snapshot()])),
-      room: this.roomItems?.serialize()
+      room: this.roomItems?.serialize(),
+      track: this.anim.track && { of: this.anim.track, links: structuredClone(this.anim.track.links), anchors: [...(this.anim.track.anchors ?? [])], spots: structuredClone(this.anim.track.spots ?? {}) }
     });
     if (this.undoStack.length > UNDO_STEPS) this.undoStack.shift();
     this._redrawMenu();
@@ -180,6 +181,10 @@ export class Interaction {
     for (const [hand, grab] of this.grabs) { this.grabs.delete(hand); if (grab.joint) grab.companion.endLimbDrag(grab.joint); }
     for (const [companion, snap] of step.companions) if (this.companions.items.includes(companion)) companion.restoreSnapshot(snap);
     if (step.room && this.roomItems) { this.roomItems.restore(step.room); this.roomItems.save(); }
+    if (step.track && step.track.of === this.anim.track) {
+      Object.assign(this.anim.track, { links: step.track.links, anchors: step.track.anchors, spots: step.track.spots });
+      this._ghostCache = new WeakMap();
+    }
     this.companions.changed('pose');
     this.report(`Undone. ${this.undoStack.length ? `${this.undoStack.length} more to undo.` : 'Nothing more to undo.'}`);
   }
@@ -600,7 +605,7 @@ export class Interaction {
       return this.report(`Item track: now the ${name} (same path and links).`);
     }
     this._remember();
-    anim.track = { id, links: {}, anchors: [...companion.anchors] };
+    anim.track = { id, links: {}, anchors: [...companion.anchors], spots: {} };
     const items = companion.currentItems();
     const spot = Object.keys(items).find(s => items[s]?.id === id && companion.itemRig.worldMatrix(s));
     let world;
@@ -618,6 +623,7 @@ export class Interaction {
     }
     companion.setTrackEdit(anim.track);
     companion.setTrackWorld(world);
+    for (const anchored of companion.anchors) this._respot(companion, anchored);
     const joint = spot && SPOTS[spot]?.hand ? spot : null;
     if (joint) anim.track.links[joint] = companion.trackLinkFor(joint);
     // Keyframes made before the track: the item starts where it is now in each of them.
@@ -675,6 +681,21 @@ export class Interaction {
     if (link) track.links[joint] = link;
     this._ghostCache = new WeakMap();
     return true;
+  }
+
+  /**
+   * An anchored joint's spot for the item track: where it is now (anchored, or
+   * let go after a drag). It stays there in every keyframe and while playing.
+   */
+  _respot(companion, joint) {
+    const track = this.anim.track;
+    if (!track || companion._trackEdit !== track || joint === 'hips') return false;
+    track.spots ??= {};
+    const spot = companion.isAnchored?.(joint) && companion.trackSpotFor?.(joint);
+    if (spot) track.spots[joint] = spot;
+    else delete track.spots[joint];
+    this._ghostCache = new WeakMap();
+    return !!spot;
   }
 
   /** Names of the joints anchored for the item track (menu). */
@@ -1152,7 +1173,11 @@ export class Interaction {
     const on = companion.toggleAnchor?.(joint);
     if (on === null || on === undefined) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
     // Making an item track: its anchors are saved with the animation.
-    if (this.anim.track && companion._trackEdit === this.anim.track) { this.anim.track.anchors = [...companion.anchors]; this._ghostCache = new WeakMap(); }
+    if (this.anim.track && companion._trackEdit === this.anim.track) {
+      this.anim.track.anchors = [...companion.anchors];
+      this._respot(companion, joint); // anchored: stays here in every keyframe
+      this._ghostCache = new WeakMap();
+    }
     this.companions.changed('anchor');
     this._redrawMenu();
     const what = joint === 'hips' ? 'hips' : label;
@@ -1301,6 +1326,7 @@ export class Interaction {
     if (grab.joint) {
       grab.companion.endLimbDrag(grab.joint);
       this.companions.changed('pose');
+      if (grab.companion.isAnchored?.(grab.joint)) this._respot(grab.companion, grab.joint); // an anchored joint stays where it was let go
       if (this._relink(grab.companion, grab.joint)) return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there next to the item (still linked).`);
       const pinned = grab.companion.isAnchored?.(grab.joint) && grab.joint !== 'hips' ? ' and is anchored (blue ring; left trigger frees it)' : '';
       return this.report(`${grab.companion.name}'s ${grab.companion.constructor.limbLabel(grab.joint)} stays there${pinned}. Poses menu → Save pose keeps it; A/B resets.`);
