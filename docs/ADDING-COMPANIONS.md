@@ -780,11 +780,16 @@ the animation (Edit ▶ brings it back).
 **Anchors bound the chain.** A linked hand the arm can't reach bends the
 spine towards the item (unless the chest is anchored); if it still can't
 reach and the hips aren't anchored, the whole body follows, while anchored
-hands / feet / head / chest stay where the keyframes have them (e.g. anchor a
-foot and free the hips: reaching for the item leans and steps the body over
-that planted foot). Anchor with Link joints off: the left trigger on a dot.
-The anchors in force are listed in the Item track panel and saved with the
-animation; Edit ▶ puts them back.
+hands / feet / head / chest stay planted (e.g. anchor a foot and free the
+hips: reaching for the item leans and steps the body over that planted
+foot). An anchored joint stays on the spot where you anchored it — the same
+spot in every keyframe and while playing; grip it, move it and let go to give
+it a new spot. Anchors win over links: the body is pulled back so anchored
+feet keep reaching the floor, linked hips only turn the body about the
+vertical while a foot is anchored, and a linked knee / elbow of an anchored
+foot / hand only sets which way it bends. Anchor with Link joints off: the
+left trigger on a dot. The anchors in force are listed in the Item track
+panel and saved with the animation; Edit ▶ puts them back.
 
 Joint dots keep the same size to your eye however close you get (they are
 sized for about 1 m away), in the headset and in the Rig view when you zoom.

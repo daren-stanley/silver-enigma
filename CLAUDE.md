@@ -345,6 +345,16 @@ For a work session (feedback → change → test → PR → deploy) use the
   (ignored while presenting). `public/manifest.webmanifest` (standalone, `./` scope) + `public/icons/` (from `tools/make-icons.mjs`).
   test:xr: fresh context saves build, opens offline, rewritten sw.js → bar → switch. Not headset-tested: Quest Browser Install, and
   whether the installed app shares IndexedDB / localStorage with the browser tab.
+- v0.13.1 item track + anchored feet fix (Daren: anchored ankles flew over the head, jumped back there when let go). Causes: anchored
+  joints were only re-held when the body "moved", so a linked knee swung the whole straight leg (foot to hip height, knee below
+  foot); linked hips carried the body (and its tilt) away from planted feet; pins were re-taken from each keyframe's pose, so a
+  foot let go went back to the keyframe's place. Now `track.spots` {joint: {p, q}} (root space, figure units; `trackSpotFor`,
+  `_trackSpot`) = where each joint was anchored / last let go (`Interaction._respot` on create, toggleAnchor, endGrab), the
+  same in every keyframe / ghost / playback (old tracks without spots: keyframe place). `_solveTrack` always holds pins; feet
+  pull the body back (`_overReach(…, 0.995)`), linked hips turn only about the vertical while a foot is anchored (`uprightTurn`),
+  a linked knee / elbow of an anchored foot / hand only sets the bend (`_solveLimbToSpot`, default bend if limits miss).
+  Undo covers the track's links / anchors / spots. In test:xr (rigged + wireframe; knees-linked and hips-linked + item turned 120°). Not headset-tested.
+  Two agents fixed it independently; this is agent B's (agent A's missed the knee-linked case: feet 0.87 m off).
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
