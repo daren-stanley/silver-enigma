@@ -506,8 +506,24 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
    moved. (Grip a joint + trigger on the same controller still works too.)
    With joints shown, the dot a controller is next to (or holding) gets a
    **name tag** (on rigged models with the model's own bone name too).
-   Anchored joints get a **blue ring**. Every white (body) dot can be anchored:
-   hips, chest, head, elbows, knees, hands and feet (not fingers or extra bones).
+   Anchored joints get a **blue ring**. Every dot can be anchored: hips, chest,
+   head, elbows, knees, hands, feet, and (Joints: Fine / All on a rigged model)
+   fingertips, mouth, eyes, hair and other bones.
+   - An anchored joint **stays on its spot all the time**: while other joints
+     move, while the companion breathes and between keyframes.
+   - **The body stops** when its anchors let it go no further. Anchor both
+     hands and both feet and pull the hips: arms, legs, spine and pelvis give
+     what they can, then the hips stop (red dot, "held by anchors", a pulse in
+     the controller). Let go and it stays there.
+   - **Downward dog**: grip the hips, tilt and lower them; put the hands on the
+     floor; anchor both hands and both feet (fingertips too if you like); then
+     pull the hips up and back until they stop.
+   - Gripping an anchored companion's body with the ray moves the body as far
+     as the anchors allow; it isn't carried off. Placing (trigger on the
+     floor) and turning with the stick still move everything, spots included.
+     **Free anchors** (Bones tab) lets go of them all.
+   - Anchored **fingertips** hold the hand: the arm brings it along and it
+     can't be pulled off them.
    - Move the **elbow or knee** of an anchored hand / foot and the hand / foot
      stays put while the elbow / knee swings round it (a hand on a table, a
      foot on the floor). The knee keeps the bend you gave it while you move
@@ -525,10 +541,15 @@ Optional `"swatches": ["#...", ...]` sets the colour choices; otherwise a
      it back. A walk: anchor the left foot, free the hips, drag the right foot
      forward: the body follows over the planted foot. Add a keyframe, swap which
      foot is anchored, repeat.
-   - Anchors are per companion and saved with the room. They only act while you
-     move joints; poses and animations play as recorded. An animation plays in
-     place (it loops back to keyframe 1), so a walk is a walk on the spot unless
-     you carry the companion.
+   - Anchors are per companion and saved with the room. Each **keyframe** keeps
+     what was anchored and where: a joint anchored in two keyframes running
+     doesn't slide between them while playing (anchored in only one of them it
+     lets go / lands). Joints anchored after the first keyframe was added count
+     for that one too, if they were on the same spot. Picking a keyframe brings
+     its anchors back. Animations saved before v0.14 have none: Edit ▶, anchor,
+     Update each keyframe. A new pose: anchored joints take their spots in it.
+     An animation plays in place (it loops back to keyframe 1), so a walk is a
+     walk on the spot unless you carry the companion.
    **Edit mode** (menu open on Poses, Animate, Hands or Items): the left
    controller's buttons change. **X** undoes the last move (joint, item,
    carry, anchor; up to 30 steps since the pose last changed), **Y** cycles the
@@ -777,6 +798,10 @@ at the keyframes before and after. **Remove track** takes it away; picking
 another item swaps it and keeps the path and links. The track is saved with
 the animation (Edit ▶ brings it back).
 
+**Linked is anchored to the item.** A linked wrist or fingertip stays exactly
+where it is on the item; the arm takes up the breathing, and hips or chest you
+move stop where the linked hand can't follow.
+
 **Anchors bound the chain.** A linked hand the arm can't reach bends the
 spine towards the item (unless the chest is anchored); if it still can't
 reach and the hips aren't anchored, the whole body follows, while anchored
@@ -935,9 +960,9 @@ Sit & wave, Sit back, Lie down.
 | Thumbstick up/down (Joints fine / all) | Step through dots that sit close together; the yellow one is what grip takes |
 | A / B | Next / previous pose |
 | X / Y | Select the next / previous companion in the room (yellow ▼ over it). Add / remove characters in the wrist menu's **Room** tab |
-| Left trigger with a yellow (highlighted) dot | Anchor / un-anchor that joint (any body joint). No dot highlighted: places as usual |
+| Left trigger with a yellow (highlighted) dot | Anchor / un-anchor that joint (any dot). No dot highlighted: places as usual |
 | Edit mode (menu on Poses / Animate / Hands / Items): X / Y / left trigger | **X** undo the last move · **Y** joint dots on → fine → all → off · **left trigger** anchor / un-anchor the highlighted joint, else the last moved one |
-| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **any body joint**. Anchored joints have a blue ring. See *Anchors* above |
+| Grip a joint + trigger (same controller) | Anchor / un-anchor it: **any joint**. Anchored joints have a blue ring. See *Anchors* above |
 | Right stick click | Turn the companion to face you |
 | Grip on two joints | Each controller holds its own joint, so you can pose two at once |
 | Wrist **Joints** button | on → **fine** (fingertips, chin, eyes of the selected companion; reach in and grip) → **all** (the usual dots plus fine dots, a purple dot on every free bone: hair, skirt, tail…, and pink dots on the bones that skips) → off |

@@ -1,7 +1,7 @@
 import { groupBones } from './boneGroups.js';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
-import { WireframeHumanoid } from './WireframeHumanoid.js';
+import { WireframeHumanoid, GRAB_JOINTS } from './WireframeHumanoid.js';
 import { JointLimits, compose, decompose } from '../jointLimits.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
@@ -618,6 +618,102 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   canLink(joint) { return super.canLink(joint) || !!this.fineRig?.has(joint) || !!this._extraDots?.has(joint); }
+  canAnchor(joint) { return super.canAnchor(joint) || !!this.fineRig?.has(joint) || !!this._extraDots?.has(joint); }
+
+  /** Spots are read off the model, so only once it has been posed this frame (see update). */
+  _settlePins() { if (this._modelPosed) super._settlePins(); }
+
+  /**
+   * Put the model's hand / foot exactly on a point by a small turn at the
+   * elbow / knee and shoulder / hip (the driver got it there up to breathing
+   * and proportions). The hand / foot keeps the way it faces. No more than
+   * 3 cm: further off it is held back by a limit or out of reach.
+   */
+  _landLimb(end, point) {
+    const { root, mid } = WireframeHumanoid.limb(end);
+    const bones = [this.bones[root], this.bones[mid], this.bones[end]];
+    const [a, m, e] = bones.map(bone => bone.getWorldPosition(new THREE.Vector3()));
+    const off = point.clone().sub(e);
+    if (off.length() < 1e-5) return;
+    const want = e.clone().add(off.clampLength(0, 0.03 * this.scale));
+    const faces = bones[2].getWorldQuaternion(new THREE.Quaternion());
+    const turn = (bone, q) => {
+      const up = bone.parent.getWorldQuaternion(new THREE.Quaternion());
+      bone.quaternion.premultiply(up.clone().invert().multiply(q).multiply(up));
+      bone.updateMatrixWorld(true);
+    };
+    const l1 = a.distanceTo(m), l2 = m.distanceTo(e);
+    const angle = d => Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1)); // at the elbow
+    const open = angle(a.distanceTo(want)) - angle(a.distanceTo(e));
+    const axis = new THREE.Vector3().crossVectors(a.clone().sub(m), e.clone().sub(m));
+    if (axis.lengthSq() < 1e-10) axis.set(WireframeHumanoid.limb(end).flex, 0, 0).applyQuaternion(this.joints[mid].getWorldQuaternion(new THREE.Quaternion())).negate();
+    turn(bones[1], new THREE.Quaternion().setFromAxisAngle(axis.normalize(), open));
+    const now = bones[2].getWorldPosition(new THREE.Vector3()).sub(a);
+    turn(bones[0], new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.sub(a).normalize()));
+    bones[2].quaternion.copy(bones[2].parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(faces));
+    bones[2].updateMatrixWorld(true);
+  }
+
+  /**
+   * Hands whose fingertips are anchored (the hand itself not): the fingers
+   * curl to their spots and the arm brings the hand to where they reach, so
+   * the hand can't be pulled off them. Returns [[hand, what is still missing]].
+   */
+  _pinFingers() {
+    const out = [];
+    const tips = [...this._pins.keys()].filter(key => this.fineRig?.fingers[key] && this._pinned(key));
+    if (!tips.length) return out;
+    this._trackFine ??= {};
+    for (const hand of ['lHand', 'rHand']) {
+      const mine = tips.filter(key => key[0] === hand[0]);
+      if (!mine.length) continue;
+      if (!this._drags.has(hand) && !this._pinned(hand) && !this.track?.links?.[hand]) this._holdWorld(hand, this._pins.get(mine[0]).quaternion);
+      this._bodyMoved();
+      const reach = () => {
+        this._tipsTo(mine, key => this._pins.get(key).point);
+        const miss = new THREE.Vector3();
+        for (const key of mine) miss.add(this._pins.get(key).point).sub(this.grabJointWorld(key, new THREE.Vector3()));
+        return miss.divideScalar(mine.length);
+      };
+      let miss = reach();
+      if (this._pinned(hand) || this.track?.links?.[hand]) continue; // the wrist has its own spot
+      const faces = this._drags.has(hand) ? this._jointWorldQuaternion(hand) : this._pins.get(mine[0]).quaternion;
+      for (let i = 0; i < 4 && miss.length() > 0.5e-3 * this.scale; i++) {
+        this._limbTo(hand, this._jointWorld(hand, new THREE.Vector3()).add(miss), faces);
+        miss = reach();
+      }
+      out.push([hand, miss]);
+    }
+    return out;
+  }
+
+  _tipsHeld(hand) { return [...this._pins.keys()].some(key => key[0] === hand[0] && !!this.fineRig?.fingers[key] && this._pinned(key)); }
+  _tipError(hand) {
+    return Math.max(0, ...[...this._pins.keys()].filter(key => key[0] === hand[0] && this.fineRig.fingers[key] && this._pinned(key))
+      .map(key => this.grabJointWorld(key, new THREE.Vector3()).distanceTo(this._pins.get(key).point)));
+  }
+
+  /** How far anchored fingertips still are from their spots, per hand that is free to follow them. */
+  _fingerMiss() {
+    const out = [];
+    for (const hand of ['lHand', 'rHand']) {
+      if (this._limbEnds.has(hand)) continue;
+      const tips = [...this._pins.keys()].filter(key => key[0] === hand[0] && this.fineRig?.fingers[key] && this._pinned(key));
+      if (!tips.length) continue;
+      const miss = new THREE.Vector3();
+      for (const key of tips) miss.add(this._pins.get(key).point).sub(this.grabJointWorld(key, new THREE.Vector3()));
+      out.push([hand, miss.divideScalar(tips.length)]);
+    }
+    return out;
+  }
+
+  /** Anchored fingertips, eyes, mouth and other bones onto their spots, on the posed model. True if any. */
+  _solvePinBones() {
+    const links = this.track?.links ?? {};
+    const keys = [...this._pins.keys()].filter(key => !GRAB_JOINTS.includes(key) && this._pinned(key) && !links[key]);
+    this._bonesTo(keys, key => this._pins.get(key).point);
+    return keys.length > 0;
+  }
 
   /**
    * Fingertips, mouth, eyes and other (purple / pink) bones linked to the item
@@ -633,7 +729,13 @@ export class GlbHumanoid extends WireframeHumanoid {
     const place = this.trackPlace();
     if (!place) return false;
     const world = this._trackWorld(place, new THREE.Matrix4());
-    const target = key => new THREE.Vector3().fromArray(links[key].p).multiplyScalar(this.scale).applyMatrix4(world);
+    this._bonesTo(keys, key => new THREE.Vector3().fromArray(links[key].p).multiplyScalar(this.scale).applyMatrix4(world));
+    return true;
+  }
+
+  /** Aim fine / extra dots at world points, into _trackFine / _trackExtra. */
+  _bonesTo(keys, target) {
+    if (!keys.length) return;
     const depth = key => { let d = 0; for (let n = this._extraDots.get(key)?.bone; n; n = n.parent) d++; return d; };
     const bones = keys.filter(key => this._extraDots.has(key)).sort((a, b) => depth(a) - depth(b));
     this._trackFine ??= {};
@@ -645,16 +747,43 @@ export class GlbHumanoid extends WireframeHumanoid {
         if (aimed) this._trackExtra[this._extraDots.get(key).bone.name] = aimed.q.toArray();
       }
     } finally { this._noBreak = false; }
-    const fine = keys.filter(key => this.fineRig?.has(key));
+    const tips = keys.filter(key => this.fineRig?.fingers[key]);
+    if (tips.length) this._tipsTo(tips, target);
+    const fine = keys.filter(key => this.fineRig?.has(key) && !tips.includes(key));
     if (fine.length) {
       const values = this.fineValues();
       for (const key of fine) {
         const point = this.fineRig.pointWorld(key, values, new THREE.Vector3());
-        const value = this.fineRig.solve(key, target(key), this.fineRig.startDrag(key, values, point), values);
+        const value = this.fineRig.solve(key, target(key), this.fineRig.startDrag(key, values, point), values, true);
         if (value) { this._trackFine[key] = value; values[key] = value; }
       }
     }
-    return true;
+  }
+
+  /**
+   * Curl / spread fingers so their tips land on world points, into _trackFine.
+   * The solver takes fingers as straight at rest; what it misses by on the
+   * real bones is aimed off, and the nearest try (or leaving it) is kept.
+   */
+  _tipsTo(keys, target) {
+    const values = this.fineValues();
+    const p = new THREE.Vector3();
+    const tries = keys.map(key => ({ key, want: target(key).clone(), aim: target(key).clone(), best: Infinity, value: null }));
+    for (let i = 0; i < 4; i++) {
+      this.fineRig.apply(values);
+      let done = true;
+      for (const tip of tries) {
+        const miss = tip.want.clone().sub(this.fineRig.pointWorld(tip.key, values, p));
+        if (miss.length() < tip.best) { tip.best = miss.length(); tip.value = values[tip.key] ?? [0, 0]; }
+        if (tip.best < 0.0003) { values[tip.key] = tip.value; continue; }
+        done = false;
+        if (i) tip.aim.add(miss);
+        values[tip.key] = this.fineRig.solve(tip.key, tip.aim, null, values, true);
+      }
+      if (done) break;
+    }
+    for (const { key, value } of tries) this._trackFine[key] = values[key] = value;
+    this.fineRig.apply(values);
   }
 
   _captureExtra() {
@@ -746,6 +875,11 @@ export class GlbHumanoid extends WireframeHumanoid {
     return world(driver[0]).add(worldTarget.clone().sub(world(model[0])).multiplyScalar(ratio));
   }
 
+  _bodyMoved() {
+    this._retarget();
+    this._applyOffsets();
+  }
+
   _afterSample() {
     this._retarget();
     this.fineRig?.apply(this.fineValues());
@@ -754,19 +888,26 @@ export class GlbHumanoid extends WireframeHumanoid {
   }
 
   update(delta, viewerPosition) {
+    this._modelPosed = false;
     super.update(delta, viewerPosition);
+    this._modelPosed = true;
     this._trackFine = {};
     this._trackExtra = {};
     this._retarget();
     this.fineRig?.apply(this.fineValues());
     this._applyExtra();
-    if (this._solveTrackBones()) {
+    this._applyOffsets();
+    this._breatheChest();
+    // Breathing has moved the shoulders: hands / feet on a spot or on the item go exactly there, then their fingers.
+    for (const [end, point] of this._limbEnds) this._landLimb(end, point);
+    const linked = this._solveTrackBones();
+    if (this._solvePinBones() || linked) {
       this.fineRig?.apply(this.fineValues());
       this._applyExtra();
     }
-    this._applyOffsets();
-    this._breatheChest();
+    for (const [hand, miss] of this._fingerMiss()) this._landLimb(hand, this._jointWorld(hand, new THREE.Vector3()).add(miss));
     this._updateAnchors();
+    this._settlePins();
   }
 
   // ------------------------------------------------------ accessory slots --
@@ -919,17 +1060,27 @@ export class GlbHumanoid extends WireframeHumanoid {
     }
     hips.position.copy(hips.parent.worldToLocal(this.model.localToWorld(target)));
 
-    const driverQ = new THREE.Quaternion();
-    const parentQ = new THREE.Quaternion();
-    const want = new THREE.Quaternion();
+    // Turns in the model's own space, multiplied up from the local ones: this runs many times a
+    // frame while anchors hold a body being moved, and reading them off world matrices is slow.
+    // (A mirrored bone, negative scale, can't be done that way.)
+    this._mirrored ??= JOINTS.some(joint => {
+      for (let node = this.bones[joint]; node && node !== this.model; node = node.parent) if (Math.min(node.scale.x, node.scale.y, node.scale.z) < 0) return true;
+      return false;
+    });
+    const turnIn = (node, space, out) => {
+      if (this._mirrored) return this._figureQuaternion(node, space, out);
+      out.identity();
+      for (; node && node !== space; node = node.parent) out.premultiply(node.quaternion);
+      return out;
+    };
+    const want = this._wantQ ??= new THREE.Quaternion(), parentQ = this._parentQ ??= new THREE.Quaternion();
     for (const joint of JOINTS) {
       const bone = this.bones[joint];
-      this._figureQuaternion(this.joints[joint], this.figure, driverQ);
-      want.copy(driverQ);
+      turnIn(this.joints[joint], this.figure, want);
       if (this._calib[joint]) want.multiply(this._calib[joint]);
       want.multiply(this._rest[joint]);
-      this._figureQuaternion(bone.parent, this.model, parentQ);
-      bone.quaternion.copy(parentQ.invert().multiply(want));
+      turnIn(bone.parent, this.model, parentQ);
+      bone.quaternion.copy(parentQ.invert().multiply(want)).normalize();
     }
   }
 
