@@ -2216,7 +2216,15 @@ try {
     {
       await page.evaluate(() => { const { interaction } = window.mrHouse; interaction.setPose('stand'); interaction.setAllMode(false); interaction.setFineMode(false); interaction.showJoints = true; window.mrHouse.menu.close(); });
       await page.evaluate(() => { const c = xrDevice.controllers.left; c.position.set(-0.3, 0.9, 0.3); c.quaternion.set(-0.7071, 0, 0, 0.7071); });
-      await wait(400);
+      await wait(900);
+      // Arm bent first: a straight arm held by its hand has no elbow room.
+      await page.evaluate(async () => {
+        const c = window.mrHouse.companions.selected, from = c.grabJointWorld('rHand');
+        c.startLimbDrag('rHand', null);
+        c.dragLimb(from.clone().add({ x: 0, y: 0.2, z: 0.2 }), null, 'rHand');
+        await new Promise(r => setTimeout(r, 300));
+        c.endLimbDrag();
+      });
       const hand = await jointPos('rHand');
       await gripAt(hand); // right controller next to the hand: its dot is yellow (not gripped)
       const highlighted = await page.evaluate(() => window.mrHouse.interaction._highlighted()?.joint);
@@ -2274,6 +2282,9 @@ try {
         // Anchored feet: a knee moved while the other controller holds a hand keeps its bend after release.
         window.mrHouse.interaction.setPose('stand'); await w(700);
         c.setAnchors(['hips', 'lFoot', 'rFoot']);
+        // (Hips a little lower first: a straight leg between two anchors has no knee room.)
+        const low = c.grabJointWorld('hips').clone().add({ x: 0, y: -0.08, z: 0 });
+        c.startLimbDrag('hips', null); c.dragLimb(low, null, 'hips'); await w(400); c.endLimbDrag(); await w(100);
         const hand = c.grabJointWorld('rHand').clone(), knee0 = c.grabJointWorld('lShin').clone();
         c.startLimbDrag('rHand', null); c.startLimbDrag('lShin', null);
         for (let i = 0; i < 20; i++) { c.dragLimb(knee0.clone().add({ x: 0.15, y: 0, z: 0.1 }), null, 'lShin'); c.dragLimb(hand, null, 'rHand'); await w(16); }
@@ -2292,13 +2303,198 @@ try {
         c.setAnchors(['hips']); window.mrHouse.interaction.setPose('stand');
         return out;
       });
-      assert.ok(r.hips > 0.05, `hips moved (${r.hips.toFixed(3)})`);
-      assert.ok(r.knee < 0.06 && r.head < 0.09, `anchored knee / head held (${r.knee.toFixed(3)}, ${r.head.toFixed(3)}; free they move ${r.hips.toFixed(3)})`);
+      assert.ok(r.hips > 0.01, `hips moved (head and knee both hold them) (${r.hips.toFixed(3)})`);
+      assert.ok(r.knee < 0.006 && r.head < 0.006, `anchored knee / head held (${r.knee.toFixed(3)}, ${r.head.toFixed(3)}; free they move ${r.hips.toFixed(3)})`);
       assert.ok(r.foot > 0.1 && r.kneeWhileFoot < 0.005, `foot swings round the anchored knee (${r.foot.toFixed(3)}, knee ${r.kneeWhileFoot.toFixed(3)})`);
       assert.ok(r.kneeBent > 0.01 && r.kneeBack < 0.005, `knee keeps its bend after release (${r.kneeBent.toFixed(3)} moved, ${r.kneeBack.toFixed(3)} back)`);
       assert.ok(r.hipsDrop > 0.05 && r.plantedFoot < 0.01, `hips free: knee drag kneels over the planted foot (hips ${r.hipsDrop.toFixed(3)} lower, foot ${r.plantedFoot.toFixed(3)})`);
       await wait(400);
       console.log('  ✓ any joint anchors (knee, head); name tags; knees keep their bend; knee drag kneels with hips free');
+    }
+
+    // Anchors hold all the time and stop the body (Daren's report): breathing, hips pulled against hands + feet,
+    // chest against a hand, fingertips, keyframes playing, the item track; on both kinds of companion.
+    for (const kind of ['wireframe', 'rigged']) {
+      const r = await page.evaluate(kind => {
+        const { companions, interaction } = window.mrHouse;
+        const c = companions.items.find(item => !!item.model === (kind === 'rigged') && !item.hidden);
+        companions.select(c);
+        const vec = (x, y, z) => c.root.position.clone().set(x, y, z);
+        const P = j => c.grabJointWorld(j, vec(0, 0, 0));
+        const viewer = vec(0, 1.6, 0);
+        const local = (x, y, z) => vec(x, y, z).applyQuaternion(c.root.quaternion); // +z: the way they face
+        const run = (s, each) => { for (let i = 0; i < s * 72; i++) { each?.(i); c.update(1 / 72, viewer); } };
+        const drag = (j, by, s = 1) => {
+          const from = P(j);
+          c.startLimbDrag(j, null);
+          run(s, i => c.dragLimb(from.clone().addScaledVector(by, Math.min(1, i / (s * 50))), null, j));
+        };
+        const spots = () => [...c._spots].map(([joint, spot]) => [joint, c._spotWorld(spot).point]);
+        const off = list => Math.max(...list.map(([j, p]) => P(j).distanceTo(p)));
+        const reachOut = () => {
+          c.endLimbDrag(); c.setAnchors(null); c.setPose('stand', true); run(1.2);
+          for (const j of ['lHand', 'rHand']) { drag(j, local(0, 0.45, 0.3)); c.endLimbDrag(); }
+        };
+        const out = { kind };
+        interaction.clearItems();
+        // Breathing.
+        reachOut();
+        { const at = P('rHand'); out.breathFree = 0; run(5, () => { out.breathFree = Math.max(out.breathFree, P('rHand').distanceTo(at)); }); }
+        const tips = kind === 'rigged' ? ['rIndex', 'rThumb'] : [];
+        c.setAnchors(['hips', 'lHand', 'rHand', ...tips]);
+        run(0.1);
+        let held = spots();
+        out.pinned = held.length;
+        out.breath = 0; run(5, () => { out.breath = Math.max(out.breath, off(held)); });
+        // Chest pushed away from anchored hands, hips anchored: stops.
+        { const chest = P('chest'); drag('chest', local(0, 0, -0.6), 1.5); out.chest = off(held); out.chestMoved = P('chest').distanceTo(chest); out.chestState = c.limitState('chest'); c.endLimbDrag(); }
+        // Hips pulled 1 m every way against hands + feet.
+        out.pulls = [];
+        for (const way of [[0, 0.8, 0], [0, 0, -1], [1, 0, 0], [0, 0.3, 0.9]]) {
+          reachOut();
+          c.setAnchors(['lHand', 'rHand', 'lFoot', 'rFoot']);
+          run(0.1);
+          held = spots();
+          const hips = P('hips');
+          let worst = 0;
+          c.startLimbDrag('hips', null);
+          run(2, i => { c.dragLimb(hips.clone().addScaledVector(local(...way), Math.min(1, i / 100)), null, 'hips'); worst = Math.max(worst, off(held)); });
+          const stopped = P('hips'), state = c.limitState('hips'), label = interaction.jointLabel(c, 'hips');
+          c.endLimbDrag();
+          run(1);
+          out.pulls.push({ worst, moved: stopped.distanceTo(hips), state, label, after: off(held), slip: stopped.distanceTo(P('hips')) });
+        }
+        // Downward dog: bent over, hands on the floor, hands + feet anchored, hips pulled up and back: arms and trunk
+        // come into line, the hips stop there.
+        {
+          const turned = angle => c.root.quaternion.clone().setFromAxisAngle(local(1, 0, 0), angle);
+          const move = (j, by, tilt) => {
+            const from = P(j);
+            c.startLimbDrag(j, turned(0));
+            run(1.5, i => { const t = Math.min(1, i / 75); c.dragLimb(from.clone().addScaledVector(by, t), turned(tilt * t), j); });
+            c.endLimbDrag();
+          };
+          c.setAnchors(null); c.setPose('stand', true); c.setAnchors(['lFoot', 'rFoot']); run(1.2);
+          move('hips', local(0, -0.12, -0.15), 1.6);
+          for (const [j, x] of [['lHand', 0.2], ['rHand', -0.2]]) move(j, c.root.position.clone().add(local(x, 0.06, 1.15)).sub(P(j)), -1.2);
+          c.setAnchors(['lFoot', 'rFoot', 'lHand', 'rHand']);
+          run(0.2);
+          held = spots();
+          const from = P('hips');
+          let worst = 0;
+          c.startLimbDrag('hips', turned(0));
+          run(4, i => { c.dragLimb(from.clone().addScaledVector(local(0, 0.7, -0.9), Math.min(1, i / 200)), turned(0), 'hips'); worst = Math.max(worst, off(held)); });
+          const line = ['l', 'r'].map(s => {
+            const shoulder = c._jointWorld(`${s}UpperArm`, vec(0, 0, 0));
+            return P(`${s}Hand`).sub(shoulder).angleTo(P('hips').sub(shoulder)) * 180 / Math.PI;
+          });
+          out.dog = { worst, up: P('hips').y - from.y, line: Math.min(...line), headBelow: P('hips').y - P('head').y };
+          c.endLimbDrag();
+          c.setPose('stand', true); reachOut(); c.setAnchors(['lHand', 'rHand', 'lFoot', 'rFoot']); run(0.1);
+        }
+        // Saved with the room and undone with the spots.
+        const saved = c.serialize();
+        out.saved = Object.keys(saved.spots ?? {}).sort();
+        // Elbow, knee, head and chest hold a moved body too.
+        out.single = {};
+        for (const joint of ['rForearm', 'lShin', 'head', 'chest']) {
+          c.endLimbDrag(); c.setPose('stand', true); c.setAnchors([joint]); run(1.2);
+          held = spots();
+          const hips = P('hips');
+          drag('hips', local(0.1, -0.1, -0.5), 1.5);
+          out.single[joint] = { off: off(held), moved: P('hips').distanceTo(hips) };
+          c.endLimbDrag();
+        }
+        if (kind === 'rigged') {
+          // Only fingertips: the hand can't be pulled off them.
+          reachOut();
+          c.setAnchors(['hips', 'rThumb', 'rIndex', 'rMiddle']);
+          run(0.1);
+          held = spots();
+          out.tips = 0; run(4, () => { out.tips = Math.max(out.tips, off(held)); });
+          const hand = P('rHand');
+          drag('rHand', local(0, 0.4, 0));
+          out.tipsPulled = off(held); out.tipsHand = P('rHand').distanceTo(hand);
+          c.endLimbDrag();
+        }
+        // Keyframes: feet + hands anchored after keyframe 1 was added; the body moves in keyframe 2. They stay put while playing.
+        interaction.animation('clear');
+        reachOut();
+        run(1);
+        interaction.animation('add');
+        c.setAnchors(['lFoot', 'rFoot', 'lHand', 'rHand']);
+        run(0.1);
+        held = spots();
+        drag('hips', local(0.05, -0.3, -0.15)); c.endLimbDrag(); run(0.2);
+        interaction.animation('add');
+        out.frames = interaction.anim.frames.map(f => Object.keys(f.anchors ?? {}).length);
+        interaction.animation('play');
+        run(1); // the pose moves in
+        const hipsAt = [];
+        out.play = 0; run(5, () => { out.play = Math.max(out.play, off(held)); hipsAt.push(P('hips').y); });
+        out.playHips = Math.max(...hipsAt) - Math.min(...hipsAt);
+        interaction.animation('stop');
+        run(1);
+        interaction.animation('sel', 0);
+        out.sel = 0; run(1.5, () => { out.sel = Math.max(out.sel, off(held)); });
+        interaction.animation('clear');
+        // Item track: wrist (and fingers) linked to the item stay on it while the body breathes.
+        c.setAnchors(null); reachOut();
+        interaction.setTrackItem('mug');
+        c.setTrackWorld(c.root.matrixWorld.clone().setPosition(P('rHand').add(local(0, 0, 0.08))));
+        run(0.1);
+        for (const joint of ['rHand', ...tips]) interaction.toggleTrackLink(c, joint);
+        const links = ['rHand', ...tips].map(j => [j, P(j)]);
+        out.linked = 0; run(5, () => { out.linked = Math.max(out.linked, off(links)); });
+        { const hips = P('hips'); drag('hips', local(0, 0, -1), 1.5); out.linkPulled = off(links.slice(0, 1)); out.linkHips = P('hips').distanceTo(hips); c.endLimbDrag(); }
+        interaction.animation('clear');
+        c.endLimbDrag(); c.setAnchors(null); c.setPose('stand', true); run(1.2);
+        return out;
+      }, kind);
+      console.log(`    anchors (${kind}):`, JSON.stringify(r, (k, v) => typeof v === 'number' ? +v.toFixed(4) : v));
+      assert.ok(r.breathFree > 0.004, 'a free hand moves with the breathing');
+      assert.equal(r.pinned, kind === 'rigged' ? 4 : 2, 'hands (and fingertips) have their spots');
+      assert.ok(r.breath < 0.002, `anchored hands don't move with the breathing (${r.breath.toFixed(4)} m)`);
+      assert.ok(r.chest < 0.005 && r.chestMoved < 0.3 && r.chestState === 'limit', `anchored hands stop the chest (${r.chest.toFixed(4)})`);
+      for (const pull of r.pulls) {
+        assert.ok(pull.worst < 0.01 && pull.after < 0.006, `${kind}: hands and feet stay on their spots (${pull.worst.toFixed(4)}, ${pull.after.toFixed(4)})`);
+        assert.ok(pull.moved < 0.7 && pull.state === 'limit' && /held by anchors/.test(pull.label), `${kind}: the hips stop (${pull.moved.toFixed(2)} m)`);
+        assert.ok(pull.slip < 0.02, `${kind}: and stay there when let go (${pull.slip.toFixed(4)})`);
+      }
+      assert.ok(r.dog.worst < 0.01 && r.dog.up > 0.1 && r.dog.line > 140 && r.dog.headBelow > 0.1, `${kind}: downward dog (${JSON.stringify(r.dog)})`);
+      assert.deepEqual(r.saved, ['lFoot', 'lHand', 'rFoot', 'rHand'], 'spots saved with the room');
+      for (const [joint, v] of Object.entries(r.single)) assert.ok(v.off < 0.006 && v.moved < 0.52, `${kind}: anchored ${joint} holds (${v.off.toFixed(4)})`);
+      if (kind === 'rigged') assert.ok(r.tips < 0.005 && r.tipsPulled < 0.02 && r.tipsHand < 0.25, `fingertips hold the hand (${r.tips.toFixed(4)}, ${r.tipsPulled.toFixed(4)}, hand ${r.tipsHand.toFixed(2)})`);
+      assert.deepEqual(r.frames, [5, 4], 'keyframe 1 gets the anchors put on after it was added');
+      assert.ok(r.play < 0.006 && r.playHips > 0.15, `${kind}: anchored hands and feet stay put while playing (${r.play.toFixed(4)}; hips ${r.playHips.toFixed(2)})`);
+      assert.ok(r.sel < 0.006, `picking a keyframe brings its anchors (${r.sel.toFixed(4)})`);
+      assert.ok(r.linked < 0.002, `${kind}: linked wrist / fingers don't drift on the item (${r.linked.toFixed(4)})`);
+      assert.ok(r.linkPulled < 0.03 && r.linkHips < 0.95, `${kind}: a linked hand holds the hips back (${r.linkPulled.toFixed(3)}, ${r.linkHips.toFixed(2)})`);
+      console.log(`  ✓ anchors (${kind}): hold through breathing, pulling and playing; the body stops; item links hold`);
+    }
+    {
+      // Carrying an anchored companion moves the body, not the anchors; Free anchors lets go of all.
+      const r = await page.evaluate(() => {
+        const { companions, interaction, input } = window.mrHouse;
+        const c = companions.selected, hand = input.hands.find(h => h.handedness === 'right') ?? input.hands[0];
+        c.setAnchors(['lFoot', 'rFoot']);
+        const fake = { companion: c, companionPoint: c.grabJointWorld('chest').clone(), companionDistance: 1, origin: c.grabJointWorld('chest').clone().add({ x: 0, y: 0, z: 1 }), direction: c.root.position.clone().set(0, 0, -1), controller: hand.controller, axes: { x: 0, y: 0 } };
+        const { findItem, findGrabJoint } = interaction;
+        interaction.findGrabJoint = () => null;
+        interaction.startItemGrab = () => false;
+        interaction.startGrab(fake);
+        const out = { joint: interaction.grabs.get(fake)?.joint, status: interaction.status ?? '' };
+        delete interaction.findGrabJoint; delete interaction.startItemGrab;
+        c.endLimbDrag(); interaction.grabs.delete(fake);
+        out.names = interaction.anchorNames();
+        interaction.freeAnchors();
+        out.left = [...c.anchors];
+        return out;
+      });
+      assert.equal(r.joint, 'hips', 'grip on an anchored companion moves the body');
+      assert.deepEqual(r.names, ['left foot', 'right foot']);
+      assert.deepEqual(r.left, ['hips'], 'Free anchors');
+      console.log('  ✓ anchored companion: grip moves the body only; Free anchors');
     }
 
     // ♪ in the headset: pick a sound already on the device, record one from the mic, or none.

@@ -234,6 +234,7 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'garment') this.actions.toggleGarment(a);
     if (kind === 'bonegroup') this.actions.toggleBoneGroup(decodeURIComponent(a));
     if (kind === 'bonesall') this.actions.setAllMode(true);
+    if (kind === 'freeanchors') this.actions.freeAnchors();
     if (kind === 'limits') this.actions.setLimits(!this.actions.limits);
     if (kind === 'outfit') this.actions.setOutfitColor(a, b === 'original' ? null : companion.outfitSwatches[+b]);
     this.redraw();
@@ -368,7 +369,9 @@ export class FloatingMenu extends CanvasPanel {
     }
     const editing = anim.editing && this.library?.extraPoses?.poses[anim.editing];
     const moving = this.actions.moveBones ? (movable ? 'Move bones: grip an orange dot, slide it along its line. ' : 'Move bones: none unlocked (2D page → Rig… → Location). ') : '';
-    this._label(moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframe ${anim.index + 1} picked: pick one to retime / pose from it` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, bx(3) - 52);
+    const tied = anim.track ? [] : this.actions.anchorNames?.() ?? [];
+    const anchored = tied.length ? `Anchored: ${tied.join(', ')}. ` : '';
+    this._label(anchored + moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframe ${anim.index + 1} picked: pick one to retime / pose from it` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, bx(3) - 52);
     anim.frames.forEach((frame, i) => {
       const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
       this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
@@ -664,7 +667,9 @@ export class FloatingMenu extends CanvasPanel {
   /** Joint limits on / off (bottom right of the Bones tab). */
   _limitsButton() {
     const on = this.actions.limits;
-    this.button('limits', on ? 'Limits: on' : 'Limits: off (free)', 544, H - 104, W - 584, 72, { small: true, selected: on });
+    this.button('limits', on ? 'Limits: on' : 'Limits: off', 544, H - 104, 190, 72, { small: true, selected: on });
+    const tied = this.actions.anchorNames?.().length ?? 0;
+    this.button('freeanchors', tied ? `Free anchors (${tied})` : 'Free anchors', 746, H - 104, W - 786, 72, { small: true, disabled: !tied });
   }
 
   /** Separate clothing parts as on/off buttons (lit = worn). */

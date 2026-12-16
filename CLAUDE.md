@@ -355,6 +355,22 @@ For a work session (feedback → change → test → PR → deploy) use the
   a linked knee / elbow of an anchored foot / hand only sets the bend (`_solveLimbToSpot`, default bend if limits miss).
   Undo covers the track's links / anchors / spots. In test:xr (rigged + wireframe; knees-linked and hips-linked + item turned 120°). Not headset-tested.
   Two agents fixed it independently; this is agent B's (agent A's missed the knee-linked case: feet 0.87 m off).
+- v0.14.0 anchors hold all the time and stop the body (Daren: only the hips truly anchored; wanted a downward dog; linked hands floated
+  on the item with the breathing). Supersedes the drag-only pins of PRs #18–#23. WireframeHumanoid: `_spots` (joint → {p, q} root space,
+  figure units; layout / snapshot `spots`; taken once a pose has settled, `_settlePins`, or at toggle / let go) → `_pins` (world, rebuilt
+  each frame by `_refreshPins`; playing: `_framePins` from keyframe `anchors` {joint: spot, hips: true}, fades when only one keyframe has
+  it). `_holdPins` = limbs to their pins (`_limbTo` aims off a rigged model's proportions), then what is left goes to `_giveBody`
+  (spine swing → pelvis tip → body shift), a few rounds, ≤ `HOLD_MS` while dragging; `_noBreak`, so limits stop the body too. Dragging:
+  sticks in `_held`; a bent trunk eases back to `_dragBase`; hips go on from last frame's place in ≤ 6 cm steps; `_keepFit` puts the
+  last fitting body back if a frame finds none (never dragged along). Not dragging: `_holdStill`, never kept. `_anchorStop` → limitState
+  'limit' + tag "held by anchors". `_solveLimbToSpot` swings the elbow / knee round (12 poles) if limits keep the hand off.
+  GlbHumanoid: `_limbEnds` (pinned / linked hands, feet) get a last exact two-bone fix on the model after breathing (`_landLimb`, ≤ 3 cm);
+  `canAnchor` adds fine + `x:` dots; `_pinFingers` / `_tipsTo` / `_keepTips` (fingertips hold the hand); `_bodyMoved` = quick retarget for
+  solving; `_retarget` multiplies local quaternions (mirrored bones: old way). Item track links hold back dragged hips / chest.
+  Interaction: `_anchorFrame`, `_anchorsBack` (anchors put on after a keyframe was added), ray grip on a tied companion drags the hips,
+  `freeAnchors` (Bones tab), `_smallHalos`. Keyframe anchors of another character's height are not adapted (figure units only).
+  In test:xr (wireframe + rigged: breathing, pulls, dog, single joints, tips, playing, links). Not headset-tested; worst solve about
+  5 ms a frame on the rigged fixture on a PC, so watch the frame rate on the Quest.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

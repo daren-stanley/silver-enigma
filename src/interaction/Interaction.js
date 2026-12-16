@@ -368,7 +368,8 @@ export class Interaction {
       case 'add': {
         if (anim.playing) this.animation('stop');
         const { label, custom, items, ...pose } = companion.capturePose();
-        anim.frames.push({ ...pose, ...this._trackFrame(companion), blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
+        anim.frames.push({ ...pose, ...this._trackFrame(companion), ...this._anchorFrame(companion), blend: anim.frames.length ? 1 : 0.8, hold: 0.4 });
+        this._anchorsBack(companion, anim.frames.length - 1);
         anim.index = anim.frames.length - 1;
         anim.adding = true; // ghost = the keyframe just added, while posing the next
         return this.report(`Keyframe ${anim.frames.length} added. Move joints, then add the next one.`);
@@ -381,7 +382,8 @@ export class Interaction {
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
       case 'update':
         if (!frame) return;
-        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), blend: frame.blend, hold: frame.hold }; }
+        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), ...this._anchorFrame(companion), blend: frame.blend, hold: frame.hold }; }
+        this._anchorsBack(companion, anim.index);
         return this.report(`Keyframe ${anim.index + 1} updated.`);
       case 'blend':
       case 'hold': {
@@ -418,7 +420,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, move, item, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item ? { item } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item ? { item } : {}), ...(anchors ? { anchors } : {}), blend, hold })));
         // Older animations kept items per keyframe: now each item rides through all of them, where it first was.
         const items = cloneItems(saved.items);
         for (const frame of saved.frames) {
@@ -527,6 +529,7 @@ export class Interaction {
   /** A keyframe as a still pose, to keep editing from it. */
   _framePose(frame) {
     const { blend, hold, ...pose } = frame;
+    if (this.anim.track) delete pose.anchors; // the track has its own, the same in every keyframe
     return { ...noItems(pose), ...(this.anim.items ? { items: this.anim.items } : {}), ...(this.anim.track ? { track: this.anim.track } : {}), label: 'Keyframe' };
   }
 
@@ -546,7 +549,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, item, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item && this.anim.track ? { item } : {}), blend, hold })) };
+    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item && this.anim.track ? { item } : {}), ...(anchors && !this.anim.track ? { anchors } : {}), blend, hold })) };
     if (this.anim.track) pose.track = structuredClone(this.anim.track);
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;
@@ -564,6 +567,28 @@ export class Interaction {
   _trackFrame(companion) {
     const item = this.anim.track && companion.captureTrackPlace();
     return item ? { item } : {};
+  }
+
+  /** A keyframe keeps what is anchored and where: playing, a joint anchored in two keyframes running stays on its spot. */
+  _anchorFrame(companion) {
+    const anchors = !this.anim.track && companion.captureAnchors?.();
+    return anchors ? { anchors } : {};
+  }
+
+  /**
+   * Joints often get anchored after the first keyframe was added: the keyframes
+   * just before this one that have such a joint on the same spot get its anchor too.
+   */
+  _anchorsBack(companion, index) {
+    const { frames } = this.anim;
+    for (const [joint, spot] of Object.entries(frames[index].anchors ?? {})) {
+      if (!spot?.p) continue;
+      for (let i = index - 1; i >= 0 && !frames[i].anchors?.[joint]; i--) {
+        const at = companion.sampleJoints(this._framePose(frames[i]))[joint];
+        if (!at || Math.hypot(...at.toArray().map((v, k) => v / companion.scale - spot.p[k])) > 0.06) break; // (a breath moves a free hand up to 3 cm)
+        frames[i].anchors = { ...(frames[i].anchors ?? { hips: true }), [joint]: structuredClone(spot) };
+      }
+    }
   }
 
   _endTrack(companion) {
@@ -1168,10 +1193,10 @@ export class Interaction {
   /** Anchor / un-anchor a joint (left trigger in edit mode, or grip it and pull the trigger). */
   toggleAnchor(companion, joint) {
     const label = companion.constructor.limbLabel(joint);
-    if (!companion.constructor.canAnchor?.(joint)) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
+    if (!companion.canAnchor?.(joint)) return this.report(`The ${label} can't be anchored.`);
     this._remember();
     const on = companion.toggleAnchor?.(joint);
-    if (on === null || on === undefined) return this.report(`Only body joints (white dots) can be anchored, not the ${label}.`);
+    if (on === null || on === undefined) return;
     // Making an item track: its anchors are saved with the animation.
     if (this.anim.track && companion._trackEdit === this.anim.track) {
       this.anim.track.anchors = [...companion.anchors];
@@ -1185,8 +1210,27 @@ export class Interaction {
       return this.report(on ? `${companion.name}'s hips anchored: the body stays put while you move hands and feet.`
         : `${companion.name}'s hips free: drag a hand or foot further than it reaches and the body follows (anchored feet / hands stay put).`);
     }
-    return this.report(on ? `${companion.name}'s ${what} anchored (blue ring): it stays put while you move the body (hips, chest) or other joints.`
+    return this.report(on ? `${companion.name}'s ${what} anchored (blue ring): it stays on that spot; the body stops where it can't reach any further.`
       : `${companion.name}'s ${what} no longer anchored.`);
+  }
+
+  /** Free every anchored joint of the selected companion (the hips stay anchored, as usual). */
+  freeAnchors() {
+    const companion = this.companions.selected;
+    if (!companion?.isTied) return this.report('Nothing is anchored besides the hips.');
+    this._remember();
+    companion.setAnchors(null);
+    if (this.anim.track && companion._trackEdit === this.anim.track) Object.assign(this.anim.track, { anchors: [...companion.anchors], spots: {} });
+    this._ghostCache = new WeakMap();
+    this.companions.changed('anchor');
+    this._redrawMenu();
+    this.report(`${companion.name}: every anchor freed (hips as usual).`);
+  }
+
+  /** Names of the selected companion's anchored joints besides the hips (menu). */
+  anchorNames() {
+    const companion = this.companions.selected;
+    return [...(companion?.anchors ?? [])].filter(joint => joint !== 'hips').map(joint => companion.constructor.limbLabel(joint));
   }
 
   faceMe() {
@@ -1212,6 +1256,14 @@ export class Interaction {
     this._remember();
     this.companions.select(companion);
     const hitPoint = hand.companionPoint.clone();
+    if (companion.isTied) {
+      // Anchored hands / feet…: the body moves as far as they let it, it isn't carried off with them.
+      companion.startLimbDrag('hips', null);
+      this.lastJoint = { companion, joint: 'hips' };
+      const offset = companion.grabJointWorld('hips').sub(hand.origin).addScaledVector(hand.direction, -hand.companionDistance);
+      this.grabs.set(hand, { companion, joint: 'hips', distance: hand.companionDistance, offset });
+      return this.report(`${companion.name} is anchored (${this.anchorNames().join(', ')}): the body moves as far as that allows. To carry them, free the anchors (Bones tab) or point at the floor + trigger.`);
+    }
     this.grabs.set(hand, {
       companion,
       distance: hand.companionDistance,
@@ -1463,7 +1515,7 @@ export class Interaction {
     if (bone && bone.toLowerCase() !== text.toLowerCase()) text += ` · ${bone}`;
     if (companion.isAnchored?.(joint)) text += ' (anchored)';
     const limit = companion._drags?.has(joint) && companion.limitState?.(joint);
-    if (limit === 'limit') text += ' · at limit';
+    if (limit === 'limit') text += companion._anchorStop ? ' · held by anchors' : ' · at limit';
     if (limit === 'free') text += ' · past limit';
     return text;
   }
@@ -1754,6 +1806,20 @@ export class Interaction {
     return this._halos[i];
   }
 
+  /** Small blue rings round the selected companion's anchored fingertips, mouth, eyes and other bones. */
+  _smallHalos(h, p) {
+    const companion = this.companions.selected;
+    if (!companion || companion.hidden) return h;
+    for (const joint of companion.anchors) {
+      if (companion.constructor.grabJoints.includes(joint)) continue;
+      const halo = this._halo(h++);
+      halo.visible = true;
+      halo.position.copy(companion.grabJointWorld(joint, p));
+      halo.scale.setScalar(DOT_RADIUS * 1.2);
+    }
+    return h;
+  }
+
   _dot(i) {
     if (!this._dots[i]) {
       const dot = new THREE.Mesh(this._dotGeometry, this._dotMaterial);
@@ -1768,7 +1834,7 @@ export class Interaction {
     if (!this.markers) return;
     if (this._moveLines && !this.moveBones) this._moveLines.visible = false;
     if (this.moveBones) return this._updateMoveMarkers(new THREE.Vector3());
-    if (!this.showJoints || this.fine) for (const halo of this._halos) halo.visible = false;
+    if (!this.showJoints) for (const halo of this._halos) halo.visible = false;
     if (!this.showJoints) { for (const dot of this._dots) dot.visible = false; this._drawLabels([]); return; }
     this._drawLabels(this._hoveredJoints());
     const shown = new Map(); // companion -> joints to highlight (held or about to be gripped, one per controller)
@@ -1809,7 +1875,10 @@ export class Interaction {
         }
       }
     }
-    if (this.all) i = this._drawAllDots(i, shown, p);
+    if (this.all) {
+      i = this._drawAllDots(i, shown, p);
+      h = this._smallHalos(h, p);
+    }
     i = this._drawItemDots(i, p);
     for (; i < this._dots.length; i++) this._dots[i].visible = false;
     for (; h < this._halos.length; h++) this._halos[h].visible = false;
@@ -1887,6 +1956,7 @@ export class Interaction {
       }
     }
     for (; i < this._dots.length; i++) this._dots[i].visible = false;
+    for (let h = this._smallHalos(0, p); h < this._halos.length; h++) this._halos[h].visible = false;
   }
 }
 

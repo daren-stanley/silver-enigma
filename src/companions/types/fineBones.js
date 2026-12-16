@@ -284,10 +284,10 @@ export class FineRig {
     return { y: point.y, mouth: values.mouth?.[0] ?? 0 };
   }
 
-  /** New value for a grab point dragged to `target` (world). */
-  solve(key, target, start, values) {
+  /** New value for a grab point dragged to `target` (world). exact: no rounding (held on a spot every frame: steps would show). */
+  solve(key, target, start, values, exact = false) {
     const f = this.fingers[key];
-    if (f) return this._solveFinger(f, target, values[key] ?? [0, 0]);
+    if (f) return this._solveFinger(f, target, values[key] ?? [0, 0], exact);
     if (key === 'mouth') return [round(THREE.MathUtils.clamp(start.mouth + (start.y - target.y) / (0.05 * this.k), 0, 1))];
     if (key === 'eyes') {
       const local = this._v.copy(target).sub(this._eyeCenter(new THREE.Vector3())).applyQuaternion(this._headFrame(this._q2).invert());
@@ -299,7 +299,7 @@ export class FineRig {
   }
 
   /** Curl: the bend whose fingertip lands nearest the target; spread: the sideways angle. */
-  _solveFinger(f, target, [, oldSpread]) {
+  _solveFinger(f, target, [, oldSpread], exact = false) {
     const handInv = f.hand.getWorldQuaternion(new THREE.Quaternion()).invert();
     const base = f.bones[0].getWorldPosition(new THREE.Vector3());
     const v = target.clone().sub(base).applyQuaternion(handInv);
@@ -309,18 +309,27 @@ export class FineRig {
     const spreadQ = new THREE.Quaternion().setFromAxisAngle(f.spreadAxis, spread * f.spreadMax);
     const x = v.dot(f.dir.clone().applyQuaternion(spreadQ));
     const y = v.dot(f.bendDir.clone().applyQuaternion(spreadQ));
-    let best = 0, bestDistance = Infinity;
-    for (let curl = -0.1; curl <= 1.0001; curl += 0.02) {
+    const miss = curl => {
       let px = 0, py = 0, angle = 0;
       f.lengths.forEach((length, i) => {
         angle += curl * (f.bend[i] ?? f.bend.at(-1) * 0.5);
         px += length * Math.cos(angle);
         py += length * Math.sin(angle);
       });
-      const distance = Math.hypot(px - x, py - y);
+      return Math.hypot(px - x, py - y);
+    };
+    let best = 0, bestDistance = Infinity;
+    for (let curl = -0.1; curl <= 1.0001; curl += 0.02) {
+      const distance = miss(curl);
       if (distance < bestDistance) { bestDistance = distance; best = curl; }
     }
-    return [round(best), round(spread)];
+    if (!exact) return [round(best), round(spread)];
+    let lo = Math.max(-0.1, best - 0.02), hi = Math.min(1, best + 0.02);
+    for (let i = 0; i < 16; i++) {
+      const a = lo + (hi - lo) / 3, b = hi - (hi - lo) / 3;
+      if (miss(a) < miss(b)) hi = b; else lo = a;
+    }
+    return [(lo + hi) / 2, spread];
   }
 }
 
