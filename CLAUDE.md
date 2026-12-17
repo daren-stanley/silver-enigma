@@ -371,6 +371,18 @@ For a work session (feedback → change → test → PR → deploy) use the
   `freeAnchors` (Bones tab), `_smallHalos`. Keyframe anchors of another character's height are not adapted (figure units only).
   In test:xr (wireframe + rigged: breathing, pulls, dog, single joints, tips, playing, links). Not headset-tested; worst solve about
   5 ms a frame on the rigged fixture on a PC, so watch the frame rate on the Quest.
+- v0.15.0 (Daren: bone limit 20 → 40 mm; sound library): `MAX_OFFSET` (Rig view Location, ±mm) = 40; new `DEFAULT_MOVE` = 40 is what an animated
+  move axis gets when unlocked (range still up to `MAX_MOVE` 100). **Sound library** = `PoseSounds` now holds `lib` (name → File, SoundStore
+  ids `lib:<name>`; old per-pose records migrate at `load()`); `add` (decodes first, unique names), `rename` / `remove` (CustomPoses
+  `replaceSound(from, to)` fixes `pose.sound` + `frame.sound`; `soundUses`), `test(name)` / `stopTest` (plain buffer source, works on the 2D page;
+  `sounds.testing`, `tests` for test:xr), `startRecording(key|null)` always adds to the library, `attach(key, file)` = add + `setSound`. Poses keep
+  only the name (`pose.sound`); keyframes `frame.sound` (kept by update / edit / `_animationPose`; Interaction `animation('sound', name|null)`).
+  `WireframeHumanoid.frameArrival()` → { cycle, index } (frame whose move-in has finished); `PoseSounds._updateKeyframes` plays it once per arrival
+  (also for the draft preview, MR only like pose sounds; first sight stays quiet). 2D page: `#sound-library-section` (add / record / ▶ / rename /
+  delete, `renderSoundLibrary`), My poses rows get `.pose-sound-pick` (library select) and a keyframe-sound count. Menu: `_soundPicker(companion,
+  'pose'|'frame')` with `sound:<name>` / `soundtest:<name>` (▶ / ■) / `soundpage:±1` / `record`; Animate tab keyframe row has `framesound:open`
+  (♪ Sound…, `menu.frameSound`); `interaction.testSound`, `recordPoseSound('pose'|'frame')`. In test:xr (2D page library + menu picker + playback).
+  Not headset-tested (mic permission in MR, spatial playback of keyframe sounds).
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:

@@ -693,7 +693,7 @@ limits…*), made for the phone:
   headset), and narrowing a range pulls a Try back inside. Off: joints turn
   freely and a Try past its range shows red.
 - **Location** (rigged models, under the three ranges): move the picked bone
-  up to **±20 mm** left / right, up / down, back / front (the character's own
+  up to **±40 mm** left / right, up / down, back / front (the character's own
   directions as it stands, ½ mm steps). The skin round it and every bone below
   it move with it, and it rides with its parent as the character moves. Saved
   straight away for that character, so every copy in the room and in the
@@ -701,7 +701,7 @@ limits…*), made for the phone:
   it** undoes one bone; **All defaults** undoes every bone and limit.
 - **Animate moves** (under Location): every bone is **locked** from moving
   (it can only turn) until you unlock an axis here. Tap 🔒 **Left / right**,
-  **Up / down** or **Back / front** to unlock it (starts at ±20 mm), then set
+  **Up / down** or **Back / front** to unlock it (starts at ±40 mm), then set
   how far each way with the two sliders (up to 100 mm, from where the bone
   sits). A coloured line on the model shows the range (red left / right,
   green up / down, blue back / front). Tap 🔓 to lock it again. In the headset,
@@ -825,27 +825,46 @@ the Animate tab). Its keyframes load; change them as above, then **Save
 changes** (same name, same place) or **Save as new**. **Cancel** leaves it as
 it was.
 
-### Names and sounds (My poses, animations & sounds on the 2D page)
+### Sound library, names and sounds
 
-Sounds go on poses and animations **you saved** (★ / ▶), not on the built-in
-poses. **In the headset**: pick the ★ pose or ▶ animation in the Poses tab,
-press **♪ Sound…**, then **● Record** (the headset microphone, up to 15 s;
-the browser asks for the microphone the first time; **■ Stop** when done),
-pick a sound already on the headset (any pose's), or **No sound**.
-**On the page** (Exit MR): the **My poses, animations & sounds** section of the side panel
-(under Add a new character; it opens by itself once you have saved something)
-lists everything you saved. Type a new name and press Enter, or press **♪ Sound…** and choose an
-audio file (.mp3, .wav, .ogg, .m4a; up to 20 MB). The file picker lists every
-file (so .mp3s in Downloads aren't hidden); a file that isn't a sound the
-browser can play is refused with a message. A still pose plays it once
-when a companion takes the pose; an animation plays it each time it loops back
-to keyframe 1. The sound comes from the companion's head. **✕♪** removes it.
-Sound files stay in this browser on this device (IndexedDB), like My models.
-Pose sounds only play in mixed reality (the 2D page stays quiet). Wrist panel → **Sound: off** mutes all pose sounds. Poses with a sound show ♪
-in the Poses tab.
+**Sound library** (2D page side panel, above My poses). Every sound you use
+lives here, by name, in this browser on this device (IndexedDB, like My models).
+- **Add sounds…** takes audio files (.mp3, .wav, .ogg, .m4a; up to 20 MB each,
+  several at once). The picker lists every file; one that isn't a sound the
+  browser can play is refused with a message. The same file added twice is kept
+  once; another file with the same name becomes "name 2".
+- **● Record** uses the microphone (up to 15 s; **■ Stop** when done). It is
+  saved as "Recording hh-mm-ss".
+- **▶** plays a sound so you can hear it (again, or **■**, stops it). Rename it
+  by typing a new name and pressing Enter: poses, animations and keyframes that
+  use it follow. **Delete** removes it, and anything that used it has no sound
+  (it asks first and says how many that is). Each row shows its length, size and
+  where it is used.
+- Sounds you gave a pose before the library existed are in it already.
+
+**Use them.** A sound can go on:
+- a whole **pose or animation** you saved (★ / ▶): a still pose plays it once
+  when a companion takes the pose, an animation each time it loops back to
+  keyframe 1. On the page: **My poses, animations & sounds**, **♪ From library…**
+  (or **♪ Sound…** to add a new file straight onto it, **✕♪** to remove). In the
+  headset: Poses tab, pick the pose, **♪ Sound…**.
+- a single **keyframe**, while you make or change an animation: Animate tab, pick
+  the keyframe, **♪ Sound…**. It plays when the animation reaches that keyframe
+  (when the move into it ends), every loop, and also while you press ▶ Play to
+  preview. It is saved with the animation (**Update from pose** keeps it).
+
+In the headset both pickers show the library: **▶** next to a name plays it so
+you can test before choosing, the name picks it, **● Record** makes a new one,
+**No sound** clears it (the sound stays in the library). Ten or more sounds go
+over pages (◀ ▶).
+
+Sounds come from the companion's head. They only play in mixed reality (the 2D
+page stays quiet; ▶ in the library always plays). Wrist panel → **Sound: off**
+mutes pose and keyframe sounds. Poses with a sound show ♪ in the Poses tab.
+Rename a pose or animation by typing a new name in its row and pressing Enter.
 
 In a pose file an animation is a pose with `"frames"`: a list of
-`{ "joints": {...}, "offset": [x, y, z], "blend": seconds, "hold": seconds }`.
+`{ "joints": {...}, "offset": [x, y, z], "blend": seconds, "hold": seconds, "sound": "name" }` (`sound` optional: a library sound that plays when the keyframe is reached).
 
 ### Items to hold or wear (Items tab, My items)
 

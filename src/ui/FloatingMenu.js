@@ -38,6 +38,8 @@ export class FloatingMenu extends CanvasPanel {
     this.animTrack = false; // Animate tab showing the item track (an item keyframed on its own)
     this.zone = null;
     this.posePage = 0;
+    this.soundPage = 0;
+    this.frameSound = false; // Animate tab: picking the sound of the picked keyframe
     this.keyboard = null; // { title, text, shift, done(text) } while typing a name
     this.handSide = 'both'; // Hands tab: which hand the shapes go on
     this.itemSpot = 'rHand'; // Items tab: where the next item goes
@@ -171,11 +173,14 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'close') return this.close();
     if (kind === 'key') return this.keyboard && this._key(a);
     if (kind === 'tab') {
-      this.tab = a; this.animBones = this.animItems = this.animTrack = false;
+      this.tab = a; this.animBones = this.animItems = this.animTrack = this.frameSound = false;
       if (a !== 'animate' && this.actions.moveBones) this.actions.setMoveBones(false); // Move bones belongs to the Animate tab
       if (a !== 'animate' && this.actions.trackLinking) this.actions.setTrackLinking(false);
       return this.redraw();
     }
+    if (kind === 'soundtest') { this.actions.testSound(decodeURIComponent(a)); return; }
+    if (kind === 'soundpage') { this.soundPage += +a; return this.redraw(); }
+    if (kind === 'framesound') { this.frameSound = a === 'open'; this.soundPage = 0; return this.redraw(); }
     if (kind === 'movebones') { this.actions.setMoveBones(!this.actions.moveBones); return this.redraw(); }
     if (kind === 'animbones') { this.animBones = a === 'open'; this.animItems = this.animTrack = false; this._bonesAt = 0; return this.redraw(); }
     if (kind === 'animtrack') { this.animTrack = a === 'open'; this.animItems = this.animBones = false; return this.redraw(); }
@@ -216,9 +221,10 @@ export class FloatingMenu extends CanvasPanel {
     if (kind === 'finemode') this.actions.setFineMode(!this.actions.fine);
     if (kind === 'editanim') { this.actions.animation('edit', companion.poseKey); this.tab = 'animate'; }
     if (kind === 'pose') { this.actions.setPose(a); this.soundPick = false; }
-    if (kind === 'soundpick') this.soundPick = a === 'open';
-    if (kind === 'sound') { this.actions.setPoseSound(a === '-' ? null : decodeURIComponent(a)); this.soundPick = false; }
-    if (kind === 'record') this.actions.recordPoseSound();
+    if (kind === 'soundpick') { this.soundPick = a === 'open'; this.soundPage = 0; }
+    if (kind === 'sound' && this.frameSound) { this.actions.animation('sound', a === '-' ? null : decodeURIComponent(a)); this.frameSound = false; }
+    else if (kind === 'sound') { this.actions.setPoseSound(a === '-' ? null : decodeURIComponent(a)); this.soundPick = false; }
+    if (kind === 'record') this.actions.recordPoseSound(this.frameSound ? 'frame' : 'pose');
     if (kind === 'posepage') this.posePage += +a;
     if (kind === 'savepose') {
       this.actions.savePose();
@@ -326,20 +332,37 @@ export class FloatingMenu extends CanvasPanel {
     }
   }
 
-  /** ♪ for a ★ pose / ▶ animation: record from the microphone, pick a sound already on this device, or none. */
-  _soundPicker(companion) {
+  /**
+   * The sound library in the headset: record from the microphone, ▶ test any sound, pick one, or none.
+   * For a ★ pose / ▶ animation (target 'pose') or for the picked keyframe of the animation being made ('frame').
+   */
+  _soundPicker(companion, target = 'pose') {
     const sounds = this.actions.sounds;
-    const pose = companion.pose;
-    this._label(`♪ Sound for "${companion.poseLabel}" (now: ${pose.sound ?? 'none'})`, 224);
+    const anim = this.actions.anim;
+    const frame = target === 'frame' ? anim.frames[anim.index] : null;
+    const current = frame ? frame.sound : companion.pose.sound;
+    this._label(frame ? `♪ Sound for keyframe ${anim.index + 1}: plays when it is reached (now: ${current ?? 'none'})` : `♪ Sound for "${companion.poseLabel}" (now: ${current ?? 'none'})`, 224);
     const recording = sounds?.recording;
     if (sounds?.canRecord) this.button('record', recording ? `■ Stop (${sounds.recordedFor.toFixed(0)} s)` : '● Record (mic, up to 15 s)', 40, 250, 440, 72, { small: true, selected: recording });
-    this.button('sound:-', 'No sound', 492, 250, 220, 72, { small: true, selected: !pose.sound });
-    this.button('soundpick:close', 'Back', W - 220, 250, 180, 72, { small: true });
+    this.button('sound:-', 'No sound', 492, 250, 220, 72, { small: true, selected: !current });
+    this.button(frame ? 'framesound:close' : 'soundpick:close', 'Back', W - 220, 250, 180, 72, { small: true });
     const list = sounds?.library() ?? [];
-    this._label(list.length ? 'Sounds on this headset:' : 'No sounds on this headset yet: record one, or add files on the 2D page.', 370);
-    list.slice(0, 15).forEach(({ name }, i) => {
+    const per = 12;
+    const pages = Math.max(1, Math.ceil(list.length / per));
+    this.soundPage = Math.min(Math.max(this.soundPage, 0), pages - 1);
+    this._label(list.length ? 'Sound library (▶ plays it, the name picks it):' : 'The library is empty: record one, or add files on the 2D page (Sound library).', 360);
+    if (pages > 1) {
+      this.button('soundpage:-1', '◀', W - 300, 332, 90, 44, { small: true });
+      this.ctx.fillStyle = '#cbd5e1';
+      this.ctx.font = '26px system-ui, sans-serif';
+      this.ctx.fillText(`${this.soundPage + 1}/${pages}`, W - 196, 364);
+      this.button('soundpage:1', '▶', W - 130, 332, 90, 44, { small: true });
+    }
+    list.slice(this.soundPage * per, (this.soundPage + 1) * per).forEach(({ name }, i) => {
       const x = 40 + (i % 3) * 316, y = 392 + Math.floor(i / 3) * 80;
-      this.button(`sound:${encodeURIComponent(name)}`, name, x, y, 304, 70, { small: true, selected: pose.sound === name });
+      const id = encodeURIComponent(name);
+      this.button(`sound:${id}`, name, x, y, 238, 70, { small: true, selected: current === name });
+      this.button(`soundtest:${id}`, sounds.testing === name ? '■' : '▶', x + 244, y, 60, 70, { small: true, selected: sounds.testing === name });
     });
   }
 
@@ -349,6 +372,7 @@ export class FloatingMenu extends CanvasPanel {
     if (this.animBones) return this._bones(companion, true);
     if (this.animItems) return this._items(companion, true);
     if (this.animTrack) return this._track(companion);
+    if (this.frameSound) return this._soundPicker(companion, 'frame');
     const anim = this.actions.anim;
     const { ctx } = this;
     // Top right, four across: Item track…, Move bones, Items…, Bones filter.
@@ -394,10 +418,11 @@ export class FloatingMenu extends CanvasPanel {
       };
       row('Move in', 'blend', frame.blend ?? 0.8, anim.index === 0 ? 'from the last one (loop)' : 'from the one before');
       row('Hold', 'hold', frame.hold ?? 0.4, 'stays still this long');
-      this.button('anim:update', 'Update from pose', 40, y, 300, 62, { small: true });
-      this.button('anim:del', 'Delete keyframe', 352, y, 280, 62, { small: true });
+      this.button('anim:update', 'Update from pose', 40, y, 224, 62, { small: true });
+      this.button('anim:del', 'Delete keyframe', 272, y, 224, 62, { small: true });
       const ghosts = { both: 'Ghosts: before + after', prev: 'Ghosts: before only', off: 'Ghosts: off' }[this.actions.ghosts] ?? 'Ghosts';
-      this.button('anim:ghosts', ghosts, 644, y, 340, 62, { small: true, selected: this.actions.ghosts !== 'off' });
+      this.button('anim:ghosts', ghosts, 504, y, 240, 62, { small: true, selected: this.actions.ghosts !== 'off' });
+      this.button('framesound:open', frame.sound ? `♪ ${frame.sound}` : '♪ Sound…', 752, y, W - 792, 62, { small: true, selected: !!frame.sound });
     }
     const by = H - 104;
     const few = anim.frames.length < 2;

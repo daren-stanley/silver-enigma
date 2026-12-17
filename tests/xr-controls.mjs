@@ -1198,7 +1198,7 @@ try {
       assert.ok(dots.picked === 'lShin' && dots.offPicked === 0, 'tree picks a joint with dots off');
       assert.equal(dots.on, dots.before, 'Dots: on brings them back');
       console.log('  ✓ Rig view: dots hide while sliding; Dots on/off');
-      // Location: move a bone up to ±20 mm; saved for the character, so the companion in the room moves too.
+      // Location: move a bone up to ±40 mm; saved for the character, so the companion in the room moves too.
       const loc = await page.evaluate(() => {
         const { rigView, jointLimits, companions } = window.mrHouse;
         rigView.show('local-clothes-test');
@@ -1210,8 +1210,8 @@ try {
         rigView._pose();
         const before = inRoot(c, bone), roomBefore = inRoot(room, roomBone);
         const slide = (i, v) => { const el = document.querySelector(`.rig-location input[data-offset="${i}"]`); el.value = v; el.dispatchEvent(new Event('input')); el.dispatchEvent(new Event('change')); };
-        slide(1, 20);
-        slide(0, 30); // past the limit: stays at 20
+        slide(1, 40);
+        slide(0, 50); // past the limit: stays at 40
         const after = inRoot(c, bone);
         room.update(0);
         const roomAfter = inRoot(room, roomBone);
@@ -1223,13 +1223,13 @@ try {
         rigView.close();
         return { dy: after.y - before.y, dx: after.x - before.x, roomDy: roomAfter.y - roomBefore.y, saved, marked, exported, back: back.distanceTo(before) };
       });
-      assert.ok(Math.abs(loc.dy - 0.02) < 0.004, `bone 20 mm up (${(loc.dy * 1000).toFixed(1)} mm)`);
-      assert.ok(Math.abs(loc.dx - 0.02) < 0.004, `bone 20 mm to its left, capped (${(loc.dx * 1000).toFixed(1)} mm)`);
-      assert.ok(Math.abs(loc.roomDy - 0.02) < 0.004, `the companion in the room moves too (${(loc.roomDy * 1000).toFixed(1)} mm)`);
-      assert.deepEqual(loc.saved, [20, 20, 0], 'saved per character');
+      assert.ok(Math.abs(loc.dy - 0.04) < 0.004, `bone 40 mm up (${(loc.dy * 1000).toFixed(1)} mm)`);
+      assert.ok(Math.abs(loc.dx - 0.04) < 0.004, `bone 40 mm to its left, capped (${(loc.dx * 1000).toFixed(1)} mm)`);
+      assert.ok(Math.abs(loc.roomDy - 0.04) < 0.004, `the companion in the room moves too (${(loc.roomDy * 1000).toFixed(1)} mm)`);
+      assert.deepEqual(loc.saved, [40, 40, 0], 'saved per character');
       assert.ok(loc.marked && loc.exported, 'marked in the tree and in the export');
       assert.ok(loc.back < 0.001, `Back to where the model has it (${loc.back})`);
-      console.log('  ✓ Rig view: bone location moves up to 20 mm, saved for the character');
+      console.log('  ✓ Rig view: bone location moves up to 40 mm, saved for the character');
       // Animate moves: locked by default; unlock back / front in the Rig view, a line shows its range.
       const mv = await page.evaluate(() => {
         const { rigView, jointLimits } = window.mrHouse;
@@ -1240,7 +1240,7 @@ try {
         const unlocked = jointLimits.moveOf(rigView.pkg, 'J_Sec_Hair2_01');
         const lines = rigView.arcs.children.filter(c => c.userData.moveAxis).map(c => c.userData.moveAxis);
         const slider = document.querySelector('input[data-move="z1"]');
-        slider.value = 40; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change'));
+        slider.value = 50; slider.dispatchEvent(new Event('input')); slider.dispatchEvent(new Event('change'));
         const widened = jointLimits.moveOf(rigView.pkg, 'J_Sec_Hair2_01').z;
         const exported = jointLimits.export(rigView.pkg).boneMoves?.J_Sec_Hair2_01;
         const label = document.querySelector('#rig-move-z').textContent;
@@ -1255,9 +1255,9 @@ try {
         return { lockedAtStart, unlocked, lines, widened, exported, label, far, near };
       });
       assert.equal(mv.lockedAtStart, 0, 'bone moves locked by default');
-      assert.deepEqual(mv.unlocked, { z: [-20, 20] }, 'unlocking back / front gives ±20 mm');
+      assert.deepEqual(mv.unlocked, { z: [-40, 40] }, 'unlocking back / front gives ±40 mm');
       assert.deepEqual(mv.lines, ['z'], 'one line drawn along the unlocked axis');
-      assert.deepEqual(mv.widened, [-20, 40], 'front range widened');
+      assert.deepEqual(mv.widened, [-40, 50], 'front range widened');
       assert.ok(mv.exported?.z && mv.label.includes('🔓'), 'in the export; shown unlocked');
       assert.ok(mv.near < mv.far * 0.6, `Rig view dots shrink in the world as you zoom in (${mv.far.toFixed(4)} → ${mv.near.toFixed(4)})`);
       console.log('  ✓ Rig view: unlock a bone move per axis with a range; dots keep their screen size');
@@ -1344,7 +1344,7 @@ try {
       }, async s => {
         assert.match(s.status, /J_Sec_Hair2_01 stays there/);
         const mm = await page.evaluate(() => window.mrHouse.companions.selected.moveValues().J_Sec_Hair2_01);
-        assert.ok(mm && mm[0] === 0 && mm[1] === 0 && mm[2] > 5 && mm[2] <= 40, `moved forward along back / front only, in range (${mm})`);
+        assert.ok(mm && mm[0] === 0 && mm[1] === 0 && mm[2] > 5 && mm[2] <= 50, `moved forward along back / front only, in range (${mm})`);
         const pose = await page.evaluate(() => window.mrHouse.companions.selected.capturePose());
         assert.ok(pose.move?.J_Sec_Hair2_01, 'captured in the pose / keyframe');
       });
@@ -1538,6 +1538,104 @@ try {
     await page.press(`#my-poses .my-pose[data-key="${animKey}"] .pose-name`, 'Enter');
     await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].label === 'Wave loop', animKey);
     console.log('  ✓ My poses: sound added / removed, renamed');
+  }
+
+  // Sound library: add / refuse / test / rename / delete on the 2D page; keyframe sounds picked in the Animate tab play when reached.
+  {
+    const tone = (n = 800) => {
+      const buf = Buffer.alloc(44 + n * 2);
+      buf.write('RIFF', 0); buf.writeUInt32LE(36 + n * 2, 4); buf.write('WAVEfmt ', 8); buf.writeUInt32LE(16, 16);
+      buf.writeUInt16LE(1, 20); buf.writeUInt16LE(1, 22); buf.writeUInt32LE(8000, 24); buf.writeUInt32LE(16000, 28);
+      buf.writeUInt16LE(2, 32); buf.writeUInt16LE(16, 34); buf.write('data', 36); buf.writeUInt32LE(n * 2, 40);
+      for (let i = 0; i < n; i++) buf.writeInt16LE(Math.round(Math.sin(i / 3) * 8000), 44 + i * 2);
+      return buf;
+    };
+    const names = () => page.evaluate(() => window.mrHouse.sounds.library().map(sound => sound.name));
+    await page.evaluate(() => { document.querySelector('#sound-library-section').open = true; });
+    assert.ok((await names()).includes('beep.wav'), 'sounds added to poses are in the library');
+    const chooser = page.waitForEvent('filechooser');
+    await page.click('#add-sounds');
+    await (await chooser).setFiles([
+      { name: 'ding.wav', mimeType: 'audio/wav', buffer: tone() },
+      { name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('not a sound') }
+    ]);
+    await page.waitForFunction(() => window.mrHouse.sounds.lib.has('ding.wav'), null, { timeout: 5000 });
+    const listed = await names();
+    assert.ok(listed.includes('ding.wav') && !listed.includes('notes.txt'), `ding.wav added, notes.txt refused (${listed})`);
+    await page.waitForSelector('#sound-library .sound-row[data-name="ding.wav"]', { timeout: 5000 });
+    assert.equal(await page.locator('#sound-library .sound-row[data-name="ding.wav"]').count(), 1, 'listed on the page');
+    await page.click('#sound-library .sound-row[data-name="ding.wav"] .sound-test');
+    await page.waitForFunction(() => window.mrHouse.sounds.tests >= 1, null, { timeout: 5000 });
+    console.log('  ✓ sound library: files added (non-sound refused), ▶ test plays');
+
+    // Animate tab: ♪ Sound… on the picked keyframe, ▶ tests, a name picks.
+    const key = animKey;
+    const frames = await page.evaluate(({ key }) => {
+      const { interaction, menu, runtime, sounds } = window.mrHouse;
+      interaction.animation('edit', key);
+      menu.open('animate', runtime.getViewerPosition().clone(), runtime.getViewerForward());
+      menu._handle('framesound:open');
+      const ids = menu.buttons.map(b => b.id);
+      const before = sounds.tests;
+      menu._handle('soundtest:beep.wav');
+      return { ids, tested: sounds.tests - before, picker: menu.frameSound };
+    }, { key });
+    assert.ok(frames.picker && frames.ids.includes('sound:ding.wav') && frames.ids.includes('soundtest:ding.wav') && frames.ids.includes('sound:-'), `picker lists library sounds with ▶ (${frames.ids.filter(i => i.startsWith('sound')).join(' ')})`);
+    await page.waitForFunction(() => window.mrHouse.sounds.tests >= 2, null, { timeout: 5000 });
+    const picked = await page.evaluate(({ key }) => {
+      const { interaction, menu, customPoses } = window.mrHouse;
+      menu._handle('sound:beep.wav');
+      const onFrame = interaction.anim.frames[0].sound;
+      interaction.animation('save');
+      menu.close();
+      return { onFrame, saved: customPoses.poses[key].frames.map(f => f.sound ?? null) };
+    }, { key });
+    assert.equal(picked.onFrame, 'beep.wav', 'the keyframe takes the sound');
+    assert.deepEqual(picked.saved.slice(0, 2), ['beep.wav', null], `saved with the animation (${picked.saved})`);
+    assert.match(await page.textContent(`#my-poses .my-pose[data-key="${key}"]`), /1 keyframe with a sound/, 'My poses mentions it');
+    console.log('  ✓ Animate → ♪ Sound… on a keyframe: library list with ▶, saved with the animation');
+
+    // It plays when the animation reaches that keyframe (and not the other one).
+    const plays = await page.evaluate(async ({ key }) => {
+      const { interaction, sounds } = window.mrHouse;
+      const active = sounds.active;
+      sounds.active = () => true;
+      interaction.setPose('stand');
+      await new Promise(r => setTimeout(r, 200));
+      sounds.plays = 0;
+      interaction.setPose(key);
+      await new Promise(r => setTimeout(r, 2600));
+      const n = sounds.plays;
+      sounds.active = active;
+      interaction.setPose('stand');
+      return n;
+    }, { key });
+    assert.ok(plays >= 1 && plays <= 4, `keyframe sound plays on arrival, once per loop (${plays}×)`);
+    console.log(`  ✓ keyframe sound plays each time the animation reaches it (${plays}× in 2.6 s)`);
+
+    // From the library on the My poses row.
+    await page.selectOption(`#my-poses .my-pose[data-key="${key}"] .pose-sound-pick`, 'ding.wav');
+    await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].sound === 'ding.wav', key);
+
+    // Rename: poses and keyframes follow.
+    await page.fill('#sound-library .sound-row[data-name="beep.wav"] .sound-name-input', 'Beep');
+    await page.press('#sound-library .sound-row[data-name="beep.wav"] .sound-name-input', 'Enter');
+    await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].frames[0].sound === 'Beep', key, { timeout: 5000 });
+    assert.ok((await names()).includes('Beep') && !(await names()).includes('beep.wav'), 'renamed in the library');
+    assert.match(await page.textContent('#sound-library .sound-row[data-name="Beep"]'), /1 keyframe/, 'shows where it is used');
+    console.log('  ✓ sound library: pick on a pose, rename (poses and keyframes follow)');
+
+    // Delete: nothing plays it any more.
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#sound-library .sound-row[data-name="Beep"] .sound-delete');
+    await page.waitForFunction(k => window.mrHouse.customPoses.poses[k].frames[0].sound === undefined, key, { timeout: 5000 });
+    assert.ok(!(await names()).includes('Beep'), 'deleted');
+    await page.click(`#my-poses .my-pose[data-key="${key}"] .pose-sound-off`);
+    await page.waitForFunction(k => !window.mrHouse.customPoses.poses[k].sound, key);
+    page.once('dialog', dialog => dialog.accept());
+    await page.click('#sound-library .sound-row[data-name="ding.wav"] .sound-delete');
+    await page.waitForFunction(() => !window.mrHouse.sounds.lib.has('ding.wav'));
+    console.log('  ✓ sound library: delete clears it from poses and keyframes');
   }
 
   // Items: on hands and any other bone; nudge by grip; let go by a bone to move it; saved per pose and in keyframes.

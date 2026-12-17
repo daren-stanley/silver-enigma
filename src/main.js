@@ -40,6 +40,7 @@ const ui = {
   bonePreview: $('#bone-preview'), boneCaption: $('#bone-caption'),
   boneForm: $('#bone-form'), boneTitle: $('#bone-title'), boneRows: $('#bone-rows'), boneApply: $('#bone-apply'), boneCancel: $('#bone-cancel'), remove: $('#remove'), reset: $('#reset'),
   savePose: $('#save-pose'), deletePose: $('#delete-pose'), myPoses: $('#my-poses'), soundFile: $('#sound-file'),
+  addSounds: $('#add-sounds'), recordSound: $('#record-sound'), libraryFile: $('#library-file'), soundLibrary: $('#sound-library'),
   itemFile: $('#item-file'), itemName: $('#item-name'), addItem: $('#add-item'), myItems: $('#my-items')
 };
 
@@ -163,7 +164,7 @@ menu.renameCharacter = (companion, name) => {
   if (pkg) renameCharacter(pkg, name);
 };
 customPoses.onRemove = key => sounds.detach(key);
-customPoses.onChange = () => { refreshUi(); if (menu.visible) menu.redraw(); };
+customPoses.onChange = () => { refreshUi(); renderSoundLibrary(); if (menu.visible) menu.redraw(); };
 input.uiPanels = () => [hud, menu];
 const preview = new DesktopPreview(runtime, interaction, companions, () => [menu]);
 // Handy for debugging in the browser console and for automated tests.
@@ -218,7 +219,17 @@ function renderMyPoses() {
     owner.append(new Option('For everyone', ''), ...people.map(([id, label]) => new Option(`Only ${label}`, id, false, id === pose.only)));
     owner.value = pose.only ?? '';
     owner.addEventListener('change', () => interaction.setPoseOwner(key, owner.value || null));
-    row.append(mark, name, sound, owner);
+    // Pick one from the sound library (the button above adds a new file).
+    const pick = Object.assign(document.createElement('select'), { className: 'pose-sound-pick', title: 'Pick a sound from the library' });
+    pick.append(new Option('♪ From library…', ''), ...sounds.library().map(({ name }) => new Option(name, name)));
+    pick.addEventListener('change', async () => {
+      if (!pick.value) return;
+      await sounds.attachByName(key, pick.value);
+      report(`"${pose.label}" will play "${pick.value}".`);
+    });
+    row.append(mark, name, sound, pick, owner);
+    const framed = (pose.frames ?? []).filter(frame => frame.sound).length;
+    if (framed) row.append(Object.assign(document.createElement('span'), { className: 'sound-name', textContent: `♪ ${framed} keyframe${framed === 1 ? '' : 's'} with a sound (set in the headset: Animate → ♪ Sound…)` }));
     if (pose.sound) {
       const off = Object.assign(document.createElement('button'), { className: 'quiet pose-sound-off', textContent: '✕♪', title: 'Remove the sound' });
       off.addEventListener('click', async () => { await sounds.detach(key); report(`"${pose.label}" has no sound now.`); });
@@ -245,6 +256,74 @@ ui.soundFile.addEventListener('change', async () => {
   } catch (error) {
     if (error.message.startsWith('"')) console.warn(error.message); else console.error(error); // a refused file isn't a bug
     report(error.message.startsWith('"') ? error.message : `Couldn't keep that sound: ${error.message}`);
+  }
+});
+// ------------------------------------------------------------ Sound library --
+// Add, record, test (▶), rename and delete the sounds poses, animations and keyframes can use.
+function renderSoundLibrary() {
+  const list = sounds.library();
+  const rows = list.map(({ name, file }) => {
+    const row = Object.assign(document.createElement('div'), { className: 'sound-row' });
+    row.dataset.name = name;
+    const test = Object.assign(document.createElement('button'), { className: `quiet sound-test${sounds.testing === name ? ' on' : ''}`, textContent: sounds.testing === name ? '■' : '▶', title: 'Play it (again to stop)' });
+    test.addEventListener('click', () => sounds.test(name));
+    const input = Object.assign(document.createElement('input'), { type: 'text', value: name, maxLength: 60, title: 'Name (Enter to save)' });
+    input.className = 'sound-name-input';
+    input.addEventListener('change', async () => {
+      const to = await sounds.rename(name, input.value);
+      if (to !== name) report(`Renamed to "${to}".`);
+      else input.value = name;
+    });
+    const del = Object.assign(document.createElement('button'), { className: 'danger sound-delete', textContent: 'Delete' });
+    del.addEventListener('click', async () => {
+      const uses = sounds.uses(name);
+      const using = uses.poses + uses.keyframes;
+      if (confirm(using ? `Delete "${name}"? ${uses.poses} pose${uses.poses === 1 ? '' : 's'} / animation${uses.poses === 1 ? '' : 's'} and ${uses.keyframes} keyframe${uses.keyframes === 1 ? '' : 's'} use it and will have no sound.` : `Delete "${name}"?`)) {
+        await sounds.remove(name);
+        report(`Deleted "${name}".`);
+      }
+    });
+    const info = Object.assign(document.createElement('span'), { className: 'sound-info' });
+    const uses = sounds.uses(name);
+    const used = uses.poses || uses.keyframes ? ` · used by ${uses.poses} pose${uses.poses === 1 ? '' : 's'}, ${uses.keyframes} keyframe${uses.keyframes === 1 ? '' : 's'}` : ' · not used yet';
+    info.textContent = `${Math.max(1, Math.round(file.size / 1024))} kB${used}`;
+    sounds.duration(name).then(seconds => { if (seconds) info.textContent = `${seconds.toFixed(1)} s · ${info.textContent}`; });
+    row.append(test, input, del, info);
+    return row;
+  });
+  ui.soundLibrary.replaceChildren(...(rows.length ? rows : [Object.assign(document.createElement('p'), { className: 'hint', textContent: 'No sounds yet. Add files, or record one.' })]));
+}
+sounds.onChange = () => { renderSoundLibrary(); renderMyPoses(); };
+sounds.onTestEnd = () => interaction._redrawMenu();
+ui.addSounds.addEventListener('click', () => { ui.libraryFile.value = ''; ui.libraryFile.click(); });
+ui.libraryFile.addEventListener('change', async () => {
+  const added = [];
+  for (const file of ui.libraryFile.files) {
+    if (file.size > 20 * 1048576) { report(`"${file.name}" is over 20 MB: use a shorter clip.`); continue; }
+    try {
+      added.push(await sounds.add(file));
+    } catch (error) {
+      if (error.message.startsWith('"')) console.warn(error.message); else console.error(error); // a refused file isn't a bug
+      report(error.message.startsWith('"') ? error.message : `Couldn't keep that sound: ${error.message}`);
+    }
+  }
+  if (added.length) report(added.length === 1 ? `"${added[0]}" is in the sound library.` : `${added.length} sounds are in the library.`);
+});
+ui.recordSound.addEventListener('click', async () => {
+  if (sounds.recording) { ui.recordSound.textContent = 'Saving…'; return sounds.stopRecording(); }
+  if (!sounds.canRecord) return report('This browser can\'t record sound.');
+  sounds.onRecordingDone = file => {
+    ui.recordSound.textContent = '● Record';
+    report(file ? `Recorded "${file.name}": it is in the library.` : 'Nothing was recorded.');
+  };
+  try {
+    const done = sounds.startRecording(null);
+    ui.recordSound.textContent = '■ Stop';
+    report('Recording… speak now (up to 15 s). ■ Stop when done.');
+    await done;
+  } catch (error) {
+    ui.recordSound.textContent = '● Record';
+    report(`Couldn't record: ${error.message}. Allow the microphone for this site in the browser settings.`);
   }
 });
 document.addEventListener('pointerdown', () => sounds.resume(), { once: true });

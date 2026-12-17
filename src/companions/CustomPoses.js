@@ -78,6 +78,39 @@ export class CustomPoses {
     this._replace(key, name ? { ...rest, sound: name } : rest);
   }
 
+  /** How many saved poses / animations and keyframes use a library sound (by name). */
+  soundUses(name) {
+    let poses = 0, keyframes = 0;
+    for (const key of this.order) {
+      const pose = this.poses[key];
+      if (pose.sound === name) poses++;
+      for (const frame of pose.frames ?? []) if (frame.sound === name) keyframes++;
+    }
+    return { poses, keyframes };
+  }
+
+  /** A library sound was renamed (`to` = new name) or deleted (`to` = null): fix every pose and keyframe that used it. */
+  replaceSound(from, to) {
+    for (const key of [...this.order]) {
+      let pose = this.poses[key];
+      let changed = false;
+      if (pose.sound === from) {
+        const { sound, ...rest } = pose;
+        pose = to ? { ...rest, sound: to } : rest;
+        changed = true;
+      }
+      if (pose.frames?.some(frame => frame.sound === from)) {
+        pose = { ...pose, frames: pose.frames.map(frame => {
+          if (frame.sound !== from) return frame;
+          const { sound, ...rest } = frame;
+          return to ? { ...rest, sound: to } : rest;
+        }) };
+        changed = true;
+      }
+      if (changed) this._replace(key, pose);
+    }
+  }
+
   /** Keep a pose for one character (package id), or null: every character. */
   setOnly(key, packageId) {
     const old = this.poses[key];

@@ -59,6 +59,17 @@
         <div id="my-items"></div>
       </details>
 
+      <details id="sound-library-section">
+        <summary>Sound library</summary>
+        <p class="hint">Every sound you add lives here, on this device. <b>Add sounds…</b> takes audio files (.mp3, .wav, .ogg, .m4a…; ones that aren't sound are refused) and <b>● Record</b> uses the microphone (up to 15 s). Press <b>▶</b> to hear one, rename it, or delete it. Then use them: <b>My poses &amp; animations</b> below gives a whole pose or animation a sound, and in the headset <b>Animate → ♪ Sound…</b> puts a sound on a keyframe (it plays when the animation reaches it), with ▶ to test each one.</p>
+        <div class="sound-tools">
+          <button id="add-sounds" class="wide">Add sounds…</button>
+          <button id="record-sound" class="quiet">● Record</button>
+        </div>
+        <input type="file" id="library-file" multiple hidden>
+        <div id="sound-library"></div>
+      </details>
+
       <details id="my-poses-section">
         <summary>My poses, animations &amp; sounds</summary>
         <p class="hint">Poses and animations you saved (★ / ▶). Rename them here, or press <b>♪ Sound…</b> to pick an audio file (.mp3, .wav, .ogg, .m4a…) from the headset's files (every file is listed; ones that aren't sound are refused): a pose plays it once when a companion takes it, an animation each time it loops. Sounds stay on this headset. Edit an animation's keyframes in the headset: Poses → Edit ▶.</p>

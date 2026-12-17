@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
-import { MAX_OFFSET, MAX_MOVE, MOVE_AXES, MOVE_NAMES, LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
+import { MAX_OFFSET, MAX_MOVE, DEFAULT_MOVE, MOVE_AXES, MOVE_NAMES, LIMITED, AXES, DEG, JOINT_NAMES, axisInfo, decompose, compose, clampAngles, otherSide, isMinor, MINOR_AXES, otherBoneName } from '../companions/jointLimits.js';
 
 const AXIS_COLORS = { x: '#f87171', z: '#60a5fa', y: '#4ade80' };
 const AXIS_VECTORS = { x: new THREE.Vector3(1, 0, 0), z: new THREE.Vector3(0, 0, 1), y: new THREE.Vector3(0, 1, 0) };
@@ -680,7 +680,7 @@ export class RigView {
   }
 
   /**
-   * Location: move the bone up to ±20 mm along the character's own axes (saved straight away, used by
+   * Location: move the bone up to ±40 mm along the character's own axes (saved straight away, used by
    * every companion of this character). Skin round it follows; bones below it move with it.
    */
   _locationBlock(joint) {
@@ -757,8 +757,8 @@ export class RigView {
       toggle.textContent = `${range ? '🔓' : '🔒'} ${MOVE_NAMES[axis]}`;
       toggle.style.setProperty('--axis', AXIS_COLORS[axis]);
       toggle.addEventListener('click', () => {
-        this.limits.setMoveAxis(this.pkg, bone.name, axis, range ? null : [-20, 20]);
-        this.report(range ? `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} locked.` : `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} unlocked (±20 mm). In the headset: Animate → Move bones.`);
+        this.limits.setMoveAxis(this.pkg, bone.name, axis, range ? null : [-DEFAULT_MOVE, DEFAULT_MOVE]);
+        this.report(range ? `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} locked.` : `${bone.name}: ${MOVE_NAMES[axis].toLowerCase()} unlocked (±${DEFAULT_MOVE} mm). In the headset: Animate → Move bones.`);
       });
       row.append(toggle);
       if (range) {
