@@ -602,6 +602,28 @@ export class WireframeHumanoid {
     return total > 0 ? Math.floor(Math.max(0, this._clock - this._poseStart) / total) : 0;
   }
 
+  /**
+   * Which keyframe of the playing animation has just been reached: { cycle, index } (index -1 while still
+   * moving into the first one), or null for a still pose. A keyframe's sound plays when this changes.
+   */
+  frameArrival() {
+    const frames = this.pose?.frames;
+    if (!frames?.length) return null;
+    const blend = f => Math.max(0, f.blend ?? 0.8), hold = f => Math.max(0, f.hold ?? 0.3);
+    const total = frames.reduce((sum, f) => sum + blend(f) + hold(f), 0);
+    if (total <= 0) return null;
+    const elapsed = Math.max(0, this._clock - this._poseStart);
+    const cycle = Math.floor(elapsed / total);
+    const t = elapsed - cycle * total;
+    let at = 0, index = -1;
+    for (let i = 0; i < frames.length; i++) {
+      at += blend(frames[i]);
+      if (t >= at) index = i; else break;
+      at += hold(frames[i]);
+    }
+    return { cycle, index };
+  }
+
   /** A frame's joint angles as quaternions (cached on the frame). */
   _frameQuats(frame) {
     if (frame._q) return frame._q;

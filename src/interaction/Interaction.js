@@ -132,22 +132,36 @@ export class Interaction {
     this.report(name ? `"${companion.poseLabel}" plays ${name}.` : `"${companion.poseLabel}" has no sound now.`);
   }
 
-  /** ● Record / ■ Stop: the headset microphone, up to 15 s, becomes the selected ★ / ▶ pose's sound. */
-  async recordPoseSound() {
+  /** ▶ / ■ in the sound pickers: play a library sound so you can hear it (again to stop). */
+  async testSound(name) {
+    await this.sounds?.test(name);
+    this._redrawMenu();
+  }
+
+  /**
+   * ● Record / ■ Stop: the microphone, up to 15 s. The recording joins the sound library and goes to the
+   * selected ★ / ▶ pose (target 'pose') or the picked keyframe of the animation being made (target 'frame').
+   */
+  async recordPoseSound(target = 'pose') {
     const sounds = this.sounds;
     const companion = this.companions.selected;
     const key = companion?.poseKey;
     if (!sounds?.canRecord) return this.report('This browser can\'t record sound.');
     if (sounds.recording) { this.report('Saving the recording…'); return sounds.stopRecording(); }
-    if (!companion?.pose?.custom) return this.report('Pick one of your ★ poses or ▶ animations first.');
-    const label = companion.poseLabel;
+    const frame = target === 'frame' ? this.anim.frames[this.anim.index] : null;
+    if (target === 'frame' ? !frame : !companion?.pose?.custom) return this.report(target === 'frame' ? 'Pick a keyframe first.' : 'Pick one of your ★ poses or ▶ animations first.');
+    const label = target === 'frame' ? `Keyframe ${this.anim.index + 1}` : `"${companion.poseLabel}"`;
     sounds.onRecordingDone = file => {
+      if (file && frame) {
+        frame.sound = file.name;
+        if (this.anim.playing) companion.previewPose(this._animationPose());
+      }
       this.companions.changed('pose');
       this._redrawMenu();
-      this.report(file ? `Recorded: "${label}" plays it now.` : 'Nothing was recorded.');
+      this.report(file ? `Recorded "${file.name}": ${label} plays it${frame ? ' when it is reached' : ''}.` : 'Nothing was recorded.');
     };
     try {
-      const done = sounds.startRecording(key);
+      const done = sounds.startRecording(frame ? null : key);
       this.report('Recording… speak now (up to 15 s). ■ Stop when done.');
       this._redrawMenu();
       this._recordTick ??= setInterval(() => { if (sounds.recording) this._redrawMenu(); }, 500);
@@ -382,7 +396,7 @@ export class Interaction {
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
       case 'update':
         if (!frame) return;
-        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), ...this._anchorFrame(companion), blend: frame.blend, hold: frame.hold }; }
+        { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), ...this._anchorFrame(companion), blend: frame.blend, hold: frame.hold, ...(frame.sound ? { sound: frame.sound } : {}) }; }
         this._anchorsBack(companion, anim.index);
         return this.report(`Keyframe ${anim.index + 1} updated.`);
       case 'blend':
@@ -396,6 +410,13 @@ export class Interaction {
         frame[command] = THREE.MathUtils.clamp(tenths, min, 100) / 10;
         if (anim.playing) companion.previewPose(this._animationPose());
         return;
+      }
+      case 'sound': {
+        // The picked keyframe plays a library sound when the animation reaches it (arg = its name, none = no sound).
+        if (!frame) return;
+        if (arg) frame.sound = arg; else delete frame.sound;
+        if (anim.playing) companion.previewPose(this._animationPose());
+        return this.report(arg ? `Keyframe ${anim.index + 1} plays "${arg}" when it is reached.` : `Keyframe ${anim.index + 1} has no sound.`);
       }
       case 'del':
         if (!frame) return;
@@ -420,7 +441,7 @@ export class Interaction {
         if (!saved?.frames?.length) return this.report('Pick a saved animation (▶ in the Poses menu) first.');
         const meta = {};
         for (const k of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (saved[k] !== undefined) meta[k] = saved[k];
-        const frames = saved.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item ? { item } : {}), ...(anchors ? { anchors } : {}), blend, hold })));
+        const frames = saved.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold, sound }) => JSON.parse(JSON.stringify({ ...meta, joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item ? { item } : {}), ...(anchors ? { anchors } : {}), blend, hold, ...(sound ? { sound } : {}) })));
         // Older animations kept items per keyframe: now each item rides through all of them, where it first was.
         const items = cloneItems(saved.items);
         for (const frame of saved.frames) {
@@ -549,7 +570,7 @@ export class Interaction {
 
   _animationPose() {
     const [first] = this.anim.frames;
-    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item && this.anim.track ? { item } : {}), ...(anchors && !this.anim.track ? { anchors } : {}), blend, hold })) };
+    const pose = { custom: true, items: cloneItems(this.anim.items), frames: this.anim.frames.map(({ joints, offset, fine, extra, move, item, anchors, blend, hold, sound }) => ({ joints, ...(offset ? { offset } : {}), ...(fine ? { fine } : {}), ...(extra ? { extra } : {}), ...(move ? { move } : {}), ...(item && this.anim.track ? { item } : {}), ...(anchors && !this.anim.track ? { anchors } : {}), blend, hold, ...(sound ? { sound } : {}) })) };
     if (this.anim.track) pose.track = structuredClone(this.anim.track);
     for (const key of ['seated', 'seatDepth', 'fixedLegs', 'hipsHeight', 'lookWeight']) if (first[key] !== undefined) pose[key] = first[key];
     if (this.anim.frames.some(f => f.fixedLegs)) pose.fixedLegs = true;

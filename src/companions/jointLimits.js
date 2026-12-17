@@ -251,7 +251,7 @@ const cleanJoint = limits => {
  * version goes up on every change so cached blend checks start again.
  */
 /** Furthest a bone can be moved from where the model has it, per axis (mm). */
-export const MAX_OFFSET = 20;
+export const MAX_OFFSET = 40;
 
 function cleanOffsets(value) {
   const out = {};
@@ -265,6 +265,8 @@ function cleanOffsets(value) {
 
 /** Furthest an animated bone move can go from where the bone sits, per axis (mm). */
 export const MAX_MOVE = 100;
+/** What an axis gets when it is first unlocked for animating (mm each way). */
+export const DEFAULT_MOVE = 40;
 export const MOVE_AXES = ['x', 'y', 'z']; // the character's left, up, forward
 export const MOVE_NAMES = { x: 'Left / right', y: 'Up / down', z: 'Back / front' };
 
