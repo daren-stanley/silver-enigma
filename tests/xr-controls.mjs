@@ -332,8 +332,8 @@ try {
     });
   await step('menu: close', async () => { await aimAtButton('menu', 'close'); await tap('right', 'trigger'); }, () => {});
 
-  // Joint limits: pull a knee backwards. The hip stops near its limit (30° back + a little give),
-  // well past it breaks through (free until the pose changes); with Limits off it just goes.
+  // Joint limits: pull a knee backwards. The hip stops at its limit (30° back) however
+  // far it is pushed; with Limits off it just goes.
   {
     const before = await page.evaluate(() => window.mrHouse.companions.selected.poseKey);
     const thighBack = () => page.evaluate(() => {
@@ -359,23 +359,19 @@ try {
     await button('right', 'squeeze', 1); await wait(250);
     await toKnee(50);
     const held = await thighBack();
-    assert.ok(held > 28 && held < 40, `hip stops near its 30° limit (${held.toFixed(1)}°)`);
+    assert.ok(held > 28 && held < 31, `hip stops at its 30° limit (${held.toFixed(1)}°)`);
     assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.limitState('lShin')), 'limit');
     assert.ok(await page.evaluate(() => window.mrHouse.interaction.markers.children.some(d => d.visible && d.material === window.mrHouse.interaction._limitMaterial)), 'red dot at the limit');
     assert.ok((await page.evaluate(() => window.mrHouse.interaction.jointLabels)).some(t => /left knee.*at limit/.test(t)), 'tag says at limit');
     await toKnee(95);
-    const free = await thighBack();
-    assert.ok(free > 80, `pushed well past: breaks through (${free.toFixed(1)}°)`);
-    assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.limitState('lShin')), 'free');
-    assert.match((await state()).status, /past its limit/);
+    const pushed = await thighBack();
+    assert.ok(pushed < 31, `pushed well past: still stopped (${pushed.toFixed(1)}°)`);
+    assert.equal(await page.evaluate(() => window.mrHouse.companions.selected.limitState('lShin')), 'limit');
     await button('right', 'squeeze', 0); await wait(400);
-    const saved = await page.evaluate(() => { const l = JSON.parse(localStorage.getItem('mr-house:layout')); return l.companions[l.selected].limitsFree; });
-    assert.ok(saved?.includes('lThigh'), `free joint saved with the room (${saved})`);
-    console.log('  ✓ joint limits: the hip stops at its limit (red dot, tag), breaks through when pushed well past');
+    console.log('  ✓ joint limits: the hip stops at its limit (red dot, tag), also when pushed well past');
 
     await page.evaluate(() => window.mrHouse.companions.selected.setPose('stand', true));
     await wait(300);
-    assert.deepEqual(await page.evaluate(() => window.mrHouse.companions.selected.freeJoints), [], 'a pose change ends the break-through');
     await aimAtButton('hud', 'menu:poses'); await tap('right', 'trigger');
     await aimAtButton('menu', 'tab:bones'); await tap('right', 'trigger');
     await aimAtButton('menu', 'limits'); await tap('right', 'trigger');
@@ -679,6 +675,36 @@ try {
     });
     assert.deepEqual(steps, [1.2, 1.3, 1.4, 1.5, 1.6, 0.7, 0.6, 0.1, 0], `0.1 s steps (${steps})`);
     console.log('  ✓ keyframe times step a fixed 0.1 s');
+  }
+  {
+    // Copy → next / end, move earlier / later: menu buttons; a copy has the times and sound and is its own keyframe.
+    const shot = () => page.evaluate(() => { const { anim } = window.mrHouse.interaction; return { index: anim.index, ids: anim.frames.map(f => f.hold), n: anim.frames.length }; });
+    await page.evaluate(() => { const { interaction } = window.mrHouse; window.keepFrames = interaction.anim.frames; interaction.anim.frames = [1, 2, 3].map(hold => ({ joints: { lUpperArm: [-10 * hold, 0, 0] }, blend: 1, hold, sound: `s${hold}` })); interaction.animation('sel', 1); window.mrHouse.menu.redraw(); });
+    await aimAtButton('menu', 'anim:copy:end'); await tap('right', 'trigger');
+    assert.deepEqual(await shot(), { index: 3, ids: [1, 2, 3, 2], n: 4 }, 'keyframe 4 is a copy of 2, and picked');
+    assert.ok(await page.evaluate(() => { const [, a, , b] = window.mrHouse.interaction.anim.frames; return a !== b && a.joints !== b.joints && b.sound === 's2' && b.joints.lUpperArm[0] === -20; }), 'its own copy, sound too');
+    await page.evaluate(() => { window.mrHouse.interaction.animation('sel', 0); window.mrHouse.menu.redraw(); });
+    await aimAtButton('menu', 'anim:copy:next'); await tap('right', 'trigger');
+    assert.deepEqual(await shot(), { index: 1, ids: [1, 1, 2, 3, 2], n: 5 }, 'copied right after it');
+    await aimAtButton('menu', 'anim:move:1'); await tap('right', 'trigger');
+    assert.deepEqual(await shot(), { index: 2, ids: [1, 2, 1, 3, 2], n: 5 }, 'moved later, still picked');
+    await aimAtButton('menu', 'anim:move:-1'); await tap('right', 'trigger');
+    assert.deepEqual(await shot(), { index: 1, ids: [1, 1, 2, 3, 2], n: 5 }, 'moved earlier');
+    // No buttons on top of each other, with 1, 2 and 2 tight rows of keyframes.
+    for (const n of [8, 16, 24]) {
+      const clash = await page.evaluate(n => {
+        const { interaction, menu } = window.mrHouse;
+        interaction.anim.frames = Array.from({ length: n }, () => ({ joints: {}, blend: 1, hold: 1 }));
+        interaction.anim.index = 0;
+        menu.redraw();
+        const b = menu.buttons, out = [];
+        for (let i = 0; i < b.length; i++) for (let j = i + 1; j < b.length; j++) if (b[i].x < b[j].x + b[j].w && b[j].x < b[i].x + b[i].w && b[i].y < b[j].y + b[j].h && b[j].y < b[i].y + b[i].h) out.push(`${b[i].id}/${b[j].id}`);
+        return { out, n: b.length };
+      }, n);
+      assert.ok(clash.n > 20 && !clash.out.length, `${n} keyframes: no overlapping buttons (${clash.out})`);
+    }
+    await page.evaluate(() => { const { interaction, menu } = window.mrHouse; interaction.anim.frames = window.keepFrames; interaction.animation('sel', 1); interaction.anim.adding = true; menu.redraw(); });
+    console.log('  ✓ keyframes: copy to next / end, move earlier / later');
   }
   await step('ghost of the keyframe just added while posing the next', async () => { await wait(200); }, async () => {
     const g = await page.evaluate(() => {
@@ -1288,22 +1314,79 @@ try {
       const q2 = await hairQ();
       assert.ok(Math.abs(q0.reduce((t, x, i) => t + x * q2[i], 0)) > 0.9999, 'a pose change puts it back');
       console.log('  ✓ all joints: ponytail dots, swing, saved, reset');
-      // A minor bone's limits hold its swing (soft: a few degrees of give).
+      // A minor bone's limits hold its swing .
       await page.evaluate(() => { const { jointLimits, companions } = window.mrHouse; for (const a of ['x', 'z', 'y']) jointLimits.set(companions.selected.packageId, 'x:J_Sec_Hair2_01', a, [-5, 5]); });
       const dot2 = await jointPos('x:J_Sec_Hair2_01');
       const g2 = await gripAt(dot2);
       await step('all: ponytail held by its limits', async () => {
         await button('right', 'squeeze', 1); await wait(250);
-        await moveTo(g2.map((v, i) => v + [0.03, 0, 0][i])); // ~17° asked: past the limit, not far enough to break through
+        await moveTo(g2.map((v, i) => v + [0.03, 0, 0][i])); // ~17° asked: past the limit
         await wait(300);
       }, async () => {
         const st = await page.evaluate(() => { const c = window.mrHouse.companions.selected; const a = c.minorAngles('x:J_Sec_Hair2_01'); return { swing: Math.hypot(a.x, a.z), state: c.limitState('x:J_Sec_Hair2_01') }; });
-        assert.ok(st.swing < 5 + 9, `swing kept near 5° (${st.swing.toFixed(1)}°)`);
+        assert.ok(st.swing < 5.1, `swing kept to 5° (${st.swing.toFixed(1)}°)`);
         assert.equal(st.state, 'limit');
       });
       await button('right', 'squeeze', 0); await wait(300);
       await page.evaluate(() => { const { jointLimits, companions, interaction } = window.mrHouse; jointLimits.reset(companions.selected.packageId); interaction.setPose('stand'); });
       await wait(200);
+
+      // Limits are hard (Daren: inverted joints now and then): whatever moves her, every body joint as shown on the
+      // model's own bones stays in range, in every frame. Built-in poses, blends, wild drags, anchors, old past-limit data.
+      const hard = await page.evaluate(() => {
+        const { companions, interaction, jointLimits } = window.mrHouse;
+        const c = companions.selected, limits = c.limits, joints = Object.keys(limits);
+        const vec = (x, y, z) => c.root.position.clone().set(x, y, z);
+        const viewer = c.root.localToWorld(vec(2, 1.7, 0.5)); // off to the side: the head has to turn
+        let seed = 7, frames = 0;
+        const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+        const worst = { over: 0 }, loose = { over: 0 };
+        const run = (s, what, each, into = worst) => {
+          for (let i = 0; i < s * 72; i++) {
+            each?.(i); c.update(1 / 72, viewer); frames++;
+            for (const j of joints) { const a = c.shownAngles(j); for (const k of ['x', 'z', 'y']) { const over = Math.max(limits[j][k][0] - a[k], a[k] - limits[j][k][1]); if (over > into.over) Object.assign(into, { over, j, k, what }); } }
+          }
+        };
+        const P = j => c.grabJointWorld(j, vec(0, 0, 0));
+        const apart = {};
+        for (const k of ['arms-crossed', 'think']) { // elbows these poses bent sideways: same look, bent as a hinge
+          c.setPose(k, true); run(0.5, k);
+          const hands = ['lHand', 'rHand'].map(P);
+          interaction.setLimits(false); c.setPose(k, true); run(0.5, k, null, loose);
+          apart[k] = Math.max(...['lHand', 'rHand'].map((j, i) => P(j).distanceTo(hands[i])));
+          interaction.setLimits(true);
+        }
+        for (const k of c.poseOrder) { c.setPose(k); run(0.5, `into ${k}`); }
+        const ends = ['lHand', 'rHand', 'lFoot', 'rFoot', 'lForearm', 'rForearm', 'lShin', 'rShin', 'head', 'chest', 'hips'];
+        for (let n = 0; n < 24; n++) {
+          if (n % 8 === 0) { c.setAnchors(null); c.setPose(['stand', 'sit', 'think'][n / 8], true); run(1, 'pose'); }
+          if (n % 8 === 4) c.setAnchors(['hips', 'lFoot', 'rHand']);
+          const j = ends[Math.floor(rnd() * ends.length)], from = P(j), by = vec(rnd() * 2 - 1, rnd() * 2 - 1, rnd() * 2 - 1);
+          const q = c.root.quaternion.clone(), turned = q.clone().setFromAxisAngle(vec(rnd() - 0.5, rnd() - 0.5, rnd() - 0.5).normalize(), 3);
+          c.startLimbDrag(j, q);
+          run(0.6, `drag ${j}`, i => c.dragLimb(from.clone().addScaledVector(by, i / 43), q.clone().slerp(turned, i / 43), j));
+          c.endLimbDrag();
+        }
+        c.setAnchors(null);
+        const wild = () => Object.fromEntries(joints.map(j => [j, [rnd() * 300 - 150, rnd() * 300 - 150, rnd() * 300 - 150]]));
+        c.previewPose({ frames: [0, 1, 2].map(() => ({ joints: wild(), blend: 0.4, hold: 0.1 })) }); run(2, 'keyframes past limits');
+        c.previewPose(null); c.setPose('stand', true);
+        c.setHeld({ lShin: [-0.6, 0, 0, 0.8], rForearm: [0.6, 0, 0, 0.8] }); run(0.5, 'old room layout');
+        // Fingers: a range set for her holds for hand shapes too; the default guesses don't hold them back.
+        const finger = 'x:J_Bip_L_Index2';
+        c.setPose('stand', true); c.setHandShape('l', 'fist'); run(0.1, 'fist');
+        const f = { free: Math.abs(c.minorAngles(finger).z) };
+        for (const a of ['x', 'z', 'y']) jointLimits.set(c.packageId, finger, a, [-20, 20]);
+        run(0.1, 'fist'); f.held = Math.abs(c.minorAngles(finger).z);
+        jointLimits.reset(c.packageId); interaction.setPose('stand');
+        return { frames, worst, loose, apart, f };
+      });
+      assert.ok(hard.worst.over < 0.1, `no joint outside its range in ${hard.frames} frames (${JSON.stringify(hard.worst)})`);
+      assert.ok(hard.loose.over > 40, 'the check sees joints out of range with Limits off');
+      assert.ok(Object.values(hard.apart).every(v => v < 0.03), `arms-crossed and think look the same (${JSON.stringify(hard.apart)})`);
+      assert.ok(hard.f.free > 60 && hard.f.held < 20.1, `finger range holds in a fist (${JSON.stringify(hard.f)})`);
+      console.log(`  ✓ limits are hard: ${hard.frames} frames of poses, drags, anchors, keyframes: no joint outside its range`);
+      await wait(300);
 
       // Animate → Move bones: only the unlocked bone shows, with its line; grip slides it along back / front only.
       const menuToggle = await page.evaluate(() => {
@@ -1667,7 +1750,7 @@ try {
       const at = await itemWorld('rHand');
       assert.ok(dist(at, hand) < 0.15, `mug in the hand (${dist(at, hand).toFixed(3)} m from the wrist)`);
       const fine = await page.evaluate(() => window.mrHouse.companions.selected.fineValues());
-      assert.ok(fine.rIndex?.[0] > 0.8 && !fine.lIndex, 'right fingers hook round the handle, left hand untouched');
+      assert.ok(!Object.keys(fine).some(k => /^[lr](Thumb|Index|Middle|Ring|Little)$/.test(k)), 'holding it leaves the fingers open');
     });
     await step('Items tab: coffee cup on the head (any body spot)', async () => {
       await page.evaluate(() => { const { menu } = window.mrHouse; menu._handle('spot:head'); menu._handle('item:cup'); });
@@ -1716,7 +1799,7 @@ try {
         assert.ok(dist(await itemWorld('x:J_Sec_Hair1_01'), hair) < 0.05, 'it stayed where it was let go');
       });
       const fine = await page.evaluate(() => window.mrHouse.companions.selected.fineValues());
-      assert.ok(!fine.rIndex, 'the empty hand lets go');
+      assert.ok(!fine.rIndex, 'fingers still left alone');
     }
     // Saved per pose; poses without items keep what is held; a pose with an own-bone item is this character's only.
     const key = await page.evaluate(() => window.mrHouse.interaction.savePose());
@@ -2701,11 +2784,9 @@ try {
       return g.children[0].userData.size;
     });
     assert.ok(size && size[1] > 0.5 && size[1] < 3, `uploaded item kept in metres (${size?.map(v => v.toFixed(2))})`);
-    await page.selectOption('#my-items .my-item .item-grip', 'fist');
-    await page.waitForFunction(() => window.mrHouse.items.uploads[0].grip === 'fist');
     await page.evaluate(() => { const { companions, interaction } = window.mrHouse; companions.select(companions.items.find(c => !c.model)); interaction.setItem('rHand', 'umbrella'); });
     await loaded('rHand');
-    console.log('  ✓ My items: uploaded file held (metres kept), grip picked; wireframe companion holds the umbrella');
+    console.log('  ✓ My items: uploaded file held (metres kept); wireframe companion holds the umbrella');
 
     // Item colours (Items tab swatches): the umbrella's canopy repaints, other parts stay; a held phone's screen stays;
     // an uploaded item is tinted; kept in storage; Own puts it back.

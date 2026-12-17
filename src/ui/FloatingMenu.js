@@ -396,15 +396,30 @@ export class FloatingMenu extends CanvasPanel {
     const tied = anim.track ? [] : this.actions.anchorNames?.() ?? [];
     const anchored = tied.length ? `Anchored: ${tied.join(', ')}. ` : '';
     this._label(anchored + moving + (editing ? `Editing "${editing.label}": keyframe ${anim.index + 1} picked. Move joints, Update, Save changes.` : anim.frames.length ? `Keyframe ${anim.index + 1} picked: pick one to retime / pose from it` : 'Pose the companion with grip, then "Add keyframe". Repeat, then Play.'), 224, bx(3) - 52);
+    const perRow = anim.frames.length > 16 ? 12 : 8, step = 928 / perRow;
     anim.frames.forEach((frame, i) => {
-      const x = 40 + (i % 8) * 116, y = 242 + Math.floor(i / 8) * 80;
-      this.button(`anim:sel:${i}`, `${i + 1}`, x, y, 104, 70, { selected: i === anim.index });
+      const x = 40 + (i % perRow) * step, y = 242 + Math.floor(i / perRow) * 80;
+      this.button(`anim:sel:${i}`, `${i + 1}`, x, y, step - 12, 70, { selected: i === anim.index });
     });
-    const rows = Math.max(1, Math.ceil(anim.frames.length / 8));
+    const rows = Math.max(1, Math.ceil(anim.frames.length / perRow));
     let y = 242 + rows * 80 + 10;
     const frame = anim.frames[anim.index];
     if (frame) {
+      const tight = rows > 1; // more keyframes than fit in a row: both times side by side
       const row = (label, key, value, hint) => {
+        if (tight) {
+          const x = key === 'hold' ? 532 : 40;
+          ctx.fillStyle = '#94a3b8';
+          ctx.font = '26px system-ui, sans-serif';
+          ctx.fillText(label, x, y + 43);
+          this.button(`anim:${key}:-1`, '−', x + 110, y, 90, 66);
+          ctx.fillStyle = '#f8fafc';
+          ctx.font = '700 32px system-ui, sans-serif';
+          ctx.fillText(`${value.toFixed(1)} s`, x + 218, y + 45);
+          this.button(`anim:${key}:1`, '+', x + 322, y, 90, 66);
+          if (key === 'hold') y += 78;
+          return;
+        }
         this._label(label, y + 46);
         this.button(`anim:${key}:-1`, '−', 300, y, 90, 66);
         ctx.fillStyle = '#f8fafc';
@@ -423,6 +438,13 @@ export class FloatingMenu extends CanvasPanel {
       const ghosts = { both: 'Ghosts: before + after', prev: 'Ghosts: before only', off: 'Ghosts: off' }[this.actions.ghosts] ?? 'Ghosts';
       this.button('anim:ghosts', ghosts, 504, y, 240, 62, { small: true, selected: this.actions.ghosts !== 'off' });
       this.button('framesound:open', frame.sound ? `♪ ${frame.sound}` : '♪ Sound…', 752, y, W - 792, 62, { small: true, selected: !!frame.sound });
+      // Copy the picked keyframe / change its place in the order.
+      y += 70;
+      const last = anim.frames.length - 1;
+      this.button('anim:copy:next', 'Copy → next', 40, y, 224, 62, { small: true });
+      this.button('anim:copy:end', 'Copy → end', 272, y, 224, 62, { small: true });
+      this.button('anim:move:-1', '◀ Move earlier', 504, y, 240, 62, { small: true, disabled: anim.index <= 0 });
+      this.button('anim:move:1', 'Move later ▶', 752, y, W - 792, 62, { small: true, disabled: anim.index >= last });
     }
     const by = H - 104;
     const few = anim.frames.length < 2;

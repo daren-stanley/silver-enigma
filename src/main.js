@@ -16,7 +16,7 @@ import { sniffModel, listArchiveModels } from './companions/types/modelFiles.js'
 import { BonePicker } from './ui/BonePicker.js';
 import { CompanionTags } from './ui/CompanionTags.js';
 import { Thumbnails } from './ui/Thumbnails.js';
-import { ItemLibrary, GRIPS } from './items/ItemLibrary.js';
+import { ItemLibrary } from './items/ItemLibrary.js';
 import { ItemRig } from './items/ItemRig.js';
 import { RoomItems } from './items/RoomItems.js';
 import { JointLimits } from './companions/jointLimits.js';
@@ -329,7 +329,7 @@ ui.recordSound.addEventListener('click', async () => {
 document.addEventListener('pointerdown', () => sounds.resume(), { once: true });
 
 // ------------------------------------------------------------- My items --
-// Your own item files (built-in items aren't listed): rename, pick how a hand grips it, delete.
+// Your own item files (built-in items aren't listed): rename, delete.
 function renderMyItems() {
   const rows = items.uploads.map(item => {
     const row = Object.assign(document.createElement('div'), { className: 'my-item' });
@@ -340,9 +340,6 @@ function renderMyItems() {
       await items.update(item.id, { name: name.value.trim() });
       if (menu.visible) menu.redraw();
     });
-    const grip = Object.assign(document.createElement('select'), { className: 'item-grip', title: 'How a hand holds it' });
-    grip.append(...Object.entries(GRIPS).map(([id, g]) => new Option(`Hand: ${g.label}`, id, false, id === item.grip)));
-    grip.addEventListener('change', () => items.update(item.id, { grip: grip.value }));
     const del = Object.assign(document.createElement('button'), { className: 'danger item-delete', textContent: 'Delete' });
     del.addEventListener('click', async () => {
       if (!confirm(`Delete "${item.name}"?`)) return;
@@ -354,7 +351,7 @@ function renderMyItems() {
       renderMyItems();
       report(`"${item.name}" deleted.`);
     });
-    row.append(name, grip, del);
+    row.append(name, del);
     return row;
   });
   ui.myItems.replaceChildren(...rows);

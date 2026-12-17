@@ -17,13 +17,11 @@ import * as THREE from 'three';
  * Swing is limited inside an ellipse (each quadrant uses its own two limits),
  * so a shoulder can't reach both "fully forward" and "fully out" at once.
  *
- * Limits are soft: a drag that asks for more gets a little give, then the
- * joint stops; push about BREAK degrees past and it breaks through (that
- * joint is free until the pose changes). "Limits: off" turns them all off.
+ * Limits are hard: with them on, no joint is ever shown outside its range,
+ * whatever asks for it (a drag, a saved pose, a keyframe, the look-at, an
+ * anchor). "Limits: off" turns them all off.
  */
 export const DEG = Math.PI / 180;
-export const SOFT = 8;   // degrees of give past a limit before it stops
-export const BREAK = 30; // degrees asked past a limit that break through it
 
 const L = (x, y, z) => ({ x, y, z });
 // Left side; the right side mirrors z and y (see mirror()).
@@ -192,26 +190,13 @@ export function withinLimits(q, limits, slack = 0.5) {
   return clampAngles(a, limits).over <= slack;
 }
 
-/**
- * Keep a joint rotation inside its limits.
- * soft: a little give past the limit, growing slower the further you push.
- * Returns { q, over } (over = degrees asked past the limit; 0 = inside).
- */
-export function limitRotation(q, limits, { soft = true } = {}) {
-  const a = decompose(q);
-  const c = clampAngles(a, limits);
-  if (c.over <= 1e-3) return { q, over: 0 };
-  const k = soft ? SOFT * (1 - Math.exp(-c.over / SOFT)) / c.over : 0;
-  const out = compose({ x: c.x + (a.x - c.x) * k, z: c.z + (a.z - c.z) * k, y: c.y + (a.y - c.y) * k }, new THREE.Quaternion());
-  return { q: out, over: c.over };
-}
-
 // ---------------------------------------------------- blends (animations) --
 /**
  * How to blend joint rotation qa → qb within the limits: 'short' (the usual
  * shortest turn), 'long' (the other way round: the short way leaves the
  * limits, e.g. an arm swinging through its back), or 'clamp' (both leave
- * them: kept inside as it goes). Keyframes themselves past a limit: 'free'.
+ * them: kept inside as it goes). An end itself past a limit: 'free' (doesn't
+ * happen for keyframes: they are put inside first).
  */
 export function blendPath(qa, qb, limits) {
   if (!limits || !withinLimits(qa, limits) || !withinLimits(qb, limits)) return 'free';
