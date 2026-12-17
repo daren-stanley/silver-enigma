@@ -14,18 +14,8 @@ import { loadModelFile, sniffModel } from '../companions/types/modelFiles.js';
  * height): the origin is the grip point, which sits in the palm. +Y runs
  * along the thumb (a closed hand's "up"), +Z points out of the palm, X runs
  * along the fingers (it mirrors between hands, so keep shapes symmetric in X).
- * A built-in's "grip" is the hand shape the fingers take around it.
  */
 export const PERSON_HEIGHT = 1.65;
-
-/** Finger shapes for holding things: [curl, spread] per finger, like HAND_SHAPES. */
-export const GRIPS = {
-  wrap: { label: 'Wrap (cup)', fingers: { Thumb: [0.45, 0.2], Index: [0.55, 0], Middle: [0.6, 0], Ring: [0.62, -0.1], Little: [0.65, -0.2] } },
-  hook: { label: 'Hook (handle)', fingers: { Thumb: [0.5, -0.1], Index: [0.85, 0], Middle: [0.9, 0], Ring: [0.9, 0], Little: [0.9, 0] } },
-  flat: { label: 'Flat (phone, book)', fingers: { Thumb: [0.15, 0.4], Index: [0.35, 0], Middle: [0.4, 0], Ring: [0.45, -0.1], Little: [0.5, -0.2] } },
-  fist: { label: 'Fist (stick)', fingers: { Thumb: [0.75, -0.3], Index: [1, 0], Middle: [1, 0], Ring: [1, 0], Little: [1, 0] } },
-  pinch: { label: 'Pinch (small)', fingers: { Thumb: [0.5, -0.1], Index: [0.6, 0], Middle: [0.35, 0], Ring: [0.4, -0.2], Little: [0.45, -0.4] } }
-};
 
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.55, metalness: 0.05, ...extra });
 /** A built-in item's main material: the part a colour swatch repaints (phone case, mug, cup sleeve, book cover, canopy). */
@@ -110,11 +100,11 @@ function umbrella() {
 }
 
 export const BUILT_IN_ITEMS = [
-  { id: 'phone', name: 'Phone', grip: 'flat', build: phone },
-  { id: 'mug', name: 'Mug', grip: 'hook', build: mug },
-  { id: 'cup', name: 'Coffee cup', grip: 'wrap', build: cup },
-  { id: 'book', name: 'Book', grip: 'flat', build: book },
-  { id: 'umbrella', name: 'Umbrella', grip: 'fist', build: umbrella }
+  { id: 'phone', name: 'Phone', build: phone },
+  { id: 'mug', name: 'Mug', build: mug },
+  { id: 'cup', name: 'Coffee cup', build: cup },
+  { id: 'book', name: 'Book', build: book },
+  { id: 'umbrella', name: 'Umbrella', build: umbrella }
 ];
 
 /**
@@ -220,15 +210,12 @@ export class ItemLibrary {
   }
 
   _fromRecord(record) {
-    return { id: record.id, name: record.name, grip: record.grip ?? 'wrap', file: record.file, record };
+    return { id: record.id, name: record.name, file: record.file, record };
   }
 
   get(id) { return this.items.find(item => item.id === id); }
   get uploads() { return this.items.filter(item => !item.builtIn); }
   name(id) { return this.get(id)?.name ?? 'item'; }
-  /** The finger shape for holding an item: { Thumb: [curl, spread], ... }. */
-  grip(id) { return GRIPS[this.get(id)?.grip]?.fingers ?? GRIPS.wrap.fingers; }
-
   /**
    * Add a model file as an item. Checks it loads (and finds a name) before
    * keeping it. Resolves to the item.
@@ -241,7 +228,6 @@ export class ItemLibrary {
       id: `up-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
       name: (name?.trim() || loaded.name || file.name.replace(/\.[^.]+$/, '') || 'My item').slice(0, 40),
       file: file instanceof Blob ? file : new Blob([bytes]),
-      grip: 'wrap',
       added: Date.now()
     };
     if (ItemStore.available) await ItemStore.put(record);

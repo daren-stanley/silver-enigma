@@ -16,14 +16,13 @@ export class CompanionManager {
     for (const fn of this._listeners) fn(reason);
   }
 
-  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden, fine, anchors, spots, extra, move, items, itemsHand, boneGroupsOff, limitsFree } = {}) {
+  add(packageId, { position, yaw = 0, pose, style, held, offset, hidden, fine, anchors, spots, extra, move, items, itemsHand, boneGroupsOff } = {}) {
     const companion = this.library.create(packageId, { pose });
     if (style) companion.applyStyle(style, this.accessories);
     if (held || offset || fine || extra || move) companion.setHeld(held, offset, fine, extra, move);
     if (items) companion.setItems(items, itemsHand);
     if (anchors) companion.setAnchors(anchors, spots);
     if (boneGroupsOff) companion.setHiddenGroups(boneGroupsOff);
-    if (limitsFree) companion.setFreeJoints(limitsFree);
     if (hidden) companion.setHidden(true);
     if (position) companion.root.position.fromArray(position);
     companion.root.rotation.set(0, yaw, 0);
@@ -137,7 +136,6 @@ export class CompanionManager {
       if (entry.items) companion.setItems(entry.items, entry.itemsHand);
       if (entry.anchors) companion.setAnchors(entry.anchors, entry.spots);
       if (entry.boneGroupsOff) companion.setHiddenGroups(entry.boneGroupsOff);
-      if (entry.limitsFree) companion.setFreeJoints(entry.limitsFree);
       if (entry.hidden) companion.setHidden(true);
       companion.root.position.fromArray(entry.position ?? [0, 0, -1.5]);
       companion.root.rotation.set(0, entry.yaw ?? 0, 0);

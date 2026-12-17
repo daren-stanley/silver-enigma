@@ -1,8 +1,8 @@
 import { fineGroup } from './boneGroups.js';
 import * as THREE from 'three';
-import { JointLimits, LIMITED, BREAK, limitRotation, blendPath, slerpPath, clampAngles, decompose, compose, JOINT_NAMES } from '../jointLimits.js';
+import { JointLimits, LIMITED, blendPath, slerpPath, clampAngles, decompose, compose, JOINT_NAMES } from '../jointLimits.js';
 import { FINE_LABELS, HAND_SHAPES, FINGERS } from './fineBones.js';
-import { ItemRig, SPOTS } from '../../items/ItemRig.js';
+import { ItemRig } from '../../items/ItemRig.js';
 
 const cloneItems = items => Object.fromEntries(Object.entries(items ?? {}).filter(([, e]) => e?.id).map(([spot, e]) => [spot, structuredClone(e)]));
 
@@ -58,6 +58,8 @@ const LIMBS = {
   rFoot: { root: 'rThigh', mid: 'rShin', pole: [-0.1, 0, 1], flex: 1, label: 'right foot' }
 };
 const X_AXIS = new THREE.Vector3(1, 0, 0);
+const Y_AXIS = new THREE.Vector3(0, 1, 0);
+const _angles = {}; // scratch for limit checks (many a frame)
 
 /**
  * Everything that can be grabbed, like you'd move a real person:
@@ -187,7 +189,6 @@ export class WireframeHumanoid {
     this._heldMove = {};                 // GlbHumanoid unlocked bone moves: bone name -> [x, y, z] mm, set by hand
     this.fineRig = null;                 // GlbHumanoid: poses fingers, mouth, eyes
     this.hiddenGroups = new Set();       // bone groups whose dots are hidden (Bones tab; layout boneGroupsOff)
-    this._forced = new Set();            // joints pushed past their limit: free until the pose changes (layout limitsFree)
     this._limitHits = new Map();         // joint -> degrees asked past its limit in the last drag frame
     this._preview = null;                // unsaved pose shown while making an animation
     this._poseStart = 0;
@@ -332,7 +333,6 @@ export class WireframeHumanoid {
     this._heldMove = {};
     this._drags.clear();
     this._clearPins();
-    this._forced.clear();
     this._trackHeld = null;
     this._preview = null;
     this.poseKey = key;
@@ -464,7 +464,6 @@ export class WireframeHumanoid {
     this._heldMove = {};
     this._drags.clear();
     this._clearPins();
-    this._forced.clear();
     this._trackHeld = null;
     this._poseStart = this._clock;
     // A keyframe brings its anchors (and where they are) with it.
@@ -510,6 +509,7 @@ export class WireframeHumanoid {
   _applyPoseTargets(time) {
     this._poseTargets(this._target, time);
     for (const name in this._held) this._target[name].copy(this._held[name]);
+    this._fitLimits(this._target);
   }
 
   /** The pose's joint rotations into `out`; time null = still (no wobble, no breathing). */
@@ -517,7 +517,7 @@ export class WireframeHumanoid {
     const pose = this.pose ?? {};
     if (pose.frames?.length) {
       const { a, b, t } = this._frameBlend(pose, time ?? this._clock);
-      const qa = this._frameQuats(a), qb = this._frameQuats(b);
+      const qa = this._frameInside(a), qb = this._frameInside(b);
       // Within the joint limits: the long way round where the short way leaves them, else kept inside.
       const paths = a === b ? null : this._blendPaths(a, b);
       for (const name in this._target) {
@@ -536,6 +536,7 @@ export class WireframeHumanoid {
         }
       }
       if (time !== null && this.breathing) out.spine.multiply(this._breathQ(time));
+      this._fitLimits(out);
       return;
     }
     const euler = new THREE.Euler(0, 0, 0, EULER_ORDER);
@@ -553,6 +554,7 @@ export class WireframeHumanoid {
     // fixedLegs: a saved pose whose legs were placed by hand keeps them as saved.
     // (A seated pose saved without leg angles still sits, even if marked fixedLegs.)
     if (pose.seated && !(pose.fixedLegs && hasLegs(pose.joints))) this._solveSeatedLegs(pose, out);
+    this._fitLimits(out);
   }
 
   /**
@@ -641,30 +643,87 @@ export class WireframeHumanoid {
   /** Range-of-movement limits for this character ({ joint: { x, y, z } }, see jointLimits.js). */
   get limits() { return (WireframeHumanoid.limitSource ??= new JointLimits(null)).for(this.package); }
 
-  /** How each joint blends from keyframe a to b ('short' / 'long' / 'clamp' / 'free'), cached per pair. */
+  /** How each joint blends from keyframe a to b ('short' / 'long' / 'clamp'), cached per pair. */
   _blendPaths(a, b) {
     if (!WireframeHumanoid.limitsOn) return null;
     const version = (WireframeHumanoid.limitSource ??= new JointLimits(null)).version;
     const cache = this._pathCache ??= new WeakMap();
     const hit = cache.get(b);
     if (hit?.a === a && hit.version === version && hit.package === this.package) return hit.paths;
-    const qa = this._frameQuats(a), qb = this._frameQuats(b), limits = this.limits;
+    const qa = this._frameInside(a), qb = this._frameInside(b), limits = this.limits;
     const paths = {};
     for (const name of LIMITED) paths[name] = blendPath(qa[name], qb[name], limits[name]);
     cache.set(b, { a, version, package: this.package, paths });
     return paths;
   }
 
-  /** Put a joint rotation inside its limits, no give (blends). */
-  _clampHard(name, q) {
-    const limits = this.limits[name];
-    return limits ? compose(clampAngles(decompose(q), limits), q) : q;
+  /** Put a joint rotation inside its limits (in place). */
+  _clampHard(name, q, limits = this.limits[name]) {
+    if (!limits) return q;
+    const c = clampAngles(decompose(q, _angles), limits);
+    return c.over > 1e-3 ? compose(c, q) : q;
   }
+
+  /**
+   * Whole pose inside the limits (in place; nothing with Limits off). An elbow
+   * / knee bent a way it can't go (a pose that bends it sideways) is first
+   * posed as a real one would be: the upper and lower arm point the same way,
+   * the shoulder turns to aim the elbow, the hand keeps the way it faces.
+   */
+  _fitLimits(quats) {
+    if (!WireframeHumanoid.limitsOn) return quats;
+    const limits = this.limits;
+    for (const end in LIMBS) {
+      const { mid } = LIMBS[end];
+      if (clampAngles(decompose(quats[mid], _angles), limits[mid]).over > 0.5) this._asHinge(end, quats, limits);
+    }
+    for (const name of LIMITED) this._clampHard(name, quats[name], limits[name]);
+    return quats;
+  }
+
+  _asHinge(end, quats, limits) {
+    const { root, mid, flex } = LIMBS[end];
+    const down = new THREE.Vector3(0, -1, 0);
+    const upper = down.clone().applyQuaternion(quats[root]);
+    const whole = quats[root].clone().multiply(quats[mid]);
+    const lower = down.clone().applyQuaternion(whole);
+    if (upper.angleTo(lower) < 2 * DEG) return; // straight: only its twist is out
+    const faces = whole.multiply(quats[end]);
+    const off = (r, m) => upper.angleTo(down.clone().applyQuaternion(r)) + lower.angleTo(down.clone().applyQuaternion(r.clone().multiply(m)));
+    const plain = off(this._clampHard(root, quats[root].clone(), limits[root]), this._clampHard(mid, quats[mid].clone(), limits[mid]));
+    const hinge = hingeTurns(upper, lower, flex, null);
+    this._clampHard(root, hinge.root, limits[root]);
+    this._clampHard(mid, hinge.mid, limits[mid]);
+    if (off(hinge.root, hinge.mid) >= plain) return; // no better than just stopping at the limits
+    // The forearm / shin twists as far as it may to face the hand / foot the same way; the wrist / ankle does the rest.
+    const local = () => hinge.root.clone().multiply(hinge.mid).invert().multiply(faces);
+    const twist = THREE.MathUtils.clamp(decompose(local(), _angles).y, ...limits[mid].y);
+    hinge.mid.multiply(new THREE.Quaternion().setFromAxisAngle(Y_AXIS, twist * DEG));
+    quats[end].copy(local());
+    quats[root].copy(hinge.root);
+    quats[mid].copy(hinge.mid);
+  }
+
+  /** A frame's joint rotations as they are shown: inside the limits (worked out once per frame and change of limits). */
+  _frameInside(frame) {
+    if (!WireframeHumanoid.limitsOn) return this._frameQuats(frame);
+    const version = (WireframeHumanoid.limitSource ??= new JointLimits(null)).version;
+    const cache = this._insideCache ??= new WeakMap();
+    const hit = cache.get(frame);
+    if (hit?.version === version) return hit.q;
+    const raw = this._frameQuats(frame);
+    const q = this._fitLimits(Object.fromEntries(Object.entries(raw).map(([name, v]) => [name, v.clone()])));
+    cache.set(frame, { version, q });
+    return q;
+  }
+
+  /** A body joint's angles { x, z, y } as shown (GlbHumanoid: read off the model's own bones). */
+  shownAngles(joint) { return decompose(this.joints[joint].quaternion); }
 
   /**
    * Where limits change an animation (Animate tab): [{ from, to, joint, path }],
    * path 'long' (goes round the other way) or 'clamp' (kept inside), and
-   * { frame, joint, path: 'past' } for a keyframe past a limit (played as it is).
+   * { frame, joint, path: 'past' } for a keyframe posed past a limit (kept inside).
    */
   limitReport(pose) {
     const frames = pose?.frames ?? [];
@@ -684,18 +743,15 @@ export class WireframeHumanoid {
   static limitName(joint) { return JOINT_NAMES[joint]?.toLowerCase() ?? joint; }
 
   /**
-   * A rotation set by a drag, kept inside the joint's limits (soft: a little
-   * give, then it stops). Asked BREAK degrees past, the joint breaks through
-   * and stays free until the pose changes.
+   * A rotation set by a drag or a solver, kept inside the joint's limits; notes
+   * that it was stopped (red dot, buzz).
    */
   _limit(name, q, limits = this.limits[name]) {
-    limits = WireframeHumanoid.limitsOn && !this._forced.has(name) && limits;
-    if (!limits) return q;
-    const { q: limited, over } = limitRotation(q, limits);
-    if (!over) return q;
-    if (over > BREAK && !this._noBreak) { this._forced.add(name); this._limitHits.set(name, -1); return q; }
-    this._limitHits.set(name, Math.max(over, this._limitHits.get(name) ?? 0));
-    return limited;
+    if (!WireframeHumanoid.limitsOn || !limits) return q;
+    const c = clampAngles(decompose(q, _angles), limits);
+    if (c.over <= 1e-3) return q;
+    this._limitHits.set(name, Math.max(c.over, this._limitHits.get(name) ?? 0));
+    return compose(c);
   }
 
   /** The driver joints a grab point turns. */
@@ -706,17 +762,11 @@ export class WireframeHumanoid {
     return [spec.swing, spec.twist].filter(Boolean);
   }
 
-  /** While dragging: 'limit' (held at a limit), 'free' (pushed past it), or null. */
+  /** While dragging: 'limit' (held at a limit), or null. */
   limitState(end) {
     if (this._anchorStop && this._drags.has(end)) return 'limit';
-    const joints = WireframeHumanoid.limitJoints(end);
-    if (joints.some(j => this._forced.has(j))) return 'free';
-    return joints.some(j => this._limitHits.has(j)) ? 'limit' : null;
+    return WireframeHumanoid.limitJoints(end).some(j => this._limitHits.has(j)) ? 'limit' : null;
   }
-
-  /** Joints pushed past their limits (free until the pose changes). */
-  get freeJoints() { return [...this._forced]; }
-  setFreeJoints(list) { this._forced = new Set((list ?? []).filter(j => LIMITED.includes(j) || j.startsWith('x:'))); }
 
   /** Breathing: the chest rises and falls about every 4 s. */
   _breathQ(time) {
@@ -759,6 +809,7 @@ export class WireframeHumanoid {
     const quats = Object.fromEntries(Object.keys(this._target).map(name => [name, new THREE.Quaternion()]));
     this._poseTargets(quats, null);
     for (const name in this._held) quats[name].copy(this._held[name]);
+    this._fitLimits(quats);
     const movedLegs = LEG_JOINTS.some(name => this._held[name]);
     const euler = new THREE.Euler();
     const joints = {};
@@ -807,19 +858,7 @@ export class WireframeHumanoid {
         values[key] = Array.from({ length: n }, (_, i) => (va?.[i] ?? 0) + ((vb?.[i] ?? 0) - (va?.[i] ?? 0)) * t);
       }
     } else values = { ...pose.fine };
-    // A hand holding something closes round it (unless the pose or you set those fingers).
-    const items = this.currentItems();
-    for (const spot of ['lHand', 'rHand']) {
-      const grip = items[spot]?.id && ItemRig.library?.grip(items[spot].id);
-      if (!grip) continue;
-      for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
-    }
-    // A hand linked to the item track closes round that item.
-    const track = this.track;
-    for (const spot of ['lHand', 'rHand']) {
-      const grip = track?.links?.[spot] && ItemRig.library?.grip(track.id);
-      if (grip) for (const finger of FINGERS) values[`${SPOTS[spot].hand}${finger}`] ??= [...grip[finger]];
-    }
+    // (Holding an item leaves the fingers alone: you set them, Hands tab / fine joints.)
     return Object.assign(values, this._heldFine, this._trackFine);
   }
 
@@ -896,7 +935,12 @@ export class WireframeHumanoid {
   }
 
   _writeJoints() {
-    for (const name in this._current) this.joints[name].quaternion.copy(this._current[name]);
+    // The last word on limits: whatever turned a joint (also half way between two poses), it is shown inside its range.
+    const limits = WireframeHumanoid.limitsOn ? this.limits : null;
+    for (const name in this._current) {
+      if (limits) this._clampHard(name, this._current[name], limits[name]);
+      this.joints[name].quaternion.copy(this._current[name]);
+    }
     this.joints.hips.position.y = this._hipsY;
     this._applyOffset(this._tmpB.copy(this._offset).multiplyScalar(this.scale));
   }
@@ -1265,9 +1309,7 @@ export class WireframeHumanoid {
         pin.weight = 1;
       }
     }
-    const noBreak = this._noBreak;
-    this._noBreak = true; // anchors never push a joint through its limit: the body stops instead
-    try {
+    {
       const rounds = this._drags.size ? 8 : 5;
       const started = performance.now();
       for (let i = 0; i < rounds && (i < 2 || performance.now() - started < HOLD_MS); i++) {
@@ -1286,7 +1328,7 @@ export class WireframeHumanoid {
       }
       this._solvePins();
       this._pinFingers();
-    } finally { this._noBreak = noBreak; }
+    }
   }
 
   /** The most any anchored body joint (not being moved) is off its spot, m. */
@@ -1448,7 +1490,6 @@ export class WireframeHumanoid {
     this.setHeld(state.held, state.offset, state.fine, state.extra, state.move);
     this.setItems(state.items ?? {}, itemsByHand);
     this.setAnchors(state.anchors, state.spots);
-    this.setFreeJoints(state.limitsFree);
     this.root.position.fromArray(state.position);
     this.root.rotation.y = state.yaw;
     this._trackHeld = trackHeld ? { p: trackHeld.p.clone(), q: trackHeld.q.clone() } : null;
@@ -1625,21 +1666,9 @@ export class WireframeHumanoid {
    */
   _hingeLimb(end, upper, lower, bendDir = null) {
     const { root, mid, flex } = LIMBS[end];
-    const p = lower.clone().addScaledVector(upper, -lower.dot(upper));
-    if (p.lengthSq() < 1e-8) {
-      p.copy(bendDir ?? new THREE.Vector3(0, 0, -flex).applyQuaternion(this._current[root]));
-      p.addScaledVector(upper, -p.dot(upper));
-      if (p.lengthSq() < 1e-8) p.set(1, 0, 0).addScaledVector(upper, -upper.x);
-    }
-    p.normalize();
-    // Bone rest direction is -Y; the bend goes towards -flex·Z.
-    const y = upper.clone().negate();
-    const z = p.multiplyScalar(-flex);
-    const x = new THREE.Vector3().crossVectors(y, z);
-    const qRoot = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
-    const bend = upper.angleTo(lower);
-    this._hold(root, qRoot);
-    this._hold(mid, new THREE.Quaternion().setFromAxisAngle(X_AXIS, flex * bend));
+    const turns = hingeTurns(upper, lower, flex, bendDir ?? new THREE.Vector3(0, 0, -flex).applyQuaternion(this._current[root]));
+    this._hold(root, turns.root);
+    this._hold(mid, turns.mid);
   }
 
   /** Elbow / knee to midPoint and hand / foot towards endPoint (world, visible body): a hinge round the elbow / knee. */
@@ -1715,6 +1744,12 @@ export class WireframeHumanoid {
     this._look.pitch = THREE.MathUtils.damp(this._look.pitch, pitch, 5, delta);
     const lookQ = new THREE.Quaternion().setFromEuler(new THREE.Euler(this._look.pitch, this._look.yaw, 0, EULER_ORDER));
     neck.quaternion.premultiply(lookQ);
+    if (!WireframeHumanoid.limitsOn) return;
+    // The neck turns as far as it may; the head takes what is left, as far as it may.
+    const want = neck.quaternion.clone();
+    this._clampHard('neck', neck.quaternion);
+    const head = this.joints.head.quaternion;
+    this._clampHard('head', head.premultiply(neck.quaternion.clone().invert().multiply(want)));
   }
 
   _updateHitProxy() {
@@ -2045,7 +2080,6 @@ export class WireframeHumanoid {
     const keep = this._held, hits = this._limitHits;
     this._held = { ...keep };
     this._limitHits = new Map();
-    this._noBreak = true;
     try {
       const hips = at('hips');
       if (hips) {
@@ -2096,7 +2130,6 @@ export class WireframeHumanoid {
         if (e && !ghost) this._limbEnds.set(end, e.point);
       }
     } finally {
-      this._noBreak = false;
       this._held = keep;
       this._limitHits = hits;
     }
@@ -2207,9 +2240,6 @@ export class WireframeHumanoid {
     const items = this._editItems();
     if (id) items[spot] = { id };
     else delete items[spot];
-    // A hand starts from the item's grip again (fingers you'd set stay with the old item).
-    const side = SPOTS[spot]?.hand;
-    if (side) for (const finger of FINGERS) delete this._heldFine[`${side}${finger}`];
   }
 
   /** Nudge (at / turn) an item where it is. */
@@ -2228,10 +2258,6 @@ export class WireframeHumanoid {
     delete items[from];
     if (there && from !== to) items[from] = { id: there.id };
     items[to] = { id: moving.id, ...entry };
-    for (const spot of [from, to]) {
-      const side = SPOTS[spot]?.hand;
-      if (side) for (const finger of FINGERS) delete this._heldFine[`${side}${finger}`];
-    }
   }
 
   clearItems() { this._editItems(); this.items = {}; }
@@ -2253,7 +2279,6 @@ export class WireframeHumanoid {
       ...(this._anchorsChanged ? { anchors: [...this.anchors] } : {}),
       ...(this._spots.size ? { spots: structuredClone(Object.fromEntries(this._spots)) } : {}),
       ...(this.hiddenGroups.size ? { boneGroupsOff: [...this.hiddenGroups] } : {}),
-      ...(this._forced.size ? { limitsFree: [...this._forced] } : {}),
       ...(Object.keys(this._heldFine).length ? { fine: structuredClone(this._heldFine) } : {}),
       ...(Object.keys(this._heldExtra).length ? { extra: structuredClone(this._heldExtra) } : {}),
       ...(Object.keys(this._heldMove).length ? { move: structuredClone(this._heldMove) } : {}),
@@ -2268,6 +2293,24 @@ export class WireframeHumanoid {
     this.itemRig.dispose(); // item meshes are shared with the item library: not disposed
     disposeObject(this.root);
   }
+}
+
+/** Shoulder / hip and elbow / knee turns for these upper / lower bone directions; straight: bends towards `straight` (null = any way). */
+function hingeTurns(upper, lower, flex, straight) {
+  const p = lower.clone().addScaledVector(upper, -lower.dot(upper));
+  if (p.lengthSq() < 1e-8) {
+    if (straight) p.copy(straight).addScaledVector(upper, -straight.dot(upper));
+    if (p.lengthSq() < 1e-8) p.set(1, 0, 0).addScaledVector(upper, -upper.x);
+  }
+  p.normalize();
+  // Bone rest direction is -Y; the bend goes towards -flex·Z.
+  const y = upper.clone().negate();
+  const z = p.multiplyScalar(-flex);
+  const x = new THREE.Vector3().crossVectors(y, z);
+  return {
+    root: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)),
+    mid: new THREE.Quaternion().setFromAxisAngle(X_AXIS, flex * upper.angleTo(lower))
+  };
 }
 
 function disposeObject(object) {

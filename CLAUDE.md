@@ -383,11 +383,21 @@ For a work session (feedback → change → test → PR → deploy) use the
   'pose'|'frame')` with `sound:<name>` / `soundtest:<name>` (▶ / ■) / `soundpage:±1` / `record`; Animate tab keyframe row has `framesound:open`
   (♪ Sound…, `menu.frameSound`); `interaction.testSound`, `recordPoseSound('pose'|'frame')`. In test:xr (2D page library + menu picker + playback).
   Not headset-tested (mic permission in MR, spatial playback of keyframe sounds).
+- v0.16.0 hard limits, keyframe copy / order, open hands (Daren: inverted joints still seen with limits on). **Supersedes the soft limits of PR #27**
+  (no give, no break-through, no `limitsFree` / `_forced` / cyan dot). Limits were only applied to drags; saved poses, keyframes, blends,
+  look-at and the exact landing of anchored hands / feet went past them, and built-in wave / arms-crossed / think bent elbows 60–90° sideways.
+  Now: `_fitLimits(quats)` (end of `_poseTargets`, `_applyPoseTargets`, capturePose; `_asHinge` re-poses a sideways elbow / knee as a
+  hinge with the same arm directions), `_frameInside` (cached per limits version), last clamp in `_writeJoints`; `_lookAt` gives the head what
+  the neck can't turn. GlbHumanoid: `shownAngles(joint)` = angles read off the model's own bones (use it in tests), `_limitShown` after
+  `_landLimb` (bends a near-straight limb about its own hinge; put back if a limit left it further off), `_limitBones` (fingers / jaw /
+  eyes: only ranges set by the user or manifest; other bones: all). Saved data isn't changed, only how it is shown.
+  Animate tab: `anim:copy:next|end`, `anim:move:±1`; > 8 keyframes puts both times on one line, > 16 goes 12 per row. Items no longer curl
+  fingers (GRIPS, the My items hand select gone); poses saved earlier while holding something still contain the curl. test:xr has a limit
+  soak (poses, drags, anchors, wild keyframes). Not headset-tested.
 - Open questions: Daren said spine-rotation control bones show in the MR poses editor but not in the Rig view. Not reproduced (every
   named bone is listed; possibly they were under a collapsed root/centre branch, now opened). Ask for the name on the bone's tag in MR.
 - Rig plan agreed with Daren (2026-12-11), in this order: (1) keyframe ghosts ✔ PR #25; (2) joint range-of-movement limits ✔ PR #27:
-  per joint/axis, default human ranges, per-character overrides, **soft** (resist at the limit, allow override e.g. a "free"
-  toggle or pushing past), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D
+  per joint/axis, default human ranges, per-character overrides, hard since v0.16.0 (Limits off = free), enforced on hand drags and checked on blends; inspected / edited in a new phone **Rig view** on the 2D
   page (bone tree, tap a joint, sliders, preview arcs; touch orbit / pinch); (3) **standard MR companion rig**: one skeleton
   definition (names, roles, limits) with an **A-pose** rest (arms ~45° down); each model mapped once and rest pose corrected by
   bone rotations (no adding/removing bones, so skin weights stay), optional export of a renamed .glb. Skin weights not edited.

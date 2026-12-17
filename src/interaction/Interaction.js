@@ -394,6 +394,29 @@ export class Interaction {
         if (anim.playing) return;
         companion.previewPose(this._framePose(anim.frames[anim.index]));
         return this.report(`Keyframe ${anim.index + 1}. Move joints and press "Update" to change it.`);
+      case 'copy': {
+        // A copy of the picked keyframe (times, sound, anchors and all): right after it, or ('end') as the last one.
+        if (!frame) return;
+        const from = anim.index;
+        const at = arg === 'end' ? anim.frames.length : from + 1;
+        anim.frames.splice(at, 0, JSON.parse(JSON.stringify(frame)));
+        anim.index = at;
+        anim.adding = false;
+        if (anim.playing) companion.previewPose(this._animationPose());
+        return this.report(`Keyframe ${from + 1} copied: the copy is keyframe ${at + 1}, now picked. Move joints and press "Update" to change it.`);
+      }
+      case 'move': {
+        // The picked keyframe earlier / later in the order (arg -1 / 1).
+        const to = anim.index + Math.sign(+arg);
+        if (!frame || !anim.frames[to]) return;
+        anim.frames.splice(anim.index, 1);
+        anim.frames.splice(to, 0, frame);
+        this.report(`Keyframe ${anim.index + 1} is now keyframe ${to + 1}.`);
+        anim.index = to;
+        anim.adding = false;
+        if (anim.playing) companion.previewPose(this._animationPose());
+        return;
+      }
       case 'update':
         if (!frame) return;
         { const { label, custom, items, ...pose } = companion.capturePose(); anim.frames[anim.index] = { ...pose, ...this._trackFrame(companion), ...this._anchorFrame(companion), blend: frame.blend, hold: frame.hold, ...(frame.sound ? { sound: frame.sound } : {}) }; }
@@ -562,7 +585,7 @@ export class Interaction {
     if (!report.length) return '';
     const name = joint => companion.constructor.limitName(joint);
     const first = report.find(r => r.path !== 'past') ?? report[0];
-    const text = first.path === 'past' ? `keyframe ${first.frame}: ${name(first.joint)} is past its limit (plays as posed)`
+    const text = first.path === 'past' ? `keyframe ${first.frame}: ${name(first.joint)} was posed past its limit (kept inside)`
       : first.path === 'long' ? `${first.from}→${first.to}: ${name(first.joint)} goes the long way round to stay in range`
         : `${first.from}→${first.to}: ${name(first.joint)} kept inside its limits`;
     return `Limits · ${text}${report.length > 1 ? ` (+${report.length - 1} more)` : ''}`;
@@ -1518,7 +1541,6 @@ export class Interaction {
     this._skippedMaterial = material('#f472b6'); // pink: bones the auto-detection skipped
     this._itemMaterial = material('#fb923c');    // orange: an item's grab point
     this._limitMaterial = material('#ef4444');   // red: the joint being moved is held at its limit
-    this._freeMaterial = material('#22d3ee');    // cyan: pushed past its limit (free until the pose changes)
     this._haloGeometry = new THREE.SphereGeometry(1, 16, 12);
     this._haloMaterial = new THREE.MeshBasicMaterial({ color: '#3b82f6', transparent: true, opacity: 0.45, depthTest: false, depthWrite: false });
     this._halos = [];
@@ -1537,7 +1559,6 @@ export class Interaction {
     if (companion.isAnchored?.(joint)) text += ' (anchored)';
     const limit = companion._drags?.has(joint) && companion.limitState?.(joint);
     if (limit === 'limit') text += companion._anchorStop ? ' · held by anchors' : ' · at limit';
-    if (limit === 'free') text += ' · past limit';
     return text;
   }
 
@@ -1550,7 +1571,7 @@ export class Interaction {
     this.onLimits?.(!!on);
     this._redrawMenu();
     this.report(on
-      ? 'Joint limits on: joints stop where a person\'s would (red dot). Push well past to break through; that joint is free until the pose changes.'
+      ? 'Joint limits on: no joint goes outside its range (red dot = stopped there). Ranges: Rig view on the 2D page.'
       : 'Joint limits off: joints go anywhere.');
   }
 
@@ -1671,17 +1692,12 @@ export class Interaction {
     for (const link of this._links ?? []) scale(link.end);
   }
 
-  /** A pulse in the controller when the moved joint reaches its limit, a stronger one when it breaks through. */
+  /** A pulse in the controller when the moved joint reaches its limit. */
   _limitFeedback(hand, grab) {
     const state = grab.companion.limitState?.(grab.joint) ?? null;
     if (state === grab.limit) return;
-    const before = grab.limit;
     grab.limit = state;
     if (state === 'limit') pulse(hand, 0.25, 30);
-    if (state === 'free' && before !== 'free') {
-      pulse(hand, 0.8, 90);
-      this.report(`${grab.companion.name}: ${grab.companion.constructor.limbLabel(grab.joint)} pushed past its limit. It's free until the pose changes (or turn Limits off in the Bones tab).`);
-    }
   }
 
   _labelTexture(text) {
@@ -1886,7 +1902,7 @@ export class Interaction {
         dot.position.copy(p);
         const isHot = hot.has(joint);
         const limit = isHot && companion._drags?.has(joint) ? companion.limitState?.(joint) : null;
-        dot.material = limit === 'limit' ? this._limitMaterial : limit === 'free' ? this._freeMaterial : isHot ? this._hotMaterial : this._dotMaterial;
+        dot.material = limit === 'limit' ? this._limitMaterial : isHot ? this._hotMaterial : this._dotMaterial;
         dot.scale.setScalar(isHot ? 1.8 : 1);
         if (companion.isAnchored?.(joint)) {
           const halo = this._halo(h++);

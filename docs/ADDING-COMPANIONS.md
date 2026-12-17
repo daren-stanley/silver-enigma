@@ -641,12 +641,14 @@ fingers the app didn't recognise. Each dot sits at the end of a bone; grip it
 
 ### Joint limits (how far each joint turns)
 
-Joints stop where a person's would. Drag a joint past its range and it slows
-then stops (the dot turns **red**, the tag says *at limit*, the controller
-gives a small buzz). Push about 30° further and it **breaks through** (cyan
-dot, a stronger buzz): that joint is then free until the pose changes, for
-the odd pose that needs it. **Limits: on / off** (menu **Bones** tab, or the
-Rig view) turns them off everywhere.
+Joints stop where a person's would, and with limits on **no joint is ever
+shown outside its range**: not when dragged, in a saved pose or keyframe,
+half way between two poses, looking at you, or pulled by an anchor or item.
+Drag a joint to the end of its range and it stops (the dot turns **red**, the
+tag says *at limit*, the controller gives a small buzz). For the odd pose that
+needs more, widen that joint in the Rig view, or turn **Limits: on / off**
+(menu **Bones** tab, or the Rig view) off everywhere. Poses saved past a limit
+are kept as they were saved, but shown inside it while limits are on.
 
 Elbows and knees bend only one way now, like hinges: the shoulder or hip turns
 to aim them, so dragging a hand around a held elbow twists the upper arm the
@@ -656,7 +658,7 @@ way a real arm would.
 keyframes would bend a joint the wrong way (an arm swinging up through its
 back), it goes the long way round; the Animate tab says so in yellow
 ("Limits · 2→3: left shoulder goes the long way round"). Keyframes posed past
-a limit play as posed.
+a limit are shown inside it.
 
 **Rig view** (2D page: **Rig…** in the selected bar, or ⋯ → *Rig view: joint
 limits…*), made for the phone:
@@ -683,9 +685,10 @@ limits…*), made for the phone:
   the same three ranges, measured in the bone's own frame from its rest pose
   (+Y along the bone): swing front / back, swing sideways, twist. Defaults are
   wide guesses by group (fingers, face, everything else). They hold when you
-  drag the bone by its purple / pink dot in the headset ("All" joints), with
-  the same soft give and break-through as body joints. Fingers moved by
-  fingertip curl / spread (Fine joints) and hand shapes aren't limited.
+  drag the bone by its purple / pink dot in the headset ("All" joints). Fingers,
+  jaw and eyes also move by fingertip curl / spread (Fine joints) and hand
+  shapes: those follow the ranges **you** set here; the default guesses don't
+  hold them back.
   **Copy to …** finds the other side's bone by name (L/R, Left/Right, 左/右).
   Bones above the hips (a root bone) move the whole body: listed, no limits.
 - **Limits: on / off** (top bar) is the same switch as the headset's Bones tab.
@@ -742,6 +745,9 @@ Make your own looping movement, like the built-in wave:
    loops), **Hold** how long it stays still. ± changes them by 0.1 s.
    Picking a keyframe also shows it, so you can re-pose it and press
    **Update from pose**, or **Delete keyframe**.
+   **Copy → next** puts a copy of it (times and sound too) right after it,
+   **Copy → end** makes the copy the last keyframe; the copy is then picked.
+   **◀ Move earlier / Move later ▶** change its place in the order.
 5. **▶ Play** to watch it (change times while it plays), **■ Stop**,
    **Save animation**. It is added as **▶ My animation 1** for every companion,
    in the Poses list and on A/B. **Delete** removes it like a saved pose.
@@ -874,13 +880,12 @@ the same files as characters (.glb, .vrm, .fbx, .pmx/.pmd, .xps, or a
 .zip / .7z / .rar with one; from an archive with several models the biggest
 is used). They stay in this browser on the headset, never in the repo. Files
 in centimetres or millimetres are scaled to metres; items are real size and
-scale with each companion's height. Pick how a hand grips each one (wrap,
-hook, flat, fist, pinch).
+scale with each companion's height.
 
 In the headset: wrist menu → **Items** → pick where (left / right hand,
 head, neck, chest, back, hip, wrists, feet) → pick the item (**Empty** takes
-it away). A hand closes round what it holds; you can still change the
-fingers (Hands tab, fine joints).
+it away). Holding something leaves the fingers as they are: shape them
+yourself (Hands tab, fine joints).
 
 **Colour:** with an item at the picked spot, a row of colour swatches shows
 under the shelf; **Own** puts its own colours back. Built-in items repaint

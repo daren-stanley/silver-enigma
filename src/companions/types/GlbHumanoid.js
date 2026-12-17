@@ -2,7 +2,7 @@ import { groupBones } from './boneGroups.js';
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { WireframeHumanoid, GRAB_JOINTS } from './WireframeHumanoid.js';
-import { JointLimits, compose, decompose } from '../jointLimits.js';
+import { JointLimits, AXES, JOINT_PARENT, compose, decompose } from '../jointLimits.js';
 import { JOINTS, mapBones, vrmJointNodes } from './boneMap.js';
 import { loadModelFile } from './modelFiles.js';
 import { FineRig, findFineBones, MOUTH_NAMES } from './fineBones.js';
@@ -353,7 +353,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     return m ? (WireframeHumanoid.limitSource ??= new JointLimits(null)).of(this.package, key, m.group) : null;
   }
 
-  /** A minor bone's local rotation set by a drag, kept inside its limits (soft, breaks through like body joints). */
+  /** A minor bone's local rotation set by a drag, kept inside its limits. */
   _limitMinor(key, q) {
     const m = this.minorBone(key);
     if (!m) return q;
@@ -361,9 +361,70 @@ export class GlbHumanoid extends WireframeHumanoid {
     return m.rest.clone().multiply(m.frame).multiply(limited).multiply(m.frame.clone().invert());
   }
 
+  /**
+   * Fingers, jaw, eyes (posed by curl / spread, hand shapes…) and hair, skirt… (saved turns), inside the
+   * limits. The finger / face defaults are guesses in each bone's own frame, so for those only the ranges
+   * set for this character (Rig view or manifest) count.
+   */
+  _limitBones() {
+    if (!WireframeHumanoid.limitsOn || !this._minor) return;
+    const source = WireframeHumanoid.limitSource ??= new JointLimits(null);
+    const fit = (key, limits) => {
+      const m = this._minor.get(key);
+      const frame = this._toMinorFrame(m, m.bone.quaternion);
+      this._clampHard(key, frame, limits);
+      m.bone.quaternion.copy(m.rest).multiply(m.frame).multiply(frame).multiply(m.frame.clone().invert());
+    };
+    if (this._fineLimits?.version !== source.version) {
+      const rig = this.fineRig;
+      const bones = [...Object.values(rig?.fingers ?? {}).flatMap(f => f.bones), ...(rig?.eyes ?? []).map(e => e.bone), ...(rig?.jaw ? [rig.jaw] : [])];
+      const list = [];
+      for (const bone of bones) {
+        const key = `x:${bone.name}`, m = this._minor.get(key);
+        if (m?.bone !== bone) continue;
+        const set = AXES.filter(axis => source.isChanged(this.package, key, axis, m.group));
+        if (!set.length) continue;
+        const limits = this.minorLimits(key);
+        list.push([key, Object.fromEntries(AXES.map(axis => [axis, set.includes(axis) ? limits[axis] : [-180, 180]]))]);
+      }
+      this._fineLimits = { version: source.version, list };
+    }
+    for (const [key, limits] of this._fineLimits.list) fit(key, limits);
+    for (const name of this._extraApplied) {
+      const key = `x:${name}`;
+      if (this._minor.get(key)?.bone === this._extraBones.get(name)?.bone) fit(key, this.minorLimits(key));
+    }
+  }
+
+  /** A body joint's rotation read off the model's own bones, in the driver's terms (so the limits apply to it). */
+  _shownTurn(joint) {
+    const turn = name => {
+      const q = this._figureQuaternion(this.bones[name], this.model).multiply(this._restInverse(name));
+      return this._calib[name] ? q.multiply(this._calib[name].clone().invert()) : q;
+    };
+    const parent = turn(JOINT_PARENT[joint]);
+    return { parent, local: parent.clone().invert().multiply(turn(joint)) };
+  }
+
+  shownAngles(joint) { return decompose(this._shownTurn(joint).local); }
+
+  /** Turn the model's own bone back inside the joint's limits, if it is outside. */
+  _limitShown(joint) {
+    if (!WireframeHumanoid.limitsOn) return;
+    const { parent, local } = this._shownTurn(joint);
+    const before = local.clone();
+    this._clampHard(joint, local);
+    if (before.equals(local)) return;
+    const bone = this.bones[joint];
+    const want = parent.multiply(local);
+    if (this._calib[joint]) want.multiply(this._calib[joint]);
+    want.multiply(this._rest[joint]);
+    bone.quaternion.copy(this._figureQuaternion(bone.parent, this.model).invert().multiply(want)).normalize();
+    bone.updateMatrixWorld(true);
+  }
+
   limitState(end) {
     if (!end?.startsWith?.('x:')) return super.limitState(end);
-    if (this._forced.has(end)) return 'free';
     return this._limitHits.has(end) ? 'limit' : null;
   }
 
@@ -587,6 +648,7 @@ export class GlbHumanoid extends WireframeHumanoid {
       entry.bone.quaternion.fromArray(q);
       this._extraApplied.add(name);
     }
+    this._limitBones();
   }
 
   /** Swing the bone so its dot heads for the controller. */
@@ -627,7 +689,7 @@ export class GlbHumanoid extends WireframeHumanoid {
    * Put the model's hand / foot exactly on a point by a small turn at the
    * elbow / knee and shoulder / hip (the driver got it there up to breathing
    * and proportions). The hand / foot keeps the way it faces. No more than
-   * 3 cm: further off it is held back by a limit or out of reach.
+   * 3 cm: further off it is held back by a limit or out of reach. Never past a joint limit.
    */
   _landLimb(end, point) {
     const { root, mid } = WireframeHumanoid.limb(end);
@@ -635,6 +697,7 @@ export class GlbHumanoid extends WireframeHumanoid {
     const [a, m, e] = bones.map(bone => bone.getWorldPosition(new THREE.Vector3()));
     const off = point.clone().sub(e);
     if (off.length() < 1e-5) return;
+    const before = { miss: off.length(), turns: bones.map(bone => bone.quaternion.clone()) };
     const want = e.clone().add(off.clampLength(0, 0.03 * this.scale));
     const faces = bones[2].getWorldQuaternion(new THREE.Quaternion());
     const turn = (bone, q) => {
@@ -644,14 +707,28 @@ export class GlbHumanoid extends WireframeHumanoid {
     };
     const l1 = a.distanceTo(m), l2 = m.distanceTo(e);
     const angle = d => Math.acos(THREE.MathUtils.clamp((l1 * l1 + l2 * l2 - d * d) / (2 * l1 * l2), -1, 1)); // at the elbow
-    const open = angle(a.distanceTo(want)) - angle(a.distanceTo(e));
+    let now2 = angle(a.distanceTo(e));
     const axis = new THREE.Vector3().crossVectors(a.clone().sub(m), e.clone().sub(m));
-    if (axis.lengthSq() < 1e-10) axis.set(WireframeHumanoid.limb(end).flex, 0, 0).applyQuaternion(this.joints[mid].getWorldQuaternion(new THREE.Quaternion())).negate();
+    // Nearly straight (or a touch over-straight), which way it bends can't be read off the bones: it is the
+    // joint's own hinge, so a limb drawn in always bends the right way, never backwards.
+    const hinge = new THREE.Vector3(WireframeHumanoid.limb(end).flex, 0, 0).applyQuaternion(this.joints[mid].getWorldQuaternion(new THREE.Quaternion())).negate();
+    if (axis.length() < 0.15 * l1 * l2) {
+      if (axis.dot(hinge) < 0) now2 = 2 * Math.PI - now2;
+      axis.copy(hinge);
+    }
+    const open = angle(a.distanceTo(want)) - now2;
     turn(bones[1], new THREE.Quaternion().setFromAxisAngle(axis.normalize(), open));
     const now = bones[2].getWorldPosition(new THREE.Vector3()).sub(a);
     turn(bones[0], new THREE.Quaternion().setFromUnitVectors(now.normalize(), want.sub(a).normalize()));
+    this._limitShown(root);
+    this._limitShown(mid);
     bones[2].quaternion.copy(bones[2].parent.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(faces));
     bones[2].updateMatrixWorld(true);
+    // A nearly straight limb turns a lot for its last millimetre: stopped at a limit on the way it can end up further off than it was.
+    if (bones[2].getWorldPosition(new THREE.Vector3()).distanceTo(point) > before.miss) {
+      bones.forEach((bone, i) => bone.quaternion.copy(before.turns[i]));
+      bones[0].updateMatrixWorld(true);
+    } else this._limitShown(end);
   }
 
   /**
@@ -740,13 +817,10 @@ export class GlbHumanoid extends WireframeHumanoid {
     const bones = keys.filter(key => this._extraDots.has(key)).sort((a, b) => depth(a) - depth(b));
     this._trackFine ??= {};
     this._trackExtra ??= {};
-    this._noBreak = true;
-    try {
-      for (const key of bones) {
-        const aimed = this._aimExtra(key, target(key));
-        if (aimed) this._trackExtra[this._extraDots.get(key).bone.name] = aimed.q.toArray();
-      }
-    } finally { this._noBreak = false; }
+    for (const key of bones) {
+      const aimed = this._aimExtra(key, target(key));
+      if (aimed) this._trackExtra[this._extraDots.get(key).bone.name] = aimed.q.toArray();
+    }
     const tips = keys.filter(key => this.fineRig?.fingers[key]);
     if (tips.length) this._tipsTo(tips, target);
     const fine = keys.filter(key => this.fineRig?.has(key) && !tips.includes(key));
